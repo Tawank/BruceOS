@@ -13,24 +13,32 @@
 #include "core_sdk/rf.h"
 #include "core_sdk/runtime.h"
 #include "core_sdk/stdio.h"
+#include "core_sdk/storage.h"
+#include "rf_decode.h"
 
 #define RF_APP_TITLE_H 12
 #define RF_APP_FOOTER_H 12
 #define RF_APP_ROW_H 10
 #define RF_APP_CHAR_W 6
+#define RF_APP_TRACE_MIN_H 36
+#define RF_APP_BAR_H 24 /* Touch buttons. */
+#define RF_APP_TAP_PX 12
 #define RF_APP_MIN_DBM (-110)
 #define RF_APP_MAX_DBM (-30)
 #define RF_APP_SIGNAL_DBM (-80) /* Weaker than this is noise. */
 #define RF_APP_PEAK_DECAY 2     /* dB a peak falls each sweep. */
 #define RF_APP_HIDDEN_DELAY_MS 100
-#define RF_APP_INPUT_MS 20 /* Between sweeps. */
-/* Raw signal: 2048 readings 50 us apart, about 100 ms of a remote's pulses. */
+#define RF_APP_INPUT_MS 20 /* Between rounds. */
+/* Pulses: 2048 readings 50 us apart, about 100 ms of a remote's signal. */
 #define RF_APP_RAW_PERIOD_US 50u
 #define RF_APP_RAW_SAMPLES 2048u
 #define RF_APP_RAW_RISE_DB 15 /* A burst stands this far above the noise. */
-#define RF_APP_RAW_ZOOM_MAX 16 /* Readings per pixel. */
+#define RF_APP_RAW_ZOOM 4     /* Readings per pixel at first. */
+#define RF_APP_RAW_ZOOM_MAX 16
 #define RF_APP_RAW_PULSES 256
 #define RF_APP_RAW_WAIT_MS 10000 /* For a signal, in a terminal. */
+#define RF_APP_SAVE_DIR "/BruceRF"
+#define RF_APP_SUB_MAX 4096
 
 /* Where sub-GHz remotes, sensors and doorbells usually send. */
 static const uint32_t RF_APP_FREQUENCIES_KHZ[] = {
@@ -47,7 +55,45 @@ typedef struct {
     int16_t peak[RF_APP_FREQUENCY_COUNT];
     size_t count;
     size_t first_row; /* Scrolled down to, when the rows don't fit. */
+    size_t selected;  /* Whose pulses are captured. */
+    bool follow;      /* The selection moves to the strongest signal. */
+    int zoom;         /* Readings per pixel. */
+    bool have_burst;
+    uint32_t burst_khz;
+    size_t pulse_count; /* The burst's, in s_pulses. */
+    bool have_code;
+    rf_decode_code_t code;
+    int16_t touch_x; /* Where the finger went down. */
+    int16_t touch_y;
+    bool exit;
 } rf_app_scan_t;
+
+typedef enum {
+    RF_APP_FOLLOW,
+    RF_APP_ZOOM_IN,
+    RF_APP_ZOOM_OUT,
+    RF_APP_SAVE,
+    RF_APP_EXIT,
+    RF_APP_ACTION_COUNT,
+} rf_app_action_t;
+
+static const char *const RF_APP_BUTTONS[RF_APP_ACTION_COUNT] = {"Follow", "-", "+", "Save", "Exit"};
+
+/* What a capture holds: the noise floor, the strongest reading and the level
+ * between them that tells on from off. */
+typedef struct {
+    int floor;
+    int peak;
+    int threshold;
+    bool signal;
+    size_t first; /* The first reading over the threshold. */
+} rf_app_levels_t;
+
+static rf_app_scan_t s_scan; /* Off the stack. */
+static int8_t s_capture[RF_APP_RAW_SAMPLES];
+static int8_t s_burst[RF_APP_RAW_SAMPLES]; /* The last capture with a signal, on screen. */
+static int32_t s_pulses[RF_APP_RAW_PULSES];
+static char s_sub[RF_APP_SUB_MAX];
 
 static bool rf_app__tunes(const bruce_rf_module_t *info, uint32_t khz) {
     for (uint8_t i = 0; i < info->band_count; ++i) {
@@ -79,168 +125,16 @@ static bruce_result_t rf_app__sweep(rf_app_scan_t *scan) {
     return BRUCE_OK;
 }
 
-static int rf_app__bar_width(int16_t dbm, int width) {
-    if (dbm <= RF_APP_MIN_DBM) return 0;
-    if (dbm >= RF_APP_MAX_DBM) return width;
-    return (dbm - RF_APP_MIN_DBM) * width / (RF_APP_MAX_DBM - RF_APP_MIN_DBM);
-}
-
-static void rf_app__draw(const rf_app_scan_t *scan) {
-    uint16_t background = config__get_color_background();
-    uint16_t primary = config__get_color_primary();
-    uint16_t text = config__get_color_text();
-    int width = display__width();
-    int height = display__height();
-    if (display__begin_frame() != BRUCE_OK) return;
-    (void)display__fill_screen(background);
-    (void)display__set_text_size(1);
-    (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
-    (void)display__fill_rect(0, 0, (int16_t)width, RF_APP_TITLE_H, primary);
-    (void)display__set_text_color(background);
-    (void)display__set_cursor(2, 2);
-    char line[48];
-    snprintf(line, sizeof(line), "RF scan  %s", scan->info.chip);
-    (void)display__print(line);
-
+/* The strongest frequency over the noise; `scan->count` when none. */
+static size_t rf_app__strongest(const rf_app_scan_t *scan) {
     size_t strongest = scan->count;
     for (size_t i = 0; i < scan->count; ++i) {
         if (scan->dbm[i] >= RF_APP_SIGNAL_DBM && (strongest == scan->count || scan->dbm[i] > scan->dbm[strongest])) {
             strongest = i;
         }
     }
-
-    int label_w = 8 * RF_APP_CHAR_W; /* "433.920 " */
-    int value_w = 5 * RF_APP_CHAR_W; /* " -110" */
-    int bar_x = 2 + label_w;
-    int bar_w = width - bar_x - value_w - 2;
-    int rows = (height - RF_APP_TITLE_H - RF_APP_FOOTER_H) / RF_APP_ROW_H;
-    for (int row = 0; row < rows && scan->first_row + (size_t)row < scan->count; ++row) {
-        size_t i = scan->first_row + (size_t)row;
-        int y = RF_APP_TITLE_H + 2 + row * RF_APP_ROW_H;
-        (void)display__set_text_color(text);
-        (void)display__set_cursor(2, (int16_t)(y + 1));
-        snprintf(line, sizeof(line), "%3u.%03u", (unsigned)(scan->khz[i] / 1000u), (unsigned)(scan->khz[i] % 1000u));
-        (void)display__print(line);
-        (void)display__draw_rect((int16_t)bar_x, (int16_t)y, (int16_t)bar_w, RF_APP_ROW_H - 2, primary);
-        int filled = rf_app__bar_width(scan->dbm[i], bar_w);
-        if (filled > 0) (void)display__fill_rect((int16_t)bar_x, (int16_t)y, (int16_t)filled, RF_APP_ROW_H - 2, primary);
-        int peak = rf_app__bar_width(scan->peak[i], bar_w);
-        if (peak > 0) (void)display__fill_rect((int16_t)(bar_x + peak - 1), (int16_t)y, 2, RF_APP_ROW_H - 2, text);
-        snprintf(line, sizeof(line), "%5d", scan->dbm[i]);
-        (void)display__set_cursor((int16_t)(width - value_w - 2), (int16_t)(y + 1));
-        (void)display__print(line);
-    }
-
-    (void)display__set_text_color(text);
-    (void)display__set_cursor(2, (int16_t)(height - RF_APP_FOOTER_H + 2));
-    if (strongest < scan->count) {
-        snprintf(line, sizeof(line), "Signal %u.%03u MHz %d dBm", (unsigned)(scan->khz[strongest] / 1000u),
-                 (unsigned)(scan->khz[strongest] % 1000u), scan->dbm[strongest]);
-    } else {
-        snprintf(line, sizeof(line), "No signal   Back: exit");
-    }
-    (void)display__print(line);
-    (void)display__present();
+    return strongest;
 }
-
-static bool rf_app__is_back(const bruce_input_event_t *event) {
-    bool key = event->type == BRUCE_INPUT_KEY && event->value != event->code;
-    return (event->code == BRUCE_INPUT_CODE_BACK && (key || event->type != BRUCE_INPUT_KEY)) ||
-           event->code == BRUCE_INPUT_CODE_BUTTON_B;
-}
-
-/* Sweeps until Back, drawing after each sweep. */
-static bruce_result_t rf_app__scan_gui(rf_app_scan_t *scan) {
-    int rows = (display__height() - RF_APP_TITLE_H - RF_APP_FOOTER_H) / RF_APP_ROW_H;
-    size_t last_first = scan->count > (size_t)rows ? scan->count - (size_t)rows : 0;
-    (void)input__flush();
-    for (;;) {
-        bruce_input_event_t event;
-        bruce_result_t input = input__read(&event, RF_APP_INPUT_MS);
-        if (input == BRUCE_ERR_NOT_FOREGROUND) {
-            (void)runtime__delay(RF_APP_HIDDEN_DELAY_MS);
-            continue;
-        }
-        if (input == BRUCE_OK && event.action == BRUCE_INPUT_PRESS) {
-            if (rf_app__is_back(&event)) return BRUCE_OK;
-            bool key = event.type != BRUCE_INPUT_KEY || event.value != event.code;
-            if (key && (event.code == BRUCE_INPUT_CODE_UP || event.code == BRUCE_INPUT_CODE_PREV) && scan->first_row > 0) {
-                scan->first_row--;
-            } else if (key && (event.code == BRUCE_INPUT_CODE_DOWN || event.code == BRUCE_INPUT_CODE_NEXT) &&
-                       scan->first_row < last_first) {
-                scan->first_row++;
-            }
-        }
-        bruce_result_t result = rf_app__sweep(scan);
-        if (result != BRUCE_OK) return result;
-        rf_app__draw(scan);
-    }
-}
-
-/* Holds a module and lists the frequencies it tunes; says why not on failure. */
-static bruce_result_t rf_app__start(rf_app_scan_t *scan, const char *name, bool gui, const char *title) {
-    memset(scan, 0, sizeof(*scan));
-    bruce_result_t result = rf_app__find(name, &scan->module, &scan->info);
-    if (result == BRUCE_OK) result = rf__open(scan->module);
-    if (result != BRUCE_OK) {
-        const char *message = result == BRUCE_ERR_NOT_FOUND ? "No RF module found"
-                              : result == BRUCE_ERR_BUSY    ? "The RF module is in use by another app"
-                                                            : "Could not start the RF module";
-        if (gui) (void)dialog__message(BRUCE_DIALOG_ERROR, title, message);
-        else stdio__printf("rf: %s (%s)\n", message, result__to_string(result));
-        return result;
-    }
-    for (size_t i = 0; i < RF_APP_FREQUENCY_COUNT; ++i) {
-        if (!rf_app__tunes(&scan->info, RF_APP_FREQUENCIES_KHZ[i])) continue;
-        scan->khz[scan->count] = RF_APP_FREQUENCIES_KHZ[i];
-        scan->peak[scan->count] = RF_APP_MIN_DBM;
-        scan->count++;
-    }
-    return BRUCE_OK;
-}
-
-static bruce_result_t rf_app__finish(rf_app_scan_t *scan, bruce_result_t result, bool gui, const char *title) {
-    (void)rf__close(scan->module);
-    if (result != BRUCE_OK) {
-        if (gui) (void)dialog__message(BRUCE_DIALOG_ERROR, title, "The RF module stopped answering");
-        else stdio__printf("rf: %s failed (%s)\n", title, result__to_string(result));
-    }
-    return result;
-}
-
-static rf_app_scan_t s_scan; /* Off the stack. */
-
-static bruce_result_t rf_app__scan(const char *name, bool gui) {
-    rf_app_scan_t *scan = &s_scan;
-    bruce_result_t result = rf_app__start(scan, name, gui, "RF scan");
-    if (result != BRUCE_OK) return result;
-    if (gui) {
-        result = rf_app__scan_gui(scan);
-    } else {
-        result = rf_app__sweep(scan);
-        for (size_t i = 0; result == BRUCE_OK && i < scan->count; ++i) {
-            stdio__printf("%3u.%03u MHz  %4d dBm\n", (unsigned)(scan->khz[i] / 1000u),
-                          (unsigned)(scan->khz[i] % 1000u), scan->dbm[i]);
-        }
-    }
-    return rf_app__finish(scan, result, gui, "RF scan");
-}
-
-/* ---- Raw signal ------------------------------------------------------------ */
-
-/* What a capture holds: the noise floor, the strongest reading and the level
- * between them that tells on from off. */
-typedef struct {
-    int floor;
-    int peak;
-    int threshold;
-    bool signal;
-    size_t first; /* The first reading over the threshold. */
-} rf_app_levels_t;
-
-static int8_t s_capture[RF_APP_RAW_SAMPLES];
-static int8_t s_burst[RF_APP_RAW_SAMPLES]; /* The last capture with a signal, on screen. */
-static int32_t s_pulses[RF_APP_RAW_PULSES];
 
 static rf_app_levels_t rf_app__levels(const int8_t *dbm, size_t count) {
     static uint16_t histogram[128];
@@ -291,12 +185,85 @@ static size_t rf_app__pulses(const int8_t *dbm, size_t count, const rf_app_level
     return n;
 }
 
-static void rf_app__raw_draw(uint32_t khz, int zoom, bool have_burst) {
+static int rf_app__bar_width(int dbm, int width) {
+    if (dbm <= RF_APP_MIN_DBM) return 0;
+    if (dbm >= RF_APP_MAX_DBM) return width;
+    return (dbm - RF_APP_MIN_DBM) * width / (RF_APP_MAX_DBM - RF_APP_MIN_DBM);
+}
+
+/* The status line, then the hint line, or the touch buttons. */
+static int rf_app__footer_h(void) { return RF_APP_FOOTER_H + (input__has_touch() ? RF_APP_BAR_H : RF_APP_FOOTER_H); }
+
+/* Rows of frequencies fill the top; the pulses take a third below, at least RF_APP_TRACE_MIN_H. */
+static int rf_app__rows(int height) {
+    int space = height - RF_APP_TITLE_H - rf_app__footer_h() - 4;
+    int trace = space / 3 > RF_APP_TRACE_MIN_H ? space / 3 : RF_APP_TRACE_MIN_H;
+    int rows = (space - trace) / RF_APP_ROW_H;
+    return rows > 1 ? rows : 1;
+}
+
+static void rf_app__draw_rows(const rf_app_scan_t *scan, int width, int rows, uint16_t primary, uint16_t background,
+                              uint16_t text) {
+    char line[16];
+    int label_w = 8 * RF_APP_CHAR_W; /* "433.920 " */
+    int value_w = 5 * RF_APP_CHAR_W; /* " -110" */
+    int bar_x = 2 + label_w;
+    int bar_w = width - bar_x - value_w - 2;
+    for (int row = 0; row < rows && scan->first_row + (size_t)row < scan->count; ++row) {
+        size_t i = scan->first_row + (size_t)row;
+        int y = RF_APP_TITLE_H + 2 + row * RF_APP_ROW_H;
+        bool selected = i == scan->selected;
+        if (selected) (void)display__fill_rect(0, (int16_t)y, (int16_t)(label_w), RF_APP_ROW_H - 1, primary);
+        (void)display__set_text_color(selected ? background : text);
+        (void)display__set_cursor(2, (int16_t)(y + 1));
+        snprintf(line, sizeof(line), "%3u.%03u", (unsigned)(scan->khz[i] / 1000u), (unsigned)(scan->khz[i] % 1000u));
+        (void)display__print(line);
+        (void)display__draw_rect((int16_t)bar_x, (int16_t)y, (int16_t)bar_w, RF_APP_ROW_H - 2, primary);
+        int filled = rf_app__bar_width(scan->dbm[i], bar_w);
+        if (filled > 0) (void)display__fill_rect((int16_t)bar_x, (int16_t)y, (int16_t)filled, RF_APP_ROW_H - 2, primary);
+        int peak = rf_app__bar_width(scan->peak[i], bar_w);
+        if (peak > 0) (void)display__fill_rect((int16_t)(bar_x + peak - 1), (int16_t)y, 2, RF_APP_ROW_H - 2, text);
+        (void)display__set_text_color(text);
+        snprintf(line, sizeof(line), "%5d", scan->dbm[i]);
+        (void)display__set_cursor((int16_t)(width - value_w - 2), (int16_t)(y + 1));
+        (void)display__print(line);
+    }
+}
+
+/* Signal strength over time above, on/off (over the threshold) below. */
+static void rf_app__draw_pulses(int zoom, int width, int top, int bottom, uint16_t primary, uint16_t text) {
+    rf_app_levels_t levels = rf_app__levels(s_burst, RF_APP_RAW_SAMPLES);
+    int trace_h = (bottom - top) * 2 / 3;
+    int wave_high = top + trace_h + 3, wave_low = bottom - 1;
+    int threshold_y = top + trace_h - rf_app__bar_width(levels.threshold, trace_h);
+    size_t from = levels.first > (size_t)(4 * zoom) ? levels.first - (size_t)(4 * zoom) : 0;
+    int previous_y = -1;
+    for (int x = 0; x < width; ++x) {
+        size_t i = from + (size_t)x * (size_t)zoom;
+        if (i >= RF_APP_RAW_SAMPLES) break;
+        int strongest = -128;
+        for (int k = 0; k < zoom && i + (size_t)k < RF_APP_RAW_SAMPLES; ++k) {
+            if (s_burst[i + (size_t)k] > strongest) strongest = s_burst[i + (size_t)k];
+        }
+        int h = rf_app__bar_width(strongest, trace_h);
+        if (h > 0) (void)display__fill_rect((int16_t)x, (int16_t)(top + trace_h - h), 1, (int16_t)h, primary);
+        if (x % 4 == 0) (void)display__fill_rect((int16_t)x, (int16_t)threshold_y, 2, 1, text);
+        int y = strongest >= levels.threshold ? wave_high : wave_low;
+        if (previous_y >= 0 && y != previous_y) {
+            (void)display__draw_line((int16_t)x, (int16_t)wave_high, (int16_t)x, (int16_t)wave_low, text);
+        }
+        (void)display__fill_rect((int16_t)x, (int16_t)y, 1, 1, text);
+        previous_y = y;
+    }
+}
+
+static void rf_app__draw(const rf_app_scan_t *scan) {
     uint16_t background = config__get_color_background();
     uint16_t primary = config__get_color_primary();
     uint16_t text = config__get_color_text();
     int width = display__width();
     int height = display__height();
+    int rows = rf_app__rows(height);
     if (display__begin_frame() != BRUCE_OK) return;
     (void)display__fill_screen(background);
     (void)display__set_text_size(1);
@@ -305,132 +272,321 @@ static void rf_app__raw_draw(uint32_t khz, int zoom, bool have_burst) {
     (void)display__set_text_color(background);
     (void)display__set_cursor(2, 2);
     char line[64];
-    snprintf(line, sizeof(line), "RF raw  %u.%03u MHz  %d us/px", (unsigned)(khz / 1000u), (unsigned)(khz % 1000u),
-             zoom * (int)RF_APP_RAW_PERIOD_US);
+    snprintf(line, sizeof(line), "RF %s  %s  %d us/px", scan->info.chip, scan->follow ? "follow" : "fixed",
+             scan->zoom * (int)RF_APP_RAW_PERIOD_US);
     (void)display__print(line);
 
-    int top = RF_APP_TITLE_H + 2;
-    int bottom = height - 2 * RF_APP_FOOTER_H;
-    int trace_h = (bottom - top) * 2 / 3; /* Signal strength above, on/off below. */
-    int wave_high = top + trace_h + 4, wave_low = bottom - 2;
+    rf_app__draw_rows(scan, width, rows, primary, background, text);
+    int footer = height - rf_app__footer_h();
+    int top = RF_APP_TITLE_H + 4 + rows * RF_APP_ROW_H;
+    int bottom = footer - 2;
+    (void)display__draw_line(0, (int16_t)(top - 2), (int16_t)(width - 1), (int16_t)(top - 2), primary);
+    if (scan->have_burst) rf_app__draw_pulses(scan->zoom, width, top, bottom, primary, text);
+
     (void)display__set_text_color(text);
-    if (have_burst) {
-        rf_app_levels_t levels = rf_app__levels(s_burst, RF_APP_RAW_SAMPLES);
-        size_t from = levels.first > (size_t)(4 * zoom) ? levels.first - (size_t)(4 * zoom) : 0;
-        int threshold_y = top + trace_h - rf_app__bar_width((int16_t)levels.threshold, trace_h);
-        int previous_y = -1;
-        for (int x = 0; x < width; ++x) {
-            size_t i = from + (size_t)x * (size_t)zoom;
-            if (i >= RF_APP_RAW_SAMPLES) break;
-            int strongest = -128;
-            for (int k = 0; k < zoom && i + (size_t)k < RF_APP_RAW_SAMPLES; ++k) {
-                if (s_burst[i + (size_t)k] > strongest) strongest = s_burst[i + (size_t)k];
-            }
-            int h = rf_app__bar_width((int16_t)strongest, trace_h);
-            if (h > 0) (void)display__fill_rect((int16_t)x, (int16_t)(top + trace_h - h), 1, (int16_t)h, primary);
-            if (x % 4 == 0) (void)display__fill_rect((int16_t)x, (int16_t)threshold_y, 2, 1, text);
-            int y = strongest >= levels.threshold ? wave_high : wave_low;
-            if (previous_y >= 0 && y != previous_y) (void)display__draw_line((int16_t)x, (int16_t)wave_high, (int16_t)x, (int16_t)wave_low, text);
-            (void)display__fill_rect((int16_t)x, (int16_t)y, 1, 1, text);
-            previous_y = y;
-        }
-        size_t count = rf_app__pulses(s_burst, RF_APP_RAW_SAMPLES, &levels, s_pulses, RF_APP_RAW_PULSES);
+    if (scan->have_code) {
+        char name[16], value[20];
+        rf_decode__name(scan->code.protocol, name, sizeof(name));
+        rf_decode__hex(scan->code.value, value, sizeof(value));
+        snprintf(line, sizeof(line), "%s %ub %s %luus", name, scan->code.bits, value, (unsigned long)scan->code.pulse_us);
+    } else if (scan->have_burst) {
         int32_t shortest = 0;
-        for (size_t i = 0; i < count; ++i) {
+        for (size_t i = 0; i < scan->pulse_count; ++i) {
             int32_t us = abs(s_pulses[i]);
             if (shortest == 0 || us < shortest) shortest = us;
         }
-        snprintf(line, sizeof(line), "%u pulses  min %ld us  peak %d dBm", (unsigned)count, (long)shortest, levels.peak);
+        snprintf(line, sizeof(line), "%u.%03u RAW %u pulses min %ldus", (unsigned)(scan->burst_khz / 1000u),
+                 (unsigned)(scan->burst_khz % 1000u), (unsigned)scan->pulse_count, (long)shortest);
     } else {
-        snprintf(line, sizeof(line), "Waiting for a signal...");
+        snprintf(line, sizeof(line), "%s", scan->follow ? "Waiting for a signal..." : "No pulses here yet");
     }
-    (void)display__set_cursor(2, (int16_t)(height - 2 * RF_APP_FOOTER_H + 2));
+    (void)display__set_cursor(2, (int16_t)(footer + 2));
     (void)display__print(line);
-    (void)display__set_cursor(2, (int16_t)(height - RF_APP_FOOTER_H + 2));
-    (void)display__print("<> freq  ^v zoom  Back: exit");
+    if (input__has_touch()) {
+        int y = footer + RF_APP_FOOTER_H;
+        for (int i = 0; i < RF_APP_ACTION_COUNT; ++i) {
+            int x = width * i / RF_APP_ACTION_COUNT;
+            int w = width * (i + 1) / RF_APP_ACTION_COUNT - x;
+            bool lit = i == RF_APP_FOLLOW && scan->follow;
+            if (lit) (void)display__fill_rect((int16_t)(x + 1), (int16_t)(y + 1), (int16_t)(w - 2), RF_APP_BAR_H - 2, primary);
+            else (void)display__draw_rect((int16_t)(x + 1), (int16_t)(y + 1), (int16_t)(w - 2), RF_APP_BAR_H - 2, primary);
+            (void)display__set_text_color(lit ? background : text);
+            (void)display__set_cursor((int16_t)(x + (w - (int)strlen(RF_APP_BUTTONS[i]) * RF_APP_CHAR_W) / 2),
+                                      (int16_t)(y + (RF_APP_BAR_H - RF_APP_ROW_H) / 2));
+            (void)display__print(RF_APP_BUTTONS[i]);
+        }
+    } else {
+        (void)display__set_cursor(2, (int16_t)(footer + RF_APP_FOOTER_H + 2));
+        (void)display__print(input__has_keyboard() ? "^v pick  <> zoom  OK: menu  Esc" : "Prev/Next: pick  OK: menu");
+    }
     (void)display__present();
 }
 
-/* Captures until Back, drawing each burst that stands out of the noise. */
-static bruce_result_t rf_app__raw_gui(rf_app_scan_t *scan, size_t frequency) {
-    int zoom = 4;
-    bool have_burst = false, redraw = true;
+static bool rf_app__is_back(const bruce_input_event_t *event) {
+    bool key = event->type == BRUCE_INPUT_KEY && event->value != event->code;
+    return (event->code == BRUCE_INPUT_CODE_BACK && (key || event->type != BRUCE_INPUT_KEY)) ||
+           event->code == BRUCE_INPUT_CODE_BUTTON_B;
+}
+
+static void rf_app__select(rf_app_scan_t *scan, size_t selected, int rows) {
+    if (selected != scan->selected) scan->have_burst = scan->have_code = false;
+    scan->selected = selected;
+    if (scan->selected < scan->first_row) scan->first_row = scan->selected;
+    if (scan->selected >= scan->first_row + (size_t)rows) scan->first_row = scan->selected - (size_t)rows + 1;
+}
+
+/* Writes the burst to /BruceRF: its code when decoded, else the raw pulses.
+ * Sets `out_path` to where. */
+static bruce_result_t rf_app__save(const rf_app_scan_t *scan, char *out_path, size_t path_size) {
+    if (!scan->have_burst) return BRUCE_ERR_NOT_FOUND;
+    size_t length = rf_decode__sub(scan->burst_khz, scan->have_code ? &scan->code : NULL, s_pulses, scan->pulse_count,
+                                   s_sub, sizeof(s_sub));
+    if (length == 0) return BRUCE_ERR_RESOURCE_LIMIT;
+    char name[16] = "raw";
+    if (scan->have_code) rf_decode__name(scan->code.protocol, name, sizeof(name));
+    (void)storage__mkdir(RF_APP_SAVE_DIR);
+    bool exists = true;
+    for (int n = 1; exists && n < 1000; ++n) {
+        snprintf(out_path, path_size, "%s/%s_%d.sub", RF_APP_SAVE_DIR, name, n);
+        if (storage__exists(out_path, &exists) != BRUCE_OK) return BRUCE_ERR_IO;
+    }
+    if (exists) return BRUCE_ERR_RESOURCE_LIMIT;
+    bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
+    bruce_result_t result = storage__open(out_path, BRUCE_STORAGE_OPEN_WRITE | BRUCE_STORAGE_OPEN_CREATE, &file);
+    if (result != BRUCE_OK) return result;
+    size_t written = 0;
+    result = storage__write(file, s_sub, length, &written);
+    bruce_result_t closed = storage__close(file);
+    if (result == BRUCE_OK && written != length) result = BRUCE_ERR_IO;
+    return result == BRUCE_OK ? closed : result;
+}
+
+static void rf_app__save_gui(const rf_app_scan_t *scan) {
+    char path[64], message[96];
+    bruce_result_t result = rf_app__save(scan, path, sizeof(path));
+    if (result == BRUCE_OK) snprintf(message, sizeof(message), "Saved %s", path);
+    else if (result == BRUCE_ERR_NOT_FOUND) snprintf(message, sizeof(message), "No signal to save yet");
+    else snprintf(message, sizeof(message), "Saving failed: %s", result__to_string(result));
+    (void)dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, "RF", message);
+}
+
+static void rf_app__act(rf_app_scan_t *scan, rf_app_action_t action) {
+    if (action == RF_APP_FOLLOW) scan->follow = true;
+    else if (action == RF_APP_ZOOM_IN && scan->zoom > 1) scan->zoom /= 2;
+    else if (action == RF_APP_ZOOM_OUT && scan->zoom < RF_APP_RAW_ZOOM_MAX) scan->zoom *= 2;
+    else if (action == RF_APP_SAVE) rf_app__save_gui(scan);
+    else if (action == RF_APP_EXIT) scan->exit = true;
+}
+
+/* Select's menu: what three-button devices have no keys for. */
+static void rf_app__menu(rf_app_scan_t *scan) {
+    static const bruce_dialog_choice_t choices[] = {
+        {.label = "Follow strongest", .value = "follow"},
+        {.label = "Zoom in",          .value = "in"    },
+        {.label = "Zoom out",         .value = "out"   },
+        {.label = "Save .sub",        .value = "save"  },
+        {.label = "Exit",             .value = "exit"  },
+        {.label = "Back",             .value = "back"  },
+    };
+    size_t selected = 0;
+    if (dialog__choice("RF", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected) != BRUCE_OK) return;
+    if (selected < RF_APP_ACTION_COUNT) rf_app__act(scan, (rf_app_action_t)selected);
+}
+
+/* A tap on a frequency picks it; on the bar, its button. */
+static void rf_app__touch(rf_app_scan_t *scan, const bruce_input_event_t *event, int rows) {
+    if (event->action == BRUCE_INPUT_PRESS) {
+        scan->touch_x = event->x;
+        scan->touch_y = event->y;
+        return;
+    }
+    if (event->action != BRUCE_INPUT_RELEASE || abs(event->x - scan->touch_x) > RF_APP_TAP_PX ||
+        abs(event->y - scan->touch_y) > RF_APP_TAP_PX) {
+        return;
+    }
+    int height = display__height();
+    int bar_y = height - RF_APP_BAR_H;
+    int row = (event->y - RF_APP_TITLE_H - 2) / RF_APP_ROW_H;
+    if (event->y >= bar_y) {
+        int button = event->x * RF_APP_ACTION_COUNT / display__width();
+        if (button >= 0 && button < RF_APP_ACTION_COUNT) rf_app__act(scan, (rf_app_action_t)button);
+    } else if (event->y >= RF_APP_TITLE_H + 2 && row < rows && scan->first_row + (size_t)row < scan->count) {
+        scan->follow = false;
+        rf_app__select(scan, scan->first_row + (size_t)row, rows);
+    }
+}
+
+static void rf_app__handle(rf_app_scan_t *scan, const bruce_input_event_t *event, int rows) {
+    if (event->type == BRUCE_INPUT_TOUCH) {
+        rf_app__touch(scan, event, rows);
+        return;
+    }
+    if (event->action != BRUCE_INPUT_PRESS) return;
+    if (rf_app__is_back(event)) {
+        scan->exit = true;
+        return;
+    }
+    bool key = event->type != BRUCE_INPUT_KEY || event->value != event->code;
+    int32_t code = event->code;
+    if (key && (code == BRUCE_INPUT_CODE_UP || code == BRUCE_INPUT_CODE_PREV)) {
+        scan->follow = false;
+        rf_app__select(scan, scan->selected > 0 ? scan->selected - 1 : scan->count - 1, rows);
+    } else if (key && (code == BRUCE_INPUT_CODE_DOWN || code == BRUCE_INPUT_CODE_NEXT)) {
+        scan->follow = false;
+        rf_app__select(scan, (scan->selected + 1) % scan->count, rows);
+    } else if (key && code == BRUCE_INPUT_CODE_LEFT) {
+        rf_app__act(scan, RF_APP_ZOOM_IN);
+    } else if (key && code == BRUCE_INPUT_CODE_RIGHT) {
+        rf_app__act(scan, RF_APP_ZOOM_OUT);
+    } else if (code == BRUCE_INPUT_CODE_SELECT || code == BRUCE_INPUT_CODE_BUTTON_A || code == '\r') {
+        rf_app__menu(scan);
+    }
+}
+
+/* Keeps the capture when it holds a signal: its pulses, and its code when one decodes. */
+static bool rf_app__take_burst(rf_app_scan_t *scan, uint32_t khz) {
+    rf_app_levels_t levels = rf_app__levels(s_capture, RF_APP_RAW_SAMPLES);
+    if (!levels.signal) return false;
+    memcpy(s_burst, s_capture, sizeof(s_burst));
+    scan->have_burst = true;
+    scan->burst_khz = khz;
+    scan->pulse_count = rf_app__pulses(s_burst, RF_APP_RAW_SAMPLES, &levels, s_pulses, RF_APP_RAW_PULSES);
+    scan->have_code = rf_decode__rcswitch(s_pulses, scan->pulse_count, &scan->code);
+    return true;
+}
+
+/* Each round sweeps every frequency, then captures the selected one's
+ * pulses, until Back. */
+static bruce_result_t rf_app__gui_view(rf_app_scan_t *scan) {
+    int rows = rf_app__rows(display__height());
+    rf_app__select(scan, scan->selected, rows);
     (void)input__flush();
     for (;;) {
+        /* Everything queued while the radio worked, so touch doesn't lag. */
         bruce_input_event_t event;
         bruce_result_t input = input__read(&event, RF_APP_INPUT_MS);
         if (input == BRUCE_ERR_NOT_FOREGROUND) {
             (void)runtime__delay(RF_APP_HIDDEN_DELAY_MS);
-            redraw = true;
             continue;
         }
-        if (input == BRUCE_OK && event.action == BRUCE_INPUT_PRESS) {
-            if (rf_app__is_back(&event)) return BRUCE_OK;
-            bool key = event.type != BRUCE_INPUT_KEY || event.value != event.code;
-            if (key && (event.code == BRUCE_INPUT_CODE_RIGHT || event.code == BRUCE_INPUT_CODE_NEXT)) {
-                frequency = (frequency + 1) % scan->count;
-                have_burst = false;
-                redraw = true;
-            } else if (key && (event.code == BRUCE_INPUT_CODE_LEFT || event.code == BRUCE_INPUT_CODE_PREV)) {
-                frequency = (frequency + scan->count - 1) % scan->count;
-                have_burst = false;
-                redraw = true;
-            } else if (key && event.code == BRUCE_INPUT_CODE_UP && zoom > 1) {
-                zoom /= 2;
-                redraw = true;
-            } else if (key && event.code == BRUCE_INPUT_CODE_DOWN && zoom < RF_APP_RAW_ZOOM_MAX) {
-                zoom *= 2;
-                redraw = true;
-            }
+        while (input == BRUCE_OK && !scan->exit) {
+            rf_app__handle(scan, &event, rows);
+            input = input__read(&event, 0);
         }
-        bruce_result_t result = rf__capture(scan->module, scan->khz[frequency], RF_APP_RAW_PERIOD_US, s_capture, RF_APP_RAW_SAMPLES);
+        if (scan->exit) return BRUCE_OK;
+        bruce_result_t result = rf_app__sweep(scan);
         if (result != BRUCE_OK) return result;
-        if (rf_app__levels(s_capture, RF_APP_RAW_SAMPLES).signal) {
-            memcpy(s_burst, s_capture, sizeof(s_burst));
-            have_burst = true;
-            redraw = true;
-        }
-        if (redraw) rf_app__raw_draw(scan->khz[frequency], zoom, have_burst);
-        redraw = false;
+        size_t strongest = rf_app__strongest(scan);
+        if (scan->follow && strongest < scan->count) rf_app__select(scan, strongest, rows);
+        result = rf__capture(scan->module, scan->khz[scan->selected], RF_APP_RAW_PERIOD_US, s_capture,
+                             RF_APP_RAW_SAMPLES);
+        if (result != BRUCE_OK) return result;
+        rf_app__take_burst(scan, scan->khz[scan->selected]);
+        rf_app__draw(scan);
     }
 }
 
-/* Waits for a burst on `khz` and prints its pulses. */
-static bruce_result_t rf_app__raw_print(rf_app_scan_t *scan, uint32_t khz) {
-    for (int waited = 0; waited < RF_APP_RAW_WAIT_MS; waited += (int)(RF_APP_RAW_SAMPLES * RF_APP_RAW_PERIOD_US / 1000u)) {
+/* Holds a module and lists the frequencies it tunes; says why not on failure. */
+static bruce_result_t rf_app__start(rf_app_scan_t *scan, const char *name, bool gui) {
+    memset(scan, 0, sizeof(*scan));
+    scan->follow = true;
+    scan->zoom = RF_APP_RAW_ZOOM;
+    bruce_result_t result = rf_app__find(name, &scan->module, &scan->info);
+    if (result == BRUCE_OK) result = rf__open(scan->module);
+    if (result != BRUCE_OK) {
+        const char *message = result == BRUCE_ERR_NOT_FOUND ? "No RF module found"
+                              : result == BRUCE_ERR_BUSY    ? "The RF module is in use by another app"
+                                                            : "Could not start the RF module";
+        if (gui) (void)dialog__message(BRUCE_DIALOG_ERROR, "RF", message);
+        else stdio__printf("rf: %s (%s)\n", message, result__to_string(result));
+        return result;
+    }
+    for (size_t i = 0; i < RF_APP_FREQUENCY_COUNT; ++i) {
+        if (!rf_app__tunes(&scan->info, RF_APP_FREQUENCIES_KHZ[i])) continue;
+        if (RF_APP_FREQUENCIES_KHZ[i] == 433920u) scan->selected = scan->count;
+        scan->khz[scan->count] = RF_APP_FREQUENCIES_KHZ[i];
+        scan->peak[scan->count] = RF_APP_MIN_DBM;
+        scan->count++;
+    }
+    return BRUCE_OK;
+}
+
+static bruce_result_t rf_app__finish(rf_app_scan_t *scan, bruce_result_t result, bool gui) {
+    (void)rf__close(scan->module);
+    if (result != BRUCE_OK) {
+        if (gui) (void)dialog__message(BRUCE_DIALOG_ERROR, "RF", "The RF module stopped answering");
+        else stdio__printf("rf: failed (%s)\n", result__to_string(result));
+    }
+    return result;
+}
+
+/* Waits for a burst on `khz` and prints its code and pulses; `save` writes them to /BruceRF. */
+static bruce_result_t rf_app__print_pulses(rf_app_scan_t *scan, uint32_t khz, bool save) {
+    int round_ms = (int)(RF_APP_RAW_SAMPLES * RF_APP_RAW_PERIOD_US / 1000u);
+    for (int waited = 0; waited < RF_APP_RAW_WAIT_MS; waited += round_ms) {
         bruce_result_t result = rf__capture(scan->module, khz, RF_APP_RAW_PERIOD_US, s_capture, RF_APP_RAW_SAMPLES);
         if (result != BRUCE_OK) return result;
-        rf_app_levels_t levels = rf_app__levels(s_capture, RF_APP_RAW_SAMPLES);
-        if (!levels.signal) continue;
-        size_t count = rf_app__pulses(s_capture, RF_APP_RAW_SAMPLES, &levels, s_pulses, RF_APP_RAW_PULSES);
-        stdio__printf("%u.%03u MHz, peak %d dBm, noise %d dBm, %u pulses (us, + on, - off):\n", (unsigned)(khz / 1000u),
-                      (unsigned)(khz % 1000u), levels.peak, levels.floor, (unsigned)count);
-        for (size_t i = 0; i < count; ++i) stdio__printf("%ld%c", (long)s_pulses[i], i + 1 < count ? ' ' : '\n');
+        if (!rf_app__take_burst(scan, khz)) continue;
+        if (scan->have_code) {
+            char name[16], value[20];
+            rf_decode__name(scan->code.protocol, name, sizeof(name));
+            rf_decode__hex(scan->code.value, value, sizeof(value));
+            stdio__printf("%s (RCSwitch %d), %u bits, 0x%s, pulse %lu us\n", name, scan->code.protocol,
+                          scan->code.bits, value, (unsigned long)scan->code.pulse_us);
+        } else {
+            stdio__printf("No known protocol\n");
+        }
+        stdio__printf("%u.%03u MHz, %u pulses (us, + on, - off):\n", (unsigned)(khz / 1000u), (unsigned)(khz % 1000u),
+                      (unsigned)scan->pulse_count);
+        for (size_t i = 0; i < scan->pulse_count; ++i) {
+            stdio__printf("%ld%c", (long)s_pulses[i], i + 1 < scan->pulse_count ? ' ' : '\n');
+        }
+        if (save) {
+            char path[64];
+            result = rf_app__save(scan, path, sizeof(path));
+            if (result == BRUCE_OK) stdio__printf("Saved %s\n", path);
+            else stdio__printf("rf: saving failed (%s)\n", result__to_string(result));
+            return result;
+        }
         return BRUCE_OK;
     }
     stdio__printf("No signal on %u.%03u MHz\n", (unsigned)(khz / 1000u), (unsigned)(khz % 1000u));
     return BRUCE_OK;
 }
 
-/* `mhz` like "433.92"; NULL for 433.92 MHz, or the first frequency the module tunes. */
-static bruce_result_t rf_app__raw(const char *name, const char *mhz, bool gui) {
+/* The scan with pulses on screen; in a terminal, one sweep (`pulses` false)
+ * or one burst's pulses on `mhz` (like "433.92"; NULL for 433.92 MHz). */
+static bruce_result_t rf_app__run(const char *name, bool pulses, const char *mhz, bool save, bool gui) {
     rf_app_scan_t *scan = &s_scan;
-    bruce_result_t result = rf_app__start(scan, name, gui, "RF raw");
+    bruce_result_t result = rf_app__start(scan, name, gui);
     if (result != BRUCE_OK) return result;
     uint32_t khz = 0;
     if (mhz != NULL) {
         char *end = NULL;
         double value = strtod(mhz, &end);
-        if (end == mhz || *end != '\0' || value <= 0) return rf_app__finish(scan, BRUCE_ERR_INVALID_ARGUMENT, gui, "RF raw");
+        if (end == mhz || *end != '\0' || value <= 0) return rf_app__finish(scan, BRUCE_ERR_INVALID_ARGUMENT, gui);
         khz = (uint32_t)(value * 1000.0 + 0.5);
+        for (size_t i = 0; i < scan->count; ++i) {
+            if (scan->khz[i] == khz) {
+                scan->selected = i;
+                scan->follow = false;
+            }
+        }
     }
-    size_t frequency = 0;
-    for (size_t i = 0; i < scan->count; ++i) {
-        if (scan->khz[i] == (khz != 0 ? khz : 433920u)) frequency = i;
+    if (scan->count == 0) {
+        result = BRUCE_ERR_UNSUPPORTED;
+    } else if (gui) {
+        result = rf_app__gui_view(scan);
+    } else if (pulses) {
+        result = rf_app__print_pulses(scan, khz != 0 ? khz : scan->khz[scan->selected], save);
+    } else {
+        result = rf_app__sweep(scan);
+        for (size_t i = 0; result == BRUCE_OK && i < scan->count; ++i) {
+            stdio__printf("%3u.%03u MHz  %4d dBm\n", (unsigned)(scan->khz[i] / 1000u),
+                          (unsigned)(scan->khz[i] % 1000u), scan->dbm[i]);
+        }
     }
-    if (gui && scan->count > 0) result = rf_app__raw_gui(scan, frequency);
-    else if (!gui) result = rf_app__raw_print(scan, khz != 0 ? khz : scan->khz[frequency]);
-    return rf_app__finish(scan, result, gui, "RF raw");
+    return rf_app__finish(scan, result, gui);
 }
 
 static void rf_app__list(void) {
@@ -448,24 +604,7 @@ static void rf_app__list(void) {
     }
 }
 
-static int rf_app__gui(void) {
-    static const bruce_dialog_choice_t choices[] = {
-        {.label = "Scan",       .value = "scan"},
-        {.label = "Raw signal", .value = "raw" },
-        {.label = "Exit",       .value = "exit"},
-    };
-    for (;;) {
-        size_t selected = 0;
-        bruce_result_t result =
-            dialog__choice_launcher("RF", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected);
-        if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == 2)) return 0;
-        if (result != BRUCE_OK) return result;
-        if (selected == 0) (void)rf_app__scan(NULL, true);
-        else (void)rf_app__raw(NULL, NULL, true);
-    }
-}
-
-/* The launcher's RF submenu runs "rf scan" and "rf raw" (embedded_resources/json/launcher.json). */
+/* The launcher's RF entry runs "rf scan" (embedded_resources/json/launcher.json). */
 int rf_app_main(int argc, char **argv) {
     ArgParser *root = ap_new_parser();
     if (root == NULL) return BRUCE_ERR_NO_MEMORY;
@@ -473,9 +612,11 @@ int rf_app_main(int argc, char **argv) {
     ArgParser *scan = ap_new_cmd(root, "scan");
     ArgParser *raw = ap_new_cmd(root, "raw");
     ArgParser *list = ap_new_cmd(root, "list");
-    ap_set_helptext(scan, "Measure the signal on common sub-GHz frequencies.");
+    ap_set_helptext(scan, "Measure common sub-GHz frequencies; on screen, with the pulses of the strongest.");
     ap_add_optional_arg(scan, "module", "Module name (default: the first free one)");
-    ap_set_helptext(raw, "Show a remote's on/off pulses on one frequency.");
+    ap_set_helptext(raw, "Decode a remote's signal on one frequency and show its pulses.");
+    ap_add_flag(raw, "save");
+    ap_set_opt_help(raw, "save", "Save it as a .sub file in /BruceRF");
     ap_add_optional_arg(raw, "frequency", "Frequency in MHz (default 433.92)");
     ap_add_optional_arg(raw, "module", "Module name (default: the first free one)");
     ap_set_helptext(list, "List the RF modules.");
@@ -491,25 +632,17 @@ int rf_app_main(int argc, char **argv) {
     }
     ArgParser *command = ap_get_cmd_parser(root);
     bool gui = runtime__is_gui_requested();
-    int result = BRUCE_OK;
-    if (command == scan) {
-        char name[BRUCE_RF_NAME_MAX] = {0};
-        const char *module = ap_get_arg(scan, "module");
-        if (module != NULL) snprintf(name, sizeof(name), "%s", module);
+    if (command == list || (command == NULL && !gui)) {
+        rf_app__list();
         ap_free(root);
-        return rf_app__scan(module != NULL ? name : NULL, gui);
+        return BRUCE_OK;
     }
-    if (command == raw) {
-        char name[BRUCE_RF_NAME_MAX] = {0}, mhz[16] = {0};
-        const char *module = ap_get_arg(raw, "module");
-        const char *frequency = ap_get_arg(raw, "frequency");
-        if (module != NULL) snprintf(name, sizeof(name), "%s", module);
-        if (frequency != NULL) snprintf(mhz, sizeof(mhz), "%s", frequency);
-        ap_free(root);
-        return rf_app__raw(module != NULL ? name : NULL, frequency != NULL ? mhz : NULL, gui);
-    }
-    if (command == list || !gui) rf_app__list();
-    else result = rf_app__gui();
+    char name[BRUCE_RF_NAME_MAX] = {0}, mhz[16] = {0};
+    const char *module = command != NULL ? ap_get_arg(command, "module") : NULL;
+    const char *frequency = command == raw ? ap_get_arg(raw, "frequency") : NULL;
+    if (module != NULL) snprintf(name, sizeof(name), "%s", module);
+    if (frequency != NULL) snprintf(mhz, sizeof(mhz), "%s", frequency);
+    bool save = command == raw && ap_found(raw, "save");
     ap_free(root);
-    return result;
+    return rf_app__run(module != NULL ? name : NULL, command == raw, frequency != NULL ? mhz : NULL, save, gui);
 }

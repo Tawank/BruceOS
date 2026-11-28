@@ -1659,8 +1659,11 @@ a time holds a module between `rf__open()` and `rf__close()`, or its exit,
 which powers it up and down through `hal_device_get()`/`put()`. A module
 measures the signal on a frequency (`rf__rssi()`), or many times at a fixed
 interval (`rf__capture()`), which traces a remote's on/off pulses. The
-built-in `rf` app scans common remote frequencies and shows those pulses
-("Raw signal", `rf raw`). The SX1262 has no OOK demodulator or direct
+built-in `rf` app scans common remote frequencies and, on the same screen,
+shows the pulses of the strongest one (or a picked one; `rf raw` prints
+them). It decodes them with RCSwitch's twelve protocols
+(`src/modules/rf/rf_decode.c`) and saves a burst to `/BruceRF` as a `.sub`
+file: protocol, bits, key and TE when decoded, else `RAW_Data`. The SX1262 has no OOK demodulator or direct
 receive mode, so this signal-strength trace is the closest it gets to the
 data-pin views a CC1101 allows.
 

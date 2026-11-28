@@ -311,6 +311,7 @@ idf_component_register(SRCS
                      "modules/ir/ir_tvbgone.c"
                     "modules/nrf24/nrf24_app.c"
                     "modules/rf/rf_app.c"
+                    "modules/rf/rf_decode.c"
                     "modules/gps/gps_app.c"
                     "modules/bparted/bparted_app.c"
                     "modules/bparted/bparted_cli.c"
@@ -664,7 +665,7 @@ target_include_directories(bruce_sdk_builtin_nrf24_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/nrf24")
 
-add_library(bruce_sdk_builtin_rf_check OBJECT "modules/rf/rf_app.c")
+add_library(bruce_sdk_builtin_rf_check OBJECT "modules/rf/rf_app.c" "modules/rf/rf_decode.c")
 target_include_directories(bruce_sdk_builtin_rf_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/rf")
