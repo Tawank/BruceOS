@@ -5,6 +5,7 @@
 
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h" // IWYU pragma: keep
 #include "freertos/task.h"
 #include "hal/hal_gpio.h"
@@ -166,25 +167,50 @@ static size_t cc1101__get_bands(const hal_device_t *device, const hal_rf_band_t 
     return sizeof(cc1101__bands) / sizeof(cc1101__bands[0]);
 }
 
-static bruce_result_t cc1101__rssi(const hal_device_t *device, uint32_t frequency_khz, int16_t *out_dbm) {
-    cc1101_t *chip = device->state->data;
+static bool cc1101__tune(const cc1101_t *chip, uint32_t frequency_khz) {
     uint32_t frf = (uint32_t)(((uint64_t)frequency_khz << 16) / CC1101_CRYSTAL_KHZ);
     uint8_t frequency[] = {CC1101_FREQ2 | CC1101_BURST, (uint8_t)(frf >> 16), (uint8_t)(frf >> 8), (uint8_t)frf};
     bool ok = cc1101__strobe(chip, CC1101_SIDLE) && cc1101__wait_state(chip, CC1101_MARC_IDLE) &&
               cc1101__transfer(chip, frequency, NULL, sizeof(frequency)) && cc1101__strobe(chip, CC1101_SRX) &&
               cc1101__wait_state(chip, CC1101_MARC_RX);
-    if (!ok) return BRUCE_ERR_IO;
-    esp_rom_delay_us(CC1101_RSSI_SETTLE_US);
+    if (ok) esp_rom_delay_us(CC1101_RSSI_SETTLE_US);
+    return ok;
+}
+
+static bool cc1101__read_rssi(const cc1101_t *chip, int *out_dbm) {
+    uint8_t raw = 0;
+    if (!cc1101__status(chip, CC1101_RSSI, &raw)) return false;
+    /* Two's complement in half dB, minus the offset (RadioLib's 74). */
+    *out_dbm = (int)(int8_t)raw / 2 - CC1101_RSSI_OFFSET;
+    return true;
+}
+
+static bruce_result_t cc1101__rssi(const hal_device_t *device, uint32_t frequency_khz, int16_t *out_dbm) {
+    cc1101_t *chip = device->state->data;
+    if (!cc1101__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
     int best = -200;
     for (int i = 0; i < CC1101_RSSI_SAMPLES; ++i) {
-        uint8_t raw = 0;
-        if (!cc1101__status(chip, CC1101_RSSI, &raw)) return BRUCE_ERR_IO;
-        /* Two's complement in half dB, minus the offset (RadioLib's 74). */
-        int dbm = (int)(int8_t)raw / 2 - CC1101_RSSI_OFFSET;
+        int dbm = 0;
+        if (!cc1101__read_rssi(chip, &dbm)) return BRUCE_ERR_IO;
         if (dbm > best) best = dbm;
         esp_rom_delay_us(250);
     }
     *out_dbm = (int16_t)best;
+    return BRUCE_OK;
+}
+
+/* A reading that can't keep up is taken late. */
+static bruce_result_t
+cc1101__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count) {
+    cc1101_t *chip = device->state->data;
+    if (!cc1101__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
+    int64_t start = esp_timer_get_time();
+    for (size_t i = 0; i < count; ++i) {
+        while (esp_timer_get_time() < start + (int64_t)i * period_us) {}
+        int dbm = 0;
+        if (!cc1101__read_rssi(chip, &dbm)) return BRUCE_ERR_IO;
+        out_dbm[i] = (int8_t)(dbm < -127 ? -127 : dbm);
+    }
     return BRUCE_OK;
 }
 
@@ -193,7 +219,7 @@ static void cc1101__describe(const hal_device_t *device, char *out, size_t size)
     snprintf(out, size, "version 0x%02X", chip->version);
 }
 
-static const hal_rf_api_t cc1101__api = {.bands = cc1101__get_bands, .rssi = cc1101__rssi};
+static const hal_rf_api_t cc1101__api = {.bands = cc1101__get_bands, .rssi = cc1101__rssi, .capture = cc1101__capture};
 
 const hal_driver_t cc1101_driver = {
     .name = "cc1101",

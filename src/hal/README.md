@@ -146,7 +146,8 @@ sleeps.
 
 An RF-class driver (`drivers/rf/`: `sx1262.c`, `cc1101.c`) is a sub-GHz
 transceiver on an SPI bus. It gives the bands it tunes and measures the
-signal on a frequency (`hal_rf_rssi()`), between `hal_device_get()` and
+signal on a frequency, once (`hal_rf_rssi()`) or at a fixed interval
+(`hal_rf_capture()`, holding the bus meanwhile), between `hal_device_get()` and
 `put()`: `start` powers the chip and sets it up, `stop` puts it to sleep and
 cuts its rail. Apps reach them through Core's `core_sdk/rf.h`, which lets
 one process at a time hold a module. The T-Deck MAX's SX1262 is board.c's

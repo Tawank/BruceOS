@@ -230,6 +230,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `nrf24__scan` (nrf24.h)
 - `rf__open` (rf.h)
 - `rf__rssi` (rf.h)
+- `rf__capture` (rf.h)
 
 ### `ssh`
 
@@ -17681,6 +17682,8 @@ rf__open() and rf__close() (or its exit) to use it.
 |---|---|
 | `BRUCE_RF_NAME_MAX` | `16` |
 | `BRUCE_RF_BANDS_MAX` | `3` |
+| `BRUCE_RF_CAPTURE_MAX` | `8192u` |
+| `BRUCE_RF_CAPTURE_PERIOD_MIN_US` | `10u` |
 
 ---
 
@@ -17816,6 +17819,39 @@ when the frequency is outside its bands.
 | `index` | `size_t` |  |
 | `frequency_khz` | `uint32_t` |  |
 | `out_dbm` | `int16_t *` |  |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `rf`
+
+
+---
+
+## rf__capture()
+
+```c
+bruce_result_t rf__capture(size_t index, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count);
+```
+
+Receives on `frequency_khz` and measures the signal `count` times, `period_us` apart, in dBm.
+
+Shows a remote's on/off pulses on modules without a data output (SX1262).
+Blocks for about `count` * `period_us`; a reading the module can't keep up
+with is taken late. Only for the process that opened the module.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `size_t` |  |
+| `frequency_khz` | `uint32_t` |  |
+| `period_us` | `uint32_t` | At least BRUCE_RF_CAPTURE_PERIOD_MIN_US. |
+| `out_dbm` | `int8_t *` |  |
+| `count` | `size_t` | 1 to BRUCE_RF_CAPTURE_MAX. |
 
 ### Returns
 

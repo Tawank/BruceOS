@@ -203,16 +203,16 @@ static size_t sx1262__get_bands(const hal_device_t *device, const hal_rf_band_t 
     return sizeof(sx1262__bands) / sizeof(sx1262__bands[0]);
 }
 
-static bruce_result_t sx1262__rssi(const hal_device_t *device, uint32_t frequency_khz, int16_t *out_dbm) {
-    sx1262_t *chip = device->state->data;
-    if (!sx1262__command1(chip, SX1262_SET_STANDBY, SX1262_STANDBY_RC)) return BRUCE_ERR_IO;
+/* Receives on `frequency_khz`, recalibrating the image rejection when it moved away. */
+static bool sx1262__tune(sx1262_t *chip, uint32_t frequency_khz) {
+    if (!sx1262__command1(chip, SX1262_SET_STANDBY, SX1262_STANDBY_RC)) return false;
     int mhz = (int)(frequency_khz / 1000u);
     if (mhz < chip->image_min_mhz || mhz > chip->image_max_mhz) {
         int low = mhz - SX1262_IMAGE_SPAN_MHZ, high = mhz + SX1262_IMAGE_SPAN_MHZ;
         /* RadioLib: floor((min - 1) / 4) and ceil((max + 1) / 4), in MHz. */
         uint8_t image[] = {(uint8_t)((low - 1) / 4), (uint8_t)((high + 1 + 3) / 4)};
         if (!sx1262__command(chip, SX1262_CALIBRATE_IMAGE, image, sizeof(image)) || !sx1262__wait(chip)) {
-            return BRUCE_ERR_IO;
+            return false;
         }
         chip->image_min_mhz = (int16_t)low;
         chip->image_max_mhz = (int16_t)high;
@@ -224,19 +224,52 @@ static bruce_result_t sx1262__rssi(const hal_device_t *device, uint32_t frequenc
     };
     if (!sx1262__command(chip, SX1262_SET_RF_FREQUENCY, frequency, sizeof(frequency)) ||
         !sx1262__command(chip, SX1262_SET_RX, rx_timeout, sizeof(rx_timeout))) {
-        return BRUCE_ERR_IO;
+        return false;
     }
     esp_rom_delay_us(SX1262_RSSI_SETTLE_US);
+    return true;
+}
+
+/* GetRssiInst: the signal now, in dBm. */
+static bool sx1262__read_rssi(const sx1262_t *chip, int *out_dbm) {
+    uint8_t tx[3] = {SX1262_GET_RSSI_INST}, rx[3] = {0};
+    if (!sx1262__transfer(chip, tx, rx, sizeof(tx))) return false;
+    *out_dbm = -(int)rx[2] / 2;
+    return true;
+}
+
+static bruce_result_t sx1262__rssi(const hal_device_t *device, uint32_t frequency_khz, int16_t *out_dbm) {
+    sx1262_t *chip = device->state->data;
+    if (!sx1262__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
     /* The strongest of a few readings: remote controls send in short bursts. */
-    int best = 255;
+    int best = -128;
     for (int i = 0; i < SX1262_RSSI_SAMPLES; ++i) {
-        uint8_t tx[3] = {SX1262_GET_RSSI_INST}, rx[3] = {0};
-        if (!sx1262__transfer(chip, tx, rx, sizeof(tx))) return BRUCE_ERR_IO;
-        if (rx[2] < best) best = rx[2];
+        int dbm = 0;
+        if (!sx1262__read_rssi(chip, &dbm)) return BRUCE_ERR_IO;
+        if (dbm > best) best = dbm;
         esp_rom_delay_us(250);
     }
-    *out_dbm = (int16_t)(-best / 2);
+    *out_dbm = (int16_t)best;
     return BRUCE_OK;
+}
+
+/* Holds the bus for the whole capture, so the SD card and display don't
+ * leave gaps in it. A reading that can't keep up is taken late. */
+static bruce_result_t
+sx1262__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count) {
+    sx1262_t *chip = device->state->data;
+    if (!sx1262__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
+    if (spi_device_acquire_bus(chip->spi, portMAX_DELAY) != ESP_OK) return BRUCE_ERR_IO;
+    bool ok = true;
+    int64_t start = esp_timer_get_time();
+    for (size_t i = 0; ok && i < count; ++i) {
+        while (esp_timer_get_time() < start + (int64_t)i * period_us) {}
+        int dbm = 0;
+        ok = sx1262__read_rssi(chip, &dbm);
+        out_dbm[i] = (int8_t)(dbm < -127 ? -127 : dbm);
+    }
+    spi_device_release_bus(chip->spi);
+    return ok ? BRUCE_OK : BRUCE_ERR_IO;
 }
 
 static void sx1262__describe(const hal_device_t *device, char *out, size_t size) {
@@ -244,7 +277,7 @@ static void sx1262__describe(const hal_device_t *device, char *out, size_t size)
     snprintf(out, size, "%s", chip->version);
 }
 
-static const hal_rf_api_t sx1262__api = {.bands = sx1262__get_bands, .rssi = sx1262__rssi};
+static const hal_rf_api_t sx1262__api = {.bands = sx1262__get_bands, .rssi = sx1262__rssi, .capture = sx1262__capture};
 
 const hal_driver_t sx1262_driver = {
     .name = "sx1262",

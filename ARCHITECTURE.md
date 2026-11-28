@@ -1656,10 +1656,13 @@ transmit, MouseJack, and constant-carrier jamming.
 `HAL_CLASS_RF` (`src/hal/drivers/rf/`: SX1262, CC1101) that the board
 describes. Any app lists them with `rf__count()`/`rf__info()`; one process at
 a time holds a module between `rf__open()` and `rf__close()`, or its exit,
-which powers it up and down through `hal_device_get()`/`put()`. So far a
-module measures the signal on a frequency (`rf__rssi()`); the built-in `rf`
-app scans common remote frequencies with it. The SX1262 has no OOK
-demodulator or direct receive mode, so recording remotes needs a CC1101.
+which powers it up and down through `hal_device_get()`/`put()`. A module
+measures the signal on a frequency (`rf__rssi()`), or many times at a fixed
+interval (`rf__capture()`), which traces a remote's on/off pulses. The
+built-in `rf` app scans common remote frequencies and shows those pulses
+("Raw signal", `rf raw`). The SX1262 has no OOK demodulator or direct
+receive mode, so this signal-strength trace is the closest it gets to the
+data-pin views a CC1101 allows.
 
 ## Public SDK and migration rules
 

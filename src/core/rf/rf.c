@@ -150,3 +150,19 @@ bruce_result_t rf__rssi(size_t index, uint32_t frequency_khz, int16_t *out_dbm) 
     rf__unlock();
     return result;
 }
+
+bruce_result_t rf__capture(size_t index, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count) {
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_RF);
+    if (result != BRUCE_OK) return result;
+    if (out_dbm == NULL || count == 0 || count > BRUCE_RF_CAPTURE_MAX || period_us < BRUCE_RF_CAPTURE_PERIOD_MIN_US) {
+        return BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    rf__lock();
+    if (index >= s_count || s_modules[index].owner != process__current_id()) {
+        rf__unlock();
+        return BRUCE_ERR_NOT_FOUND;
+    }
+    result = hal_rf_capture(s_modules[index].device, frequency_khz, period_us, out_dbm, count);
+    rf__unlock();
+    return result;
+}
