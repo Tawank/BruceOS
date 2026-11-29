@@ -38,23 +38,26 @@ static bool rf_decode__near(uint32_t duration, uint32_t expected, uint32_t toler
     return (duration > expected ? duration - expected : expected - duration) < tolerance;
 }
 
+/* A duration, whether on or off. */
+static uint32_t rf_decode__at(const int32_t *pulses, size_t i) { return (uint32_t)abs(pulses[i]); }
+
 /* receiveProtocol(): `timings[0]` is the gap that starts the frame, then
  * the data's pairs, then the next frame's sync before its gap. */
-static bool rf_decode__frame(const rf_decode_protocol_t *protocol, const uint32_t *timings, size_t count,
+static bool rf_decode__frame(const rf_decode_protocol_t *protocol, const int32_t *timings, size_t count,
                              rf_decode_code_t *out) {
     if (count <= 7) return false;
     uint32_t sync = protocol->sync[0] > protocol->sync[1] ? protocol->sync[0] : protocol->sync[1];
-    uint32_t delay = timings[0] / sync;
+    uint32_t delay = rf_decode__at(timings, 0) / sync;
     uint32_t tolerance = delay * RF_DECODE_TOLERANCE / 100;
     uint64_t value = 0;
     for (size_t i = protocol->inverted ? 2 : 1; i < count - 1; i += 2) {
         value <<= 1;
-        if (rf_decode__near(timings[i], delay * protocol->zero[0], tolerance) &&
-            rf_decode__near(timings[i + 1], delay * protocol->zero[1], tolerance)) {
+        if (rf_decode__near(rf_decode__at(timings, i), delay * protocol->zero[0], tolerance) &&
+            rf_decode__near(rf_decode__at(timings, i + 1), delay * protocol->zero[1], tolerance)) {
             continue;
         }
-        if (rf_decode__near(timings[i], delay * protocol->one[0], tolerance) &&
-            rf_decode__near(timings[i + 1], delay * protocol->one[1], tolerance)) {
+        if (rf_decode__near(rf_decode__at(timings, i), delay * protocol->one[0], tolerance) &&
+            rf_decode__near(rf_decode__at(timings, i + 1), delay * protocol->one[1], tolerance)) {
             value |= 1;
             continue;
         }
@@ -67,17 +70,14 @@ static bool rf_decode__frame(const rf_decode_protocol_t *protocol, const uint32_
 }
 
 bool rf_decode__rcswitch(const int32_t *pulses, size_t count, rf_decode_code_t *out_code) {
-    static uint32_t timings[512];
-    if (count > sizeof(timings) / sizeof(timings[0])) count = sizeof(timings) / sizeof(timings[0]);
-    for (size_t i = 0; i < count; ++i) timings[i] = (uint32_t)abs(pulses[i]);
     /* Each frame runs from one gap to the next; one cut off by the capture's end isn't tried. */
     for (size_t start = 0; start < count; ++start) {
-        if (timings[start] <= RF_DECODE_SEPARATION_US) continue;
+        if (rf_decode__at(pulses, start) <= RF_DECODE_SEPARATION_US) continue;
         size_t end = start + 1;
-        while (end < count && timings[end] <= RF_DECODE_SEPARATION_US) end++;
+        while (end < count && rf_decode__at(pulses, end) <= RF_DECODE_SEPARATION_US) end++;
         if (end >= count) break;
         for (size_t p = 0; p < RF_DECODE_PROTOCOL_COUNT; ++p) {
-            if (rf_decode__frame(&RF_DECODE_PROTOCOLS[p], timings + start, end - start, out_code)) {
+            if (rf_decode__frame(&RF_DECODE_PROTOCOLS[p], pulses + start, end - start, out_code)) {
                 out_code->protocol = (int)p + 1;
                 return true;
             }

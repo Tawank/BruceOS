@@ -93,7 +93,8 @@ typedef struct {
 
 static const char *const TAG = "bruce_http_async";
 
-static http_async__job_t s_jobs[HTTP_ASYNC__JOBS_MAX];
+/* Allocated while a job exists (in PSRAM when there is some), so no requests cost no RAM. */
+static http_async__job_t *s_jobs[HTTP_ASYNC__JOBS_MAX];
 static uint32_t s_generation;
 static StaticSemaphore_t s_lock_storage;
 static SemaphoreHandle_t s_lock;
@@ -127,8 +128,8 @@ static void http_async__lock(void) { xSemaphoreTake(s_lock, portMAX_DELAY); }
 static void http_async__unlock(void) { xSemaphoreGive(s_lock); }
 
 static http_async__job_t *http_async__find_locked(bruce_http_job_id_t id) {
-    http_async__job_t *job = &s_jobs[id & (HTTP_ASYNC__JOBS_MAX - 1)];
-    return job->state != HTTP_ASYNC__FREE && job->id == id ? job : NULL;
+    http_async__job_t *job = s_jobs[id & (HTTP_ASYNC__JOBS_MAX - 1)];
+    return job != NULL && job->id == id ? job : NULL;
 }
 
 static http_async__job_t *http_async__find_owned_locked(bruce_http_job_id_t id) {
@@ -144,21 +145,24 @@ static bool http_async__is_cancelled(const http_async__job_t *job) {
 static void http_async__release_locked(http_async__job_t *job) {
     free(job->copy);
     heap_caps_free(job->response);
-    memset(job, 0, sizeof(*job));
+    s_jobs[job->id & (HTTP_ASYNC__JOBS_MAX - 1)] = NULL;
+    heap_caps_free(job);
 }
 
 static size_t http_async__count_owned_locked(bruce_process_id_t owner) {
     size_t count = 0;
     for (size_t i = 0; i < HTTP_ASYNC__JOBS_MAX; ++i) {
-        count += s_jobs[i].state != HTTP_ASYNC__FREE && !s_jobs[i].cancelled && s_jobs[i].owner == owner;
+        count += s_jobs[i] != NULL && !s_jobs[i]->cancelled && s_jobs[i]->owner == owner;
     }
     return count;
 }
 
 static http_async__job_t *http_async__alloc_locked(void) {
     for (size_t i = 0; i < HTTP_ASYNC__JOBS_MAX; ++i) {
-        http_async__job_t *job = &s_jobs[i];
-        if (job->state != HTTP_ASYNC__FREE) continue;
+        if (s_jobs[i] != NULL) continue;
+        http_async__job_t *job = heap_caps_calloc(1, sizeof(*job), s_buffer_caps);
+        if (job == NULL) return NULL;
+        s_jobs[i] = job;
         if (++s_generation == 0) s_generation = 1;
         job->id = (s_generation << HTTP_ASYNC__INDEX_BITS) | (bruce_http_job_id_t)i;
         job->state = HTTP_ASYNC__QUEUED;

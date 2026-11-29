@@ -20,6 +20,7 @@
 #include "core_sdk/permission.h"
 
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
@@ -52,7 +53,7 @@ static bool s_scanning;
  * arrive (see bluetooth__collect_scan_result()) and shared out (guarded by
  * s_mutex) once BLUETOOTH__SCAN_DONE_BIT is set. */
 static int s_scan_refcount;
-static bluetooth__device_t s_scan_cache[BLUETOOTH__MAX_RESULTS];
+static bluetooth__device_t *s_scan_cache; /* Allocated for a round, freed once every waiter has it. */
 static size_t s_scan_cache_count;
 
 static void bluetooth__lock(void) {
@@ -86,9 +87,25 @@ static void bluetooth__copy_address(uint8_t destination[BRUCE_BLUETOOTH_ADDRESS_
     }
 }
 
+/* In PSRAM when there is some. */
+static bool bluetooth__cache_alloc_locked(void) {
+    if (s_scan_cache == NULL) {
+        s_scan_cache = heap_caps_calloc_prefer(
+            BLUETOOTH__MAX_RESULTS, sizeof(*s_scan_cache), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT
+        );
+    }
+    return s_scan_cache != NULL;
+}
+
+static void bluetooth__cache_free_locked(void) {
+    heap_caps_free(s_scan_cache);
+    s_scan_cache = NULL;
+    s_scan_cache_count = 0;
+}
+
 static void bluetooth__collect_scan_result(const struct ble_gap_disc_desc *result) {
     bluetooth__lock();
-    if (!s_scanning) {
+    if (!s_scanning || s_scan_cache == NULL) {
         bluetooth__unlock();
         return;
     }
@@ -228,6 +245,10 @@ bruce_result_t bluetooth__scan_start(uint32_t timeout_ms) {
         /* Fresh round: only clear the bit here, never in
          * bluetooth__scan_poll(), so multiple waiters can safely observe
          * the same completion. */
+        if (!bluetooth__cache_alloc_locked()) {
+            bluetooth__unlock();
+            return BRUCE_ERR_NO_MEMORY;
+        }
         xEventGroupClearBits(s_events, BLUETOOTH__SCAN_DONE_BIT);
         s_scan_cache_count = 0;
         s_scanning = true;
@@ -247,6 +268,7 @@ bruce_result_t bluetooth__scan_start(uint32_t timeout_ms) {
         int error = ble_gap_disc(s_own_addr_type, (int32_t)timeout_ms, &parameters, bluetooth__gap_event, NULL);
         if (error != 0) {
             s_scanning = false;
+            bluetooth__cache_free_locked();
             bluetooth__unlock();
             return error == BLE_HS_EBUSY ? BRUCE_ERR_BUSY : BRUCE_ERR_IO;
         }
@@ -283,6 +305,10 @@ int bluetooth__scan_poll(bluetooth__device_t *devices, size_t capacity, uint32_t
         count = 0; /* caller didn't want records (capacity 0 / devices NULL) */
     }
     if (s_scan_refcount > 0) s_scan_refcount--;
+    if (s_scan_refcount == 0) {
+        s_scanning = false;
+        bluetooth__cache_free_locked();
+    }
     bluetooth__unlock();
     return count;
 }
@@ -293,7 +319,10 @@ bruce_result_t bluetooth__scan_cancel(void) {
     if (s_scan_refcount > 0) s_scan_refcount--;
     bool last_waiter = s_scan_refcount == 0;
     bool was_scanning = s_scanning;
-    if (last_waiter) s_scanning = false;
+    if (last_waiter) {
+        s_scanning = false;
+        bluetooth__cache_free_locked();
+    }
     bluetooth__unlock();
     if (!last_waiter) return BRUCE_OK; /* someone else is still waiting on this round */
     if (!was_scanning) return BRUCE_OK; /* already finished on its own */
