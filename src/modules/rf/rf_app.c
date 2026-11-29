@@ -9,6 +9,7 @@
 #include "core_sdk/dialog.h"
 #include "core_sdk/display.h"
 #include "core_sdk/input.h"
+#include "core_sdk/notification.h"
 #include "core_sdk/result.h"
 #include "core_sdk/rf.h"
 #include "core_sdk/runtime.h"
@@ -27,16 +28,19 @@
 #define RF_APP_MAX_DBM (-30)
 #define RF_APP_SIGNAL_DBM (-80) /* Weaker than this is noise. */
 #define RF_APP_PEAK_DECAY 2     /* dB a peak falls each sweep. */
-#define RF_APP_HIDDEN_DELAY_MS 100
 #define RF_APP_INPUT_MS 20 /* Between rounds. */
 /* Pulses: 2048 readings 50 us apart, about 100 ms of a remote's signal. */
 #define RF_APP_RAW_PERIOD_US 50u
 #define RF_APP_RAW_SAMPLES 2048u
-#define RF_APP_RAW_RISE_DB 15 /* A burst stands this far above the noise. */
+#define RF_APP_RAW_RISE_DB 15  /* On stands at least this far above the noise. */
+#define RF_APP_RAW_HYSTERESIS 4 /* dB under the threshold before it counts as off again. */
+#define RF_APP_RAW_MIN_RUN 2    /* Readings: shorter on or off runs are noise. */
+#define RF_APP_RAW_MIN_PULSES 16 /* A remote's code has many more; noise rarely this many. */
 #define RF_APP_RAW_ZOOM 4     /* Readings per pixel at first. */
 #define RF_APP_RAW_ZOOM_MAX 16
 #define RF_APP_RAW_PULSES 256
 #define RF_APP_RAW_WAIT_MS 10000 /* For a signal, in a terminal. */
+#define RF_APP_NOTIFY_MS 4000 /* How long a notification shows; the same signal again within it isn't told. */
 #define RF_APP_SAVE_DIR "/BruceRF"
 #define RF_APP_SUB_MAX 4096
 
@@ -63,6 +67,10 @@ typedef struct {
     size_t pulse_count; /* The burst's, in s_pulses. */
     bool have_code;
     rf_decode_code_t code;
+    uint64_t told_ms; /* The last notification, and what it told about. */
+    uint32_t told_khz;
+    bool told_code;
+    uint64_t told_value;
     int16_t touch_x; /* Where the finger went down. */
     int16_t touch_y;
     bool exit;
@@ -79,19 +87,21 @@ typedef enum {
 
 static const char *const RF_APP_BUTTONS[RF_APP_ACTION_COUNT] = {"Follow", "-", "+", "Save", "Exit"};
 
-/* What a capture holds: the noise floor, the strongest reading and the level
- * between them that tells on from off. */
+/* What a capture holds: the noise floor, the strongest reading, and the
+ * levels that turn it on and off again. */
 typedef struct {
     int floor;
     int peak;
     int threshold;
-    bool signal;
-    size_t first; /* The first reading over the threshold. */
+    int threshold_off;
 } rf_app_levels_t;
 
 static rf_app_scan_t s_scan; /* Off the stack. */
 static int8_t s_capture[RF_APP_RAW_SAMPLES];
 static int8_t s_burst[RF_APP_RAW_SAMPLES]; /* The last capture with a signal, on screen. */
+static uint8_t s_on[RF_APP_RAW_SAMPLES];   /* Each reading of a capture: on or off. */
+static uint8_t s_burst_on[RF_APP_RAW_SAMPLES];
+static rf_app_levels_t s_burst_levels;
 static int32_t s_pulses[RF_APP_RAW_PULSES];
 static char s_sub[RF_APP_SUB_MAX];
 
@@ -154,33 +164,43 @@ static rf_app_levels_t rf_app__levels(const int8_t *dbm, size_t count) {
             break;
         }
     }
-    levels.signal = levels.peak - levels.floor >= RF_APP_RAW_RISE_DB;
-    levels.threshold = levels.floor + (levels.peak - levels.floor) / 2;
-    for (size_t i = 0; i < count; ++i) {
-        if (dbm[i] >= levels.threshold) {
-            levels.first = i;
-            break;
-        }
-    }
+    int middle = levels.floor + (levels.peak - levels.floor) / 2;
+    levels.threshold = middle > levels.floor + RF_APP_RAW_RISE_DB ? middle : levels.floor + RF_APP_RAW_RISE_DB;
+    levels.threshold_off = levels.threshold - RF_APP_RAW_HYSTERESIS;
     return levels;
+}
+
+/* On or off for each reading, with hysteresis; then runs shorter than
+ * RF_APP_RAW_MIN_RUN take their neighbours' level, since the instant RSSI
+ * jumps around in noise. */
+static void rf_app__states(const int8_t *dbm, size_t count, const rf_app_levels_t *levels, uint8_t *on) {
+    bool level = false;
+    for (size_t i = 0; i < count; ++i) {
+        level = level ? dbm[i] >= levels->threshold_off : dbm[i] >= levels->threshold;
+        on[i] = level;
+    }
+    for (size_t start = 0; start < count;) {
+        size_t end = start;
+        while (end < count && on[end] == on[start]) end++;
+        if (start > 0 && end - start < RF_APP_RAW_MIN_RUN) memset(on + start, on[start - 1], end - start);
+        start = end;
+    }
 }
 
 /* On and off times in us, on positive and off negative (as a .sub file's
  * RAW_Data), from the first on to the last. */
-static size_t rf_app__pulses(const int8_t *dbm, size_t count, const rf_app_levels_t *levels, int32_t *out, size_t max) {
-    size_t n = 0, last_on = levels->first;
-    for (size_t i = levels->first; i < count; ++i) {
-        if (dbm[i] >= levels->threshold) last_on = i;
+static size_t rf_app__pulses(const uint8_t *on, size_t count, int32_t *out, size_t max) {
+    size_t first = 0, last = 0;
+    while (first < count && !on[first]) first++;
+    for (size_t i = first; i < count; ++i) {
+        if (on[i]) last = i;
     }
-    size_t run_start = levels->first;
-    bool on = true;
-    for (size_t i = levels->first + 1; i <= last_on + 1 && n < max; ++i) {
-        bool now = i <= last_on && dbm[i] >= levels->threshold;
-        if (now == on && i <= last_on) continue;
+    size_t n = 0, run_start = first;
+    for (size_t i = first + 1; i <= last + 1 && first < count && n < max; ++i) {
+        if (i <= last && on[i] == on[run_start]) continue;
         int32_t us = (int32_t)((i - run_start) * RF_APP_RAW_PERIOD_US);
-        out[n++] = on ? us : -us;
+        out[n++] = on[run_start] ? us : -us;
         run_start = i;
-        on = now;
     }
     return n;
 }
@@ -232,23 +252,27 @@ static void rf_app__draw_rows(const rf_app_scan_t *scan, int width, int rows, ui
 
 /* Signal strength over time above, on/off (over the threshold) below. */
 static void rf_app__draw_pulses(int zoom, int width, int top, int bottom, uint16_t primary, uint16_t text) {
-    rf_app_levels_t levels = rf_app__levels(s_burst, RF_APP_RAW_SAMPLES);
+    const rf_app_levels_t *levels = &s_burst_levels;
     int trace_h = (bottom - top) * 2 / 3;
     int wave_high = top + trace_h + 3, wave_low = bottom - 1;
-    int threshold_y = top + trace_h - rf_app__bar_width(levels.threshold, trace_h);
-    size_t from = levels.first > (size_t)(4 * zoom) ? levels.first - (size_t)(4 * zoom) : 0;
+    int threshold_y = top + trace_h - rf_app__bar_width(levels->threshold, trace_h);
+    size_t first = 0;
+    while (first < RF_APP_RAW_SAMPLES && !s_burst_on[first]) first++;
+    size_t from = first > (size_t)(4 * zoom) ? first - (size_t)(4 * zoom) : 0;
     int previous_y = -1;
     for (int x = 0; x < width; ++x) {
         size_t i = from + (size_t)x * (size_t)zoom;
         if (i >= RF_APP_RAW_SAMPLES) break;
         int strongest = -128;
+        bool on = false;
         for (int k = 0; k < zoom && i + (size_t)k < RF_APP_RAW_SAMPLES; ++k) {
             if (s_burst[i + (size_t)k] > strongest) strongest = s_burst[i + (size_t)k];
+            on = on || s_burst_on[i + (size_t)k];
         }
         int h = rf_app__bar_width(strongest, trace_h);
         if (h > 0) (void)display__fill_rect((int16_t)x, (int16_t)(top + trace_h - h), 1, (int16_t)h, primary);
         if (x % 4 == 0) (void)display__fill_rect((int16_t)x, (int16_t)threshold_y, 2, 1, text);
-        int y = strongest >= levels.threshold ? wave_high : wave_low;
+        int y = on ? wave_high : wave_low;
         if (previous_y >= 0 && y != previous_y) {
             (void)display__draw_line((int16_t)x, (int16_t)wave_high, (int16_t)x, (int16_t)wave_low, text);
         }
@@ -443,20 +467,53 @@ static void rf_app__handle(rf_app_scan_t *scan, const bruce_input_event_t *event
     }
 }
 
-/* Keeps the capture when it holds a signal: its pulses, and its code when one decodes. */
+/* Keeps the capture when it holds a burst: clearly over the noise, with
+ * many pulses that last. Then its pulses, and its code when one decodes. */
 static bool rf_app__take_burst(rf_app_scan_t *scan, uint32_t khz) {
     rf_app_levels_t levels = rf_app__levels(s_capture, RF_APP_RAW_SAMPLES);
-    if (!levels.signal) return false;
+    if (levels.peak - levels.floor < RF_APP_RAW_RISE_DB) return false;
+    rf_app__states(s_capture, RF_APP_RAW_SAMPLES, &levels, s_on);
+    static int32_t pulses[RF_APP_RAW_PULSES];
+    size_t count = rf_app__pulses(s_on, RF_APP_RAW_SAMPLES, pulses, RF_APP_RAW_PULSES);
+    if (count < RF_APP_RAW_MIN_PULSES) return false;
     memcpy(s_burst, s_capture, sizeof(s_burst));
+    memcpy(s_burst_on, s_on, sizeof(s_burst_on));
+    memcpy(s_pulses, pulses, count * sizeof(pulses[0]));
+    s_burst_levels = levels;
     scan->have_burst = true;
     scan->burst_khz = khz;
-    scan->pulse_count = rf_app__pulses(s_burst, RF_APP_RAW_SAMPLES, &levels, s_pulses, RF_APP_RAW_PULSES);
+    scan->pulse_count = count;
     scan->have_code = rf_decode__rcswitch(s_pulses, scan->pulse_count, &scan->code);
     return true;
 }
 
+/* In the background, a burst is told in a notification; the same one
+ * repeating (a held remote) only once a notification has gone. */
+static void rf_app__notify(rf_app_scan_t *scan) {
+    uint64_t now = runtime__now();
+    bool same = scan->told_khz == scan->burst_khz && scan->told_code == scan->have_code &&
+                (!scan->have_code || scan->told_value == scan->code.value);
+    if (same && now - scan->told_ms < RF_APP_NOTIFY_MS) return;
+    char text[BRUCE_NOTIFICATION_TEXT_MAX];
+    if (scan->have_code) {
+        char name[16], value[20];
+        rf_decode__name(scan->code.protocol, name, sizeof(name));
+        rf_decode__hex(scan->code.value, value, sizeof(value));
+        snprintf(text, sizeof(text), "RF %u.%03u MHz: %s %ub %s", (unsigned)(scan->burst_khz / 1000u),
+                 (unsigned)(scan->burst_khz % 1000u), name, scan->code.bits, value);
+    } else {
+        snprintf(text, sizeof(text), "RF %u.%03u MHz: signal, %u pulses", (unsigned)(scan->burst_khz / 1000u),
+                 (unsigned)(scan->burst_khz % 1000u), (unsigned)scan->pulse_count);
+    }
+    (void)notification__push(text, RF_APP_NOTIFY_MS);
+    scan->told_ms = now;
+    scan->told_khz = scan->burst_khz;
+    scan->told_code = scan->have_code;
+    scan->told_value = scan->code.value;
+}
+
 /* Each round sweeps every frequency, then captures the selected one's
- * pulses, until Back. */
+ * pulses, until Back. It keeps going in the background, without drawing. */
 static bruce_result_t rf_app__gui_view(rf_app_scan_t *scan) {
     int rows = rf_app__rows(display__height());
     rf_app__select(scan, scan->selected, rows);
@@ -465,10 +522,8 @@ static bruce_result_t rf_app__gui_view(rf_app_scan_t *scan) {
         /* Everything queued while the radio worked, so touch doesn't lag. */
         bruce_input_event_t event;
         bruce_result_t input = input__read(&event, RF_APP_INPUT_MS);
-        if (input == BRUCE_ERR_NOT_FOREGROUND) {
-            (void)runtime__delay(RF_APP_HIDDEN_DELAY_MS);
-            continue;
-        }
+        bool hidden = input == BRUCE_ERR_NOT_FOREGROUND;
+        if (hidden) (void)runtime__delay(RF_APP_INPUT_MS); /* Leaves the foreground app time. */
         while (input == BRUCE_OK && !scan->exit) {
             rf_app__handle(scan, &event, rows);
             input = input__read(&event, 0);
@@ -481,8 +536,9 @@ static bruce_result_t rf_app__gui_view(rf_app_scan_t *scan) {
         result = rf__capture(scan->module, scan->khz[scan->selected], RF_APP_RAW_PERIOD_US, s_capture,
                              RF_APP_RAW_SAMPLES);
         if (result != BRUCE_OK) return result;
-        rf_app__take_burst(scan, scan->khz[scan->selected]);
-        rf_app__draw(scan);
+        bool burst = rf_app__take_burst(scan, scan->khz[scan->selected]);
+        if (hidden && burst) rf_app__notify(scan);
+        if (!hidden) rf_app__draw(scan);
     }
 }
 
