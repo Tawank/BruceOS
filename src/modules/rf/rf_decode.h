@@ -13,8 +13,9 @@ typedef struct {
 } rf_decode_code_t;
 
 /* Decodes on/off times in us (on positive, off negative) with RCSwitch's
- * protocols; false when no frame matches one. */
-bool rf_decode__rcswitch(const int32_t *pulses, size_t count, rf_decode_code_t *out_code);
+ * protocols; false when no frame matches one. `slack_us` widens RCSwitch's
+ * tolerance by how far the times may be off (a sampled capture's step). */
+bool rf_decode__rcswitch(const int32_t *pulses, size_t count, uint32_t slack_us, rf_decode_code_t *out_code);
 
 /* The protocol's name in a .sub file, as Bruce names them. */
 void rf_decode__name(int protocol, char *out, size_t size);

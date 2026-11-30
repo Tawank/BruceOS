@@ -7,9 +7,11 @@
 #include "core_sdk/process.h"
 #include "freertos/FreeRTOS.h" // IWYU pragma: keep
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "hal/hal_rf.h"
 
 #define RF__MODULES_MAX 4
+#define RF__CAPTURE_PRIORITY 7
 
 typedef struct {
     const hal_device_t *device;
@@ -162,7 +164,13 @@ bruce_result_t rf__capture(size_t index, uint32_t frequency_khz, uint32_t period
         rf__unlock();
         return BRUCE_ERR_NOT_FOUND;
     }
+    /* Above the tasks that would otherwise hold it up for ms (modem, GPS,
+     * e-paper), below Wi-Fi and lwIP; the other core runs them meanwhile. */
+    UBaseType_t priority = uxTaskPriorityGet(NULL);
+    if (priority < RF__CAPTURE_PRIORITY) vTaskPrioritySet(NULL, RF__CAPTURE_PRIORITY);
     result = hal_rf_capture(s_modules[index].device, frequency_khz, period_us, out_dbm, count);
+    /* Unless the process moved to or from the foreground meanwhile. */
+    if (priority < RF__CAPTURE_PRIORITY && uxTaskPriorityGet(NULL) == RF__CAPTURE_PRIORITY) vTaskPrioritySet(NULL, priority);
     rf__unlock();
     return result;
 }

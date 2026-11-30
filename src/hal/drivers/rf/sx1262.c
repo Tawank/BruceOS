@@ -254,7 +254,7 @@ static bruce_result_t sx1262__rssi(const hal_device_t *device, uint32_t frequenc
 }
 
 /* Holds the bus for the whole capture, so the SD card and display don't
- * leave gaps in it. A reading that can't keep up is taken late. */
+ * leave gaps in it. */
 static bruce_result_t
 sx1262__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count) {
     sx1262_t *chip = device->state->data;
@@ -262,11 +262,17 @@ sx1262__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t per
     if (spi_device_acquire_bus(chip->spi, portMAX_DELAY) != ESP_OK) return BRUCE_ERR_IO;
     bool ok = true;
     int64_t start = esp_timer_get_time();
-    for (size_t i = 0; ok && i < count; ++i) {
-        while (esp_timer_get_time() < start + (int64_t)i * period_us) {}
+    for (size_t filled = 0; ok && filled < count;) {
+        size_t due = (size_t)((esp_timer_get_time() - start) / (int64_t)period_us);
+        if (due < filled) continue;
         int dbm = 0;
         ok = sx1262__read_rssi(chip, &dbm);
-        out_dbm[i] = (int8_t)(dbm < -127 ? -127 : dbm);
+        /* Into the slot for when it was read. Slots missed while held up
+         * (another task ran) keep the reading before, as a sample-and-hold. */
+        size_t upto = due < count ? due : count - 1;
+        int8_t held = filled > 0 ? out_dbm[filled - 1] : (int8_t)(dbm < -127 ? -127 : dbm);
+        while (filled < upto) out_dbm[filled++] = held;
+        out_dbm[filled++] = (int8_t)(dbm < -127 ? -127 : dbm);
     }
     spi_device_release_bus(chip->spi);
     return ok ? BRUCE_OK : BRUCE_ERR_IO;

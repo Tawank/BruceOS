@@ -17840,8 +17840,9 @@ bruce_result_t rf__capture(size_t index, uint32_t frequency_khz, uint32_t period
 Receives on `frequency_khz` and measures the signal `count` times, `period_us` apart, in dBm.
 
 Shows a remote's on/off pulses on modules without a data output (SX1262).
-Blocks for about `count` * `period_us`; a reading the module can't keep up
-with is taken late. Only for the process that opened the module.
+Blocks for about `count` * `period_us`. Each reading lands in the slot
+for when it was taken; slots missed while the module couldn't keep up
+repeat the next reading. Only for the process that opened the module.
 
 ### Parameters
 

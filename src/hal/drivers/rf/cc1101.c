@@ -199,17 +199,22 @@ static bruce_result_t cc1101__rssi(const hal_device_t *device, uint32_t frequenc
     return BRUCE_OK;
 }
 
-/* A reading that can't keep up is taken late. */
 static bruce_result_t
 cc1101__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count) {
     cc1101_t *chip = device->state->data;
     if (!cc1101__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
     int64_t start = esp_timer_get_time();
-    for (size_t i = 0; i < count; ++i) {
-        while (esp_timer_get_time() < start + (int64_t)i * period_us) {}
+    for (size_t filled = 0; filled < count;) {
+        size_t due = (size_t)((esp_timer_get_time() - start) / (int64_t)period_us);
+        if (due < filled) continue;
         int dbm = 0;
         if (!cc1101__read_rssi(chip, &dbm)) return BRUCE_ERR_IO;
-        out_dbm[i] = (int8_t)(dbm < -127 ? -127 : dbm);
+        /* Into the slot for when it was read. Slots missed while held up
+         * (another task ran) keep the reading before, as a sample-and-hold. */
+        size_t upto = due < count ? due : count - 1;
+        int8_t held = filled > 0 ? out_dbm[filled - 1] : (int8_t)(dbm < -127 ? -127 : dbm);
+        while (filled < upto) out_dbm[filled++] = held;
+        out_dbm[filled++] = (int8_t)(dbm < -127 ? -127 : dbm);
     }
     return BRUCE_OK;
 }

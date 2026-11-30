@@ -32,59 +32,108 @@ static const rf_decode_protocol_t RF_DECODE_PROTOCOLS[] = {
 #define RF_DECODE_PROTOCOL_COUNT (sizeof(RF_DECODE_PROTOCOLS) / sizeof(RF_DECODE_PROTOCOLS[0]))
 #define RF_DECODE_SEPARATION_US 4300 /* nSeparationLimit */
 #define RF_DECODE_TOLERANCE 60       /* nReceiveTolerance, % of the pulse length. */
+#define RF_DECODE_GAP_MATCH_US 200   /* RCSwitch's limit between a frame's gap and the next. */
 #define RF_DECODE_RAW_PER_LINE 512   /* Bruce's RAW_Data values per line. */
-
-static bool rf_decode__near(uint32_t duration, uint32_t expected, uint32_t tolerance) {
-    return (duration > expected ? duration - expected : expected - duration) < tolerance;
-}
 
 /* A duration, whether on or off. */
 static uint32_t rf_decode__at(const int32_t *pulses, size_t i) { return (uint32_t)abs(pulses[i]); }
 
+static uint32_t rf_decode__diff(uint32_t a, uint32_t b) { return a > b ? a - b : b - a; }
+
 /* receiveProtocol(): `timings[0]` is the gap that starts the frame, then
- * the data's pairs, then the next frame's sync before its gap. */
-static bool rf_decode__frame(const rf_decode_protocol_t *protocol, const int32_t *timings, size_t count,
-                             rf_decode_code_t *out) {
-    if (count <= 7) return false;
+ * the data's pairs, then the next frame's sync before its gap. Unlike
+ * RCSwitch, each pair is the nearer of 0 and 1, within the tolerance plus
+ * `slack_us`, and the pulse length comes from the whole frame. With the
+ * levels known, it also checks the gap is off (on when inverted) and the
+ * sync's short part, which keeps a bad frame from passing as another
+ * protocol. `before` is the time before the gap, 0 when none. */
+static bool rf_decode__frame(const rf_decode_protocol_t *protocol, int32_t before, const int32_t *timings,
+                             size_t count, uint32_t slack_us, rf_decode_code_t *out) {
+    if (count <= 7 || (timings[0] > 0) != protocol->inverted) return false;
     uint32_t sync = protocol->sync[0] > protocol->sync[1] ? protocol->sync[0] : protocol->sync[1];
     uint32_t delay = rf_decode__at(timings, 0) / sync;
-    uint32_t tolerance = delay * RF_DECODE_TOLERANCE / 100;
-    uint64_t value = 0;
-    for (size_t i = protocol->inverted ? 2 : 1; i < count - 1; i += 2) {
-        value <<= 1;
-        if (rf_decode__near(rf_decode__at(timings, i), delay * protocol->zero[0], tolerance) &&
-            rf_decode__near(rf_decode__at(timings, i + 1), delay * protocol->zero[1], tolerance)) {
-            continue;
-        }
-        if (rf_decode__near(rf_decode__at(timings, i), delay * protocol->one[0], tolerance) &&
-            rf_decode__near(rf_decode__at(timings, i + 1), delay * protocol->one[1], tolerance)) {
-            value |= 1;
-            continue;
-        }
+    uint32_t tolerance = delay * RF_DECODE_TOLERANCE / 100 + slack_us;
+    if (!protocol->inverted && before != 0 &&
+        rf_decode__diff((uint32_t)abs(before), delay * protocol->sync[0]) >= tolerance) {
         return false;
     }
+    if (protocol->inverted && rf_decode__diff(rf_decode__at(timings, 1), delay * protocol->sync[1]) >= tolerance) {
+        return false;
+    }
+    uint64_t value = 0;
+    uint32_t total_us = 0, units = 0;
+    for (size_t i = protocol->inverted ? 2 : 1; i < count - 1; i += 2) {
+        uint32_t high = rf_decode__at(timings, i), low = rf_decode__at(timings, i + 1);
+        uint32_t zero = rf_decode__diff(high, delay * protocol->zero[0]) + rf_decode__diff(low, delay * protocol->zero[1]);
+        uint32_t one = rf_decode__diff(high, delay * protocol->one[0]) + rf_decode__diff(low, delay * protocol->one[1]);
+        const uint8_t *pattern = one < zero ? protocol->one : protocol->zero;
+        if (rf_decode__diff(high, delay * pattern[0]) >= tolerance || rf_decode__diff(low, delay * pattern[1]) >= tolerance) {
+            return false;
+        }
+        value = value << 1 | (one < zero);
+        total_us += high + low;
+        units += pattern[0] + pattern[1];
+    }
     size_t bits = (count - 1) / 2;
-    if (bits > 64) return false;
-    *out = (rf_decode_code_t){.pulse_us = delay, .bits = (uint8_t)bits, .value = value};
+    if (bits > 64 || units == 0) return false;
+    *out = (rf_decode_code_t){.pulse_us = (total_us + units / 2) / units, .bits = (uint8_t)bits, .value = value};
     return true;
 }
 
-bool rf_decode__rcswitch(const int32_t *pulses, size_t count, rf_decode_code_t *out_code) {
-    /* Each frame runs from one gap to the next; one cut off by the capture's end isn't tried. */
-    for (size_t start = 0; start < count; ++start) {
-        if (rf_decode__at(pulses, start) <= RF_DECODE_SEPARATION_US) continue;
-        size_t end = start + 1;
-        while (end < count && rf_decode__at(pulses, end) <= RF_DECODE_SEPARATION_US) end++;
-        if (end >= count) break;
-        for (size_t p = 0; p < RF_DECODE_PROTOCOL_COUNT; ++p) {
-            if (rf_decode__frame(&RF_DECODE_PROTOCOLS[p], pulses + start, end - start, out_code)) {
-                out_code->protocol = (int)p + 1;
-                return true;
-            }
+/* The first protocol that decodes the frame from gap `start` to the next
+ * gap of the same level; false when none does or the capture cut it off. */
+static bool rf_decode__frame_at(const int32_t *pulses, size_t count, size_t start, uint32_t slack_us,
+                                rf_decode_code_t *out) {
+    size_t end = start + 1;
+    while (end < count && (rf_decode__at(pulses, end) <= RF_DECODE_SEPARATION_US || (pulses[end] > 0) != (pulses[start] > 0))) {
+        end++;
+    }
+    if (end >= count) return false;
+    /* As RCSwitch: the next gap as long as this one, or the frame was held up. */
+    if (rf_decode__diff(rf_decode__at(pulses, end), rf_decode__at(pulses, start)) >= RF_DECODE_GAP_MATCH_US + slack_us) {
+        return false;
+    }
+    for (size_t p = 0; p < RF_DECODE_PROTOCOL_COUNT; ++p) {
+        if (rf_decode__frame(&RF_DECODE_PROTOCOLS[p], start > 0 ? pulses[start - 1] : 0, pulses + start, end - start,
+                             slack_us, out)) {
+            out->protocol = (int)p + 1;
+            return true;
         }
-        start = end - 1;
     }
     return false;
+}
+
+static bool rf_decode__same(const rf_decode_code_t *a, const rf_decode_code_t *b) {
+    return a->protocol == b->protocol && a->bits == b->bits && a->value == b->value;
+}
+
+/* A remote repeats its frame, so the code is what most frames agree on: a
+ * frame with a bad reading can pass as another protocol or fewer bits. Two
+ * frames must agree, unless just the one frame decodes.
+ * Each gap starts a frame of its own, so one that isn't a real gap (the
+ * capture held up) doesn't hide the frames after it. */
+bool rf_decode__rcswitch(const int32_t *pulses, size_t count, uint32_t slack_us, rf_decode_code_t *out_code) {
+    size_t best_votes = 0, decoded = 0;
+    for (size_t start = 0; start < count; ++start) {
+        if (rf_decode__at(pulses, start) <= RF_DECODE_SEPARATION_US) continue;
+        rf_decode_code_t code;
+        if (rf_decode__frame_at(pulses, count, start, slack_us, &code)) {
+            decoded++;
+            size_t votes = 0;
+            for (size_t other = 0; other < count; ++other) {
+                if (rf_decode__at(pulses, other) <= RF_DECODE_SEPARATION_US) continue;
+                rf_decode_code_t again;
+                if (rf_decode__frame_at(pulses, count, other, slack_us, &again) && rf_decode__same(&code, &again)) {
+                    votes++;
+                }
+            }
+            if (votes > best_votes || (votes == best_votes && code.bits > out_code->bits)) {
+                best_votes = votes;
+                *out_code = code;
+            }
+        }
+    }
+    return best_votes >= 2 || (best_votes == 1 && decoded == 1);
 }
 
 /* Bruce's names for RCSwitch's protocols (rf_legacy_migrate.cpp). */

@@ -65,8 +65,9 @@ bruce_result_t rf__rssi(size_t index, uint32_t frequency_khz, int16_t *out_dbm);
  * `period_us` apart, in dBm.
  *
  * Shows a remote's on/off pulses on modules without a data output (SX1262).
- * Blocks for about `count` * `period_us`; a reading the module can't keep up
- * with is taken late. Only for the process that opened the module.
+ * Blocks for about `count` * `period_us`. Each reading lands in the slot
+ * for when it was taken; slots missed while the module couldn't keep up
+ * repeat the next reading. Only for the process that opened the module.
  * @param count 1 to BRUCE_RF_CAPTURE_MAX.
  * @param period_us At least BRUCE_RF_CAPTURE_PERIOD_MIN_US.
  * @permission rf
