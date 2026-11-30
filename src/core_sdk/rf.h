@@ -73,3 +73,68 @@ bruce_result_t rf__rssi(size_t index, uint32_t frequency_khz, int16_t *out_dbm);
  * @permission rf
  */
 bruce_result_t rf__capture(size_t index, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count);
+
+/*
+ * Listening: the core receives on one frequency in the background, cuts
+ * what it hears into bursts and decodes them. Several processes can listen
+ * to a module at once, all on the same frequency, each getting every burst.
+ */
+
+#define BRUCE_RF_BURST_PULSES_MAX 512u
+#define BRUCE_RF_SWEEP_MAX 16u
+#define BRUCE_RF_SAMPLE_US 50u /* How finely bursts are timed. */
+
+/** What a burst decoded to. */
+typedef struct {
+    char protocol[24]; /* e.g. "Princeton", "Generic-Remote". */
+    char details[72];  /* e.g. "24 bit 4455C3 TE 330", "id=23100 cmd=30". */
+    uint8_t rcswitch;  /* RCSwitch's protocol number when it decoded it, else 0. */
+    uint8_t bits;
+    uint16_t pulse_us;
+    uint64_t code;
+} bruce_rf_code_t;
+
+typedef struct {
+    uint32_t frequency_khz;
+    uint64_t time_ms; /* runtime__now() when it started. */
+    int8_t rssi_dbm;
+    int8_t noise_dbm;
+    bool decoded;
+    bruce_rf_code_t code;
+    uint16_t count;
+    int32_t pulses[BRUCE_RF_BURST_PULSES_MAX]; /* In us, on positive, off negative. */
+} bruce_rf_burst_t;
+
+typedef struct {
+    uint32_t frequency_khz;
+    /* Measured now and then between bursts, for a spectrum. */
+    uint32_t sweep_khz[BRUCE_RF_SWEEP_MAX];
+    uint8_t sweep_count;
+} bruce_rf_listen_t;
+
+/**
+ * @brief Starts listening on module `index`, or changes what the caller listens to.
+ *
+ * BRUCE_ERR_BUSY while another process holds the module with rf__open() or
+ * listens to it on another frequency.
+ * @permission rf
+ */
+bruce_result_t rf__listen(size_t index, const bruce_rf_listen_t *config);
+
+/** @brief Stops the caller listening; the module powers down when nobody does. */
+bruce_result_t rf__listen_stop(size_t index);
+
+/**
+ * @brief Takes the oldest burst heard since the last call.
+ *
+ * BRUCE_ERR_TIMEOUT when none is waiting. A few wait; older ones are dropped.
+ */
+bruce_result_t rf__burst_read(size_t index, bruce_rf_burst_t *out_burst);
+
+/**
+ * @brief The latest signal on each of the caller's sweep frequencies, in dBm.
+ *
+ * `out_sweeps` counts the sweeps so far, so a caller can tell a new one.
+ * The listening frequency reads the strongest signal since the sweep before.
+ */
+bruce_result_t rf__sweep_read(size_t index, int8_t *out_dbm, size_t count, uint32_t *out_sweeps);

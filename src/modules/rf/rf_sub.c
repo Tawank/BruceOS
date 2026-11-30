@@ -1,0 +1,82 @@
+#include "rf_sub.h"
+
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+#include "core_sdk/memory.h"
+#include "core_sdk/storage.h"
+
+#define RF_SUB_DIR "/BruceRF"
+#define RF_SUB_MAX 6144
+#define RF_SUB_RAW_PER_LINE 512 /* Bruce's RAW_Data values per line. */
+
+/* Appends to `out`; false once it doesn't fit. */
+static bool rf_sub__add(char *out, size_t size, size_t *used, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(out + *used, size - *used, format, args);
+    va_end(args);
+    if (n < 0 || (size_t)n >= size - *used) return false;
+    *used += (size_t)n;
+    return true;
+}
+
+static bool rf_sub__key(const bruce_rf_code_t *code, char *out, size_t size, size_t *used) {
+    bool ok = rf_sub__add(out, size, used, "Protocol: %s\nBit: %u\nKey:", code->protocol, code->bits);
+    for (int shift = 56; ok && shift >= 0; shift -= 8) {
+        ok = rf_sub__add(out, size, used, " %02X", (unsigned)((code->code >> shift) & 0xFF));
+    }
+    return ok && rf_sub__add(out, size, used, "\nTE: %u\n", (unsigned)code->pulse_us);
+}
+
+static bool rf_sub__raw(const bruce_rf_burst_t *burst, char *out, size_t size, size_t *used) {
+    bool ok = rf_sub__add(out, size, used, "Protocol: RAW\nRAW_Data:");
+    for (size_t i = 0; ok && i < burst->count; ++i) {
+        if (i > 0 && i % RF_SUB_RAW_PER_LINE == 0) ok = rf_sub__add(out, size, used, "\nRAW_Data:");
+        ok = ok && rf_sub__add(out, size, used, " %ld", (long)burst->pulses[i]);
+    }
+    return ok && rf_sub__add(out, size, used, "\n");
+}
+
+size_t rf_sub__format(const bruce_rf_burst_t *burst, char *out, size_t size) {
+    size_t used = 0;
+    bool ok = rf_sub__add(out, size, &used, "Filetype: Bruce SubGhz File\nVersion: 1\nFrequency: %lu\n",
+                          (unsigned long)burst->frequency_khz * 1000ul) &&
+              rf_sub__add(out, size, &used, "Preset: FuriHalSubGhzPresetOok270Async\n");
+    if (burst->decoded && burst->code.rcswitch != 0) ok = ok && rf_sub__key(&burst->code, out, size, &used);
+    else ok = ok && rf_sub__raw(burst, out, size, &used);
+    return ok ? used : 0;
+}
+
+static bruce_result_t rf_sub__new_path(const bruce_rf_burst_t *burst, char *out_path, size_t path_size) {
+    const char *name = burst->decoded && burst->code.rcswitch != 0 ? burst->code.protocol : "raw";
+    (void)storage__mkdir(RF_SUB_DIR);
+    bool exists = true;
+    for (int n = 1; exists && n < 1000; ++n) {
+        snprintf(out_path, path_size, "%s/%s_%d.sub", RF_SUB_DIR, name, n);
+        if (storage__exists(out_path, &exists) != BRUCE_OK) return BRUCE_ERR_IO;
+    }
+    return exists ? BRUCE_ERR_RESOURCE_LIMIT : BRUCE_OK;
+}
+
+static bruce_result_t rf_sub__write(const char *path, const char *text, size_t length) {
+    bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
+    bruce_result_t result = storage__open(path, BRUCE_STORAGE_OPEN_WRITE | BRUCE_STORAGE_OPEN_CREATE, &file);
+    if (result != BRUCE_OK) return result;
+    size_t written = 0;
+    result = storage__write(file, text, length, &written);
+    bruce_result_t closed = storage__close(file);
+    if (result == BRUCE_OK && written != length) result = BRUCE_ERR_IO;
+    return result == BRUCE_OK ? closed : result;
+}
+
+bruce_result_t rf_sub__save(const bruce_rf_burst_t *burst, char *out_path, size_t path_size) {
+    char *text = memory__malloc(RF_SUB_MAX);
+    if (text == NULL) return BRUCE_ERR_NO_MEMORY;
+    size_t length = rf_sub__format(burst, text, RF_SUB_MAX);
+    bruce_result_t result = length == 0 ? BRUCE_ERR_RESOURCE_LIMIT : rf_sub__new_path(burst, out_path, path_size);
+    if (result == BRUCE_OK) result = rf_sub__write(out_path, text, length);
+    memory__free(text);
+    return result;
+}

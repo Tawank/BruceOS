@@ -9,15 +9,10 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "hal/hal_rf.h"
+#include "rf_internal.h"
 
 #define RF__MODULES_MAX 4
 #define RF__CAPTURE_PRIORITY 7
-
-typedef struct {
-    const hal_device_t *device;
-    bruce_process_id_t owner;
-    bruce_resource_id_t resource;
-} rf__module_t;
 
 static rf__module_t s_modules[RF__MODULES_MAX];
 static size_t s_count;
@@ -34,7 +29,7 @@ static void rf__add(const hal_device_t *device, void *context) {
 }
 
 /* The board's RF devices, found once (the HAL probes them at boot). */
-static void rf__lock(void) {
+void rf__lock(void) {
     static portMUX_TYPE spin = portMUX_INITIALIZER_UNLOCKED;
     taskENTER_CRITICAL(&spin);
     if (s_lock == NULL) s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
@@ -46,7 +41,9 @@ static void rf__lock(void) {
     }
 }
 
-static void rf__unlock(void) { xSemaphoreGive(s_lock); }
+void rf__unlock(void) { xSemaphoreGive(s_lock); }
+
+rf__module_t *rf__module(size_t index) { return index < s_count ? &s_modules[index] : NULL; }
 
 static void rf__release_locked(rf__module_t *module) {
     module->owner = BRUCE_PROCESS_ID_INVALID;
@@ -86,7 +83,8 @@ bruce_result_t rf__info(size_t index, bruce_rf_module_t *out_module) {
         out_module->bands[i] = (bruce_rf_band_t){bands[i].min_khz, bands[i].max_khz};
         out_module->band_count++;
     }
-    out_module->in_use = module->owner != BRUCE_PROCESS_ID_INVALID && module->owner != process__current_id();
+    out_module->in_use = (module->owner != BRUCE_PROCESS_ID_INVALID && module->owner != process__current_id()) ||
+                         rf_listen__others(module->listen, process__current_id());
     rf__unlock();
     return BRUCE_OK;
 }
@@ -105,7 +103,7 @@ bruce_result_t rf__open(size_t index) {
         rf__unlock();
         return BRUCE_OK;
     }
-    if (module->owner != BRUCE_PROCESS_ID_INVALID) {
+    if (module->owner != BRUCE_PROCESS_ID_INVALID || module->listen != NULL) {
         rf__unlock();
         return BRUCE_ERR_BUSY;
     }

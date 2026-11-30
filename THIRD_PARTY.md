@@ -53,6 +53,17 @@ header pointing back to this document.
   `src/modules/rf/protocols/rf_decoder.{h,cpp}`,
   `src/modules/rf/protocols/rf_encoder.{h,cpp}`.
 
+### rtl_433 — GPL-2.0-or-later
+- Upstream: <https://github.com/merbanan/rtl_433> (commit 6ef35878)
+- License: GNU General Public License v2.0 or later; see
+  `components/rtl_433/COPYING`.
+- Copyright (C) the rtl_433 contributors.
+- Used by: Core's RF listener (`src/core/rf/rf_decode.c`), which decodes
+  received bursts with rtl_433's pulse slicers and a set of its OOK device
+  decoders, unmodified. `rtl_433_lite.c` (Bruce's) lists the decoders and runs
+  them as rtl_433's `run_ook_demods()` does.
+  Files: `components/rtl_433/`.
+
 ## Sensor firmware
 
 ### Bosch BHI260AP firmware — BSD-3-Clause

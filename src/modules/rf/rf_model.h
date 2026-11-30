@@ -1,0 +1,67 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core_sdk/result.h"
+#include "core_sdk/rf.h"
+
+#define RF_MODEL_ROWS BRUCE_RF_SWEEP_MAX
+#define RF_MODEL_HISTORY 128 /* Sweeps each row remembers, for the waterfall. */
+#define RF_MODEL_CAPTURES 8
+#define RF_MODEL_NO_SIGNAL_DBM -128
+
+typedef struct {
+    bruce_rf_burst_t burst;
+    uint16_t repeats; /* The same signal again soon after: a held button. */
+    uint64_t last_ms;
+} rf_capture_t;
+
+typedef struct {
+    size_t module;
+    bruce_rf_module_t info;
+    uint32_t khz[RF_MODEL_ROWS];
+    size_t rows;
+    int8_t dbm[RF_MODEL_ROWS];
+    int8_t history[RF_MODEL_ROWS][RF_MODEL_HISTORY]; /* A ring; `history_head` is the next column. */
+    size_t history_head;
+    uint32_t sweeps;
+    size_t listening; /* The row whose frequency bursts are captured on. */
+    bool follow;      /* `listening` moves to the strongest signal. */
+    rf_capture_t captures[RF_MODEL_CAPTURES]; /* Newest first. */
+    size_t capture_count;
+    size_t capture_selected;
+    bool sweeping;
+    bruce_rf_burst_t scratch;
+} rf_model_t;
+
+/* What a poll found. */
+typedef struct {
+    bool sweep;   /* New readings in `dbm` and `history`. */
+    bool capture; /* A new entry in `captures`. */
+    bool repeat;  /* The newest entry seen again. */
+} rf_model_news_t;
+
+/* Listens on module `name` (NULL: the first free one), on the frequency
+ * picked last time, sweeping the common frequencies it tunes when `sweep`. */
+bruce_result_t rf_model__open(rf_model_t *model, const char *name, bool sweep);
+void rf_model__close(rf_model_t *model);
+
+rf_model_news_t rf_model__poll(rf_model_t *model);
+
+/* Listens on `row`, remembering the choice; turns follow off. */
+bruce_result_t rf_model__listen(rf_model_t *model, size_t row);
+/* Listens on `khz`, which needn't be a row; not remembered. */
+bruce_result_t rf_model__listen_khz(rf_model_t *model, uint32_t khz);
+void rf_model__set_follow(rf_model_t *model, bool follow);
+/* Sweeping costs listening time; off in the background. */
+bruce_result_t rf_model__set_sweeping(rf_model_t *model, bool sweeping);
+
+uint32_t rf_model__khz(const rf_model_t *model);
+const rf_capture_t *rf_model__selected(const rf_model_t *model);
+void rf_model__select_capture(rf_model_t *model, size_t index);
+
+/* One line about `capture`: "433.920 Princeton 4455C3 x3". */
+void rf_model__describe(const rf_capture_t *capture, char *out, size_t size);
+void rf_model__format_khz(uint32_t khz, char *out, size_t size);

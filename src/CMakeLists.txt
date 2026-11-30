@@ -164,6 +164,10 @@ idf_component_register(SRCS
                     "core/pubsub/pubsub.c"
                     "core/result/result.c"
                     "core/rf/rf.c"
+                    "core/rf/rf_decode.c"
+                    "core/rf/rf_detect.c"
+                    "core/rf/rf_listen.c"
+                    "core/rf/rf_rcswitch.c"
                     "core/stdio/stdio.c"
                      "core/spi/spi.c"
                      "core/ssh/ssh.c"
@@ -311,7 +315,10 @@ idf_component_register(SRCS
                      "modules/ir/ir_tvbgone.c"
                     "modules/nrf24/nrf24_app.c"
                     "modules/rf/rf_app.c"
-                    "modules/rf/rf_decode.c"
+                    "modules/rf/rf_gui.c"
+                    "modules/rf/rf_model.c"
+                    "modules/rf/rf_sub.c"
+                    "modules/rf/rf_views.c"
                     "modules/gps/gps_app.c"
                     "modules/bparted/bparted_app.c"
                     "modules/bparted/bparted_cli.c"
@@ -374,6 +381,7 @@ idf_component_register(SRCS
                      elf_loader
                      microtar
                      minizip
+                     rtl_433
                      mquickjs
                      wasm-micro-runtime
                      esp_audio_simple_player
@@ -665,10 +673,16 @@ target_include_directories(bruce_sdk_builtin_nrf24_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/nrf24")
 
-add_library(bruce_sdk_builtin_rf_check OBJECT "modules/rf/rf_app.c" "modules/rf/rf_decode.c")
+add_library(bruce_sdk_builtin_rf_check OBJECT
+            "modules/rf/rf_app.c"
+            "modules/rf/rf_gui.c"
+            "modules/rf/rf_model.c"
+            "modules/rf/rf_sub.c"
+            "modules/rf/rf_views.c")
 target_include_directories(bruce_sdk_builtin_rf_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/rf")
+bruce_use_lvgl(bruce_sdk_builtin_rf_check)
 
 add_library(bruce_sdk_builtin_gps_check OBJECT "modules/gps/gps_app.c")
 target_include_directories(bruce_sdk_builtin_gps_check PRIVATE

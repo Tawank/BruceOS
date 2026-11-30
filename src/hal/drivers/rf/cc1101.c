@@ -41,6 +41,7 @@ typedef struct {
     spi_device_handle_t spi;
     int cs;
     uint8_t version;
+    uint32_t rx_khz; /* Receiving there; 0 when not. */
 } cc1101_t;
 
 static const hal_rf_band_t cc1101__bands[] = {{300000, 348000}, {387000, 464000}, {779000, 928000}};
@@ -140,6 +141,7 @@ static bruce_result_t cc1101__probe(const hal_device_t *device) {
 
 static bruce_result_t cc1101__start(const hal_device_t *device) {
     cc1101_t *chip = device->state->data;
+    chip->rx_khz = 0;
     bruce_result_t result = hal_device_power(device, true);
     if (result != BRUCE_OK) return result;
     cc1101__reset(chip);
@@ -156,6 +158,7 @@ static bruce_result_t cc1101__start(const hal_device_t *device) {
 
 static void cc1101__stop(const hal_device_t *device) {
     cc1101_t *chip = device->state->data;
+    chip->rx_khz = 0;
     (void)cc1101__strobe(chip, CC1101_SIDLE);
     (void)cc1101__strobe(chip, CC1101_SPWD);
     (void)hal_device_power(device, false);
@@ -167,13 +170,17 @@ static size_t cc1101__get_bands(const hal_device_t *device, const hal_rf_band_t 
     return sizeof(cc1101__bands) / sizeof(cc1101__bands[0]);
 }
 
-static bool cc1101__tune(const cc1101_t *chip, uint32_t frequency_khz) {
+static bool cc1101__tune(cc1101_t *chip, uint32_t frequency_khz) {
+    chip->rx_khz = 0;
     uint32_t frf = (uint32_t)(((uint64_t)frequency_khz << 16) / CC1101_CRYSTAL_KHZ);
     uint8_t frequency[] = {CC1101_FREQ2 | CC1101_BURST, (uint8_t)(frf >> 16), (uint8_t)(frf >> 8), (uint8_t)frf};
     bool ok = cc1101__strobe(chip, CC1101_SIDLE) && cc1101__wait_state(chip, CC1101_MARC_IDLE) &&
               cc1101__transfer(chip, frequency, NULL, sizeof(frequency)) && cc1101__strobe(chip, CC1101_SRX) &&
               cc1101__wait_state(chip, CC1101_MARC_RX);
-    if (ok) esp_rom_delay_us(CC1101_RSSI_SETTLE_US);
+    if (ok) {
+        esp_rom_delay_us(CC1101_RSSI_SETTLE_US);
+        chip->rx_khz = frequency_khz;
+    }
     return ok;
 }
 
@@ -202,7 +209,7 @@ static bruce_result_t cc1101__rssi(const hal_device_t *device, uint32_t frequenc
 static bruce_result_t
 cc1101__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count) {
     cc1101_t *chip = device->state->data;
-    if (!cc1101__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
+    if (chip->rx_khz != frequency_khz && !cc1101__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
     int64_t start = esp_timer_get_time();
     for (size_t filled = 0; filled < count;) {
         size_t due = (size_t)((esp_timer_get_time() - start) / (int64_t)period_us);

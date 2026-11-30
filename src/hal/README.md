@@ -150,7 +150,9 @@ signal on a frequency, once (`hal_rf_rssi()`) or at a fixed interval
 (`hal_rf_capture()`, holding the bus meanwhile), between `hal_device_get()` and
 `put()`: `start` powers the chip and sets it up, `stop` puts it to sleep and
 cuts its rail. Apps reach them through Core's `core_sdk/rf.h`, which lets
-one process at a time hold a module. The T-Deck MAX's SX1262 is board.c's
+one process at a time hold a module, or several listen through Core's task.
+`capture` skips re-tuning when the chip already receives on that frequency,
+so back-to-back captures follow on without a gap. The T-Deck MAX's SX1262 is board.c's
 `lora`, with its TCXO and antenna switch settings in `sx1262_config_t`.
 
 ## Using a device

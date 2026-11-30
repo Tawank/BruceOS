@@ -1658,14 +1658,27 @@ describes. Any app lists them with `rf__count()`/`rf__info()`; one process at
 a time holds a module between `rf__open()` and `rf__close()`, or its exit,
 which powers it up and down through `hal_device_get()`/`put()`. A module
 measures the signal on a frequency (`rf__rssi()`), or many times at a fixed
-interval (`rf__capture()`), which traces a remote's on/off pulses. The
-built-in `rf` app scans common remote frequencies and, on the same screen,
-shows the pulses of the strongest one (or a picked one; `rf raw` prints
-them). It decodes them with RCSwitch's twelve protocols
-(`src/modules/rf/rf_decode.c`) and saves a burst to `/BruceRF` as a `.sub`
-file: protocol, bits, key and TE when decoded, else `RAW_Data`. The SX1262 has no OOK demodulator or direct
-receive mode, so this signal-strength trace is the closest it gets to the
-data-pin views a CC1101 allows.
+interval (`rf__capture()`), which traces a remote's on/off pulses.
+
+Listening (`rf__listen()`) hands the module to a Core task instead
+(`src/core/rf/rf_listen.c`), which runs only while someone listens. It
+captures in short windows, letting the SPI bus go between them, and cuts the
+readings into bursts (`rf_detect.c`). It decodes each burst with a set of
+rtl_433's OOK decoders (`components/rtl_433`), then RCSwitch's twelve
+protocols (`rf_rcswitch.c`), and queues it for every listener
+(`rf__burst_read()`). Several processes can listen at once, all on the same
+frequency. Between bursts the task also measures each listener's sweep
+frequencies (`rf__sweep_read()`). Listening keeps going while the app is in the
+background.
+
+The built-in `rf` app (`src/modules/rf/`) shows this in tabs: Spectrum
+(the frequencies, with each one's signal over time as a waterfall, or as bars),
+Signal (the picked capture's pulses), and the captures list. Tall screens get
+two tabs, Spectrum and Signal; short ones get three, with Captures on its own.
+In the background, the app notifies new captures. It saves a capture to
+`/BruceRF` as a `.sub` file (`rf_sub.c`): protocol, bits, key and TE when
+RCSwitch decoded it, else `RAW_Data`. The SX1262 has no OOK demodulator or
+direct receive mode, so the bursts come from its signal-strength readings.
 
 ## Public SDK and migration rules
 

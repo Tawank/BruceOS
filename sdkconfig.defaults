@@ -31,6 +31,9 @@ CONFIG_I2C_ISR_IRAM_SAFE=y
 # without compiling INFO/DEBUG logs into the firmware.
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+# Failed asserts still panic with a backtrace, without their file, function
+# and expression strings: tens of KB of flash.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
 
 # ESP-IDF's common roots (40 of 145, about 99% of sites by its count): 18 KB
 # instead of 69 KB. They cover Let's Encrypt, Sectigo/USERTrust (GitHub),

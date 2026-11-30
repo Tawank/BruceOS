@@ -51,6 +51,7 @@ typedef struct {
     int busy;
     int16_t image_min_mhz; /* Calibrated image rejection, 0 until done. */
     int16_t image_max_mhz;
+    uint32_t rx_khz; /* Receiving there; 0 when not. */
     char version[17];
 } sx1262_t;
 
@@ -167,6 +168,7 @@ static bruce_result_t sx1262__start(const hal_device_t *device) {
     if (result != BRUCE_OK) return result;
     sx1262__reset(device);
     chip->image_min_mhz = chip->image_max_mhz = 0;
+    chip->rx_khz = 0;
     bool ok = sx1262__standby(chip);
     if (ok && config != NULL && config->tcxo_code != 0) {
         uint32_t delay = (uint32_t)(config->tcxo_delay_us * 64u / 1000u); /* In 15.625 us steps. */
@@ -193,6 +195,7 @@ static bruce_result_t sx1262__start(const hal_device_t *device) {
 
 static void sx1262__stop(const hal_device_t *device) {
     sx1262_t *chip = device->state->data;
+    chip->rx_khz = 0;
     (void)sx1262__standby(chip);
     sx1262__power_off(device, chip);
 }
@@ -205,6 +208,7 @@ static size_t sx1262__get_bands(const hal_device_t *device, const hal_rf_band_t 
 
 /* Receives on `frequency_khz`, recalibrating the image rejection when it moved away. */
 static bool sx1262__tune(sx1262_t *chip, uint32_t frequency_khz) {
+    chip->rx_khz = 0;
     if (!sx1262__command1(chip, SX1262_SET_STANDBY, SX1262_STANDBY_RC)) return false;
     int mhz = (int)(frequency_khz / 1000u);
     if (mhz < chip->image_min_mhz || mhz > chip->image_max_mhz) {
@@ -227,6 +231,7 @@ static bool sx1262__tune(sx1262_t *chip, uint32_t frequency_khz) {
         return false;
     }
     esp_rom_delay_us(SX1262_RSSI_SETTLE_US);
+    chip->rx_khz = frequency_khz;
     return true;
 }
 
@@ -258,7 +263,7 @@ static bruce_result_t sx1262__rssi(const hal_device_t *device, uint32_t frequenc
 static bruce_result_t
 sx1262__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count) {
     sx1262_t *chip = device->state->data;
-    if (!sx1262__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
+    if (chip->rx_khz != frequency_khz && !sx1262__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
     if (spi_device_acquire_bus(chip->spi, portMAX_DELAY) != ESP_OK) return BRUCE_ERR_IO;
     bool ok = true;
     int64_t start = esp_timer_get_time();

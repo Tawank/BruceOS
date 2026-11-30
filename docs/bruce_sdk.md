@@ -231,6 +231,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `rf__open` (rf.h)
 - `rf__rssi` (rf.h)
 - `rf__capture` (rf.h)
+- `rf__listen` (rf.h)
 
 ### `ssh`
 
@@ -17684,6 +17685,9 @@ rf__open() and rf__close() (or its exit) to use it.
 | `BRUCE_RF_BANDS_MAX` | `3` |
 | `BRUCE_RF_CAPTURE_MAX` | `8192u` |
 | `BRUCE_RF_CAPTURE_PERIOD_MIN_US` | `10u` |
+| `BRUCE_RF_BURST_PULSES_MAX` | `512u` |
+| `BRUCE_RF_SWEEP_MAX` | `16u` |
+| `BRUCE_RF_SAMPLE_US` | `50u /* How finely bursts are timed. */` |
 
 ---
 
@@ -17861,6 +17865,157 @@ repeat the next reading. Only for the process that opened the module.
 #### Permissions
 
 - `rf`
+
+
+---
+
+## bruce_rf_code_t()
+
+```c
+typedef struct {
+    char protocol[24]; /* e.g. "Princeton", "Generic-Remote". */
+    char details[72];  /* e.g. "24 bit 4455C3 TE 330", "id=23100 cmd=30". */
+    uint8_t rcswitch;  /* RCSwitch's protocol number when it decoded it, else 0. */
+    uint8_t bits;
+    uint16_t pulse_us;
+    uint64_t code;
+} bruce_rf_code_t;
+```
+
+What a burst decoded to.
+
+
+---
+
+## bruce_rf_burst_t()
+
+```c
+typedef struct {
+    uint32_t frequency_khz;
+    uint64_t time_ms; /* runtime__now() when it started. */
+    int8_t rssi_dbm;
+    int8_t noise_dbm;
+    bool decoded;
+    bruce_rf_code_t code;
+    uint16_t count;
+    int32_t pulses[BRUCE_RF_BURST_PULSES_MAX]; /* In us, on positive, off negative. */
+} bruce_rf_burst_t;
+```
+
+
+---
+
+## bruce_rf_listen_t()
+
+```c
+typedef struct {
+    uint32_t frequency_khz;
+    /* Measured now and then between bursts, for a spectrum. */
+    uint32_t sweep_khz[BRUCE_RF_SWEEP_MAX];
+    uint8_t sweep_count;
+} bruce_rf_listen_t;
+```
+
+
+---
+
+## rf__listen()
+
+```c
+bruce_result_t rf__listen(size_t index, const bruce_rf_listen_t *config);
+```
+
+Starts listening on module `index`, or changes what the caller listens to.
+
+BRUCE_ERR_BUSY while another process holds the module with rf__open() or
+listens to it on another frequency.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `size_t` |  |
+| `config` | `const bruce_rf_listen_t *` |  |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `rf`
+
+
+---
+
+## rf__listen_stop()
+
+```c
+bruce_result_t rf__listen_stop(size_t index);
+```
+
+Stops the caller listening; the module powers down when nobody does.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `size_t` |  |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## rf__burst_read()
+
+```c
+bruce_result_t rf__burst_read(size_t index, bruce_rf_burst_t *out_burst);
+```
+
+Takes the oldest burst heard since the last call.
+
+BRUCE_ERR_TIMEOUT when none is waiting. A few wait; older ones are dropped.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `size_t` |  |
+| `out_burst` | `bruce_rf_burst_t *` |  |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## rf__sweep_read()
+
+```c
+bruce_result_t rf__sweep_read(size_t index, int8_t *out_dbm, size_t count, uint32_t *out_sweeps);
+```
+
+The latest signal on each of the caller's sweep frequencies, in dBm.
+
+`out_sweeps` counts the sweeps so far, so a caller can tell a new one.
+The listening frequency reads the strongest signal since the sweep before.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `size_t` |  |
+| `out_dbm` | `int8_t *` |  |
+| `count` | `size_t` |  |
+| `out_sweeps` | `uint32_t *` |  |
+
+### Returns
+
+`bruce_result_t`
 
 
 ---
