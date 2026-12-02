@@ -98,6 +98,8 @@ static void pointer__place(void) {
             return;
         }
         (void)display__overlay_set_image(s_overlay, pixels, POINTER__CLEAR);
+        /* Over menus and dialogs opened later, e.g. the system menu. */
+        (void)display__overlay_set_topmost(s_overlay, true);
     } else {
         (void)display__overlay_move(s_overlay, (int16_t)x, (int16_t)y);
     }

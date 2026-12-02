@@ -109,6 +109,7 @@ typedef struct display__overlay_s {
     bruce_display_color_t *pixels;  /* rect.width * rect.height, private */
     bool keyed;                     /* Pixels equal to `key` show what is underneath. */
     bruce_display_color_t key;
+    bool topmost;                   /* Composited after every other overlay (the mouse pointer). */
     display__process_context_t surface; /* cursor/text state + draw target */
 } display__overlay_t;
 

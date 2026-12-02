@@ -26,6 +26,11 @@ bruce_result_t display__overlay_set_image(
     bruce_display_overlay_id_t overlay, const bruce_display_color_t *pixels, bruce_display_color_t transparent
 );
 
+/* Composites the overlay after every ordinary one, whatever their creation
+ * order, e.g. the mouse pointer over a menu opened after it. Core only;
+ * the caller must own the overlay. */
+bruce_result_t display__overlay_set_topmost(bruce_display_overlay_id_t overlay, bool topmost);
+
 void display__process_created(bruce_process_id_t process_id, bool gui_requested);
 void display__process_set_gui_requested(bruce_process_id_t process_id);
 void display__process_state_changed(bruce_process_id_t process_id, bruce_process_state_t state);

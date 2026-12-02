@@ -6,7 +6,8 @@
  * display_internal__stream_row_locked() / display_internal__repaint_rect_locked().
  *
  * Overlays are opaque rectangles: every pixel in an overlay's rect is drawn
- * over whatever is underneath, in pool-slot (creation) order, so there is no
+ * over whatever is underneath, in pool-slot order (topmost ones last, see
+ * display__overlay_set_topmost()), so there is no
  * transparency key to worry about matching bruce_display_color_t's 16-bit
  * range (BRUCE_COLOR_TRANSPARENT is a 32-bit sentinel used only by
  * display__set_text_bg_color() and does not fit a real pixel).
@@ -68,9 +69,10 @@ bool display_overlay__intersects_locked(bruce_display_rect_t rect) {
 void display_overlay__compose_row_locked(
     bruce_display_rect_t transfer, int screen_y, bruce_display_color_t *row_buffer
 ) {
-    for (int i = 0; i < DISPLAY__MAX_OVERLAYS; ++i) {
-        display__overlay_t *overlay = &s_overlays[i];
-        if (!overlay->in_use || !overlay->visible) continue;
+    for (int n = 0; n < 2 * DISPLAY__MAX_OVERLAYS; ++n) {
+        display__overlay_t *overlay = &s_overlays[n % DISPLAY__MAX_OVERLAYS];
+        /* First pass the ordinary overlays, second the topmost ones. */
+        if (!overlay->in_use || !overlay->visible || overlay->topmost != (n >= DISPLAY__MAX_OVERLAYS)) continue;
         bruce_display_rect_t rect = overlay->rect;
         if (screen_y < rect.y || screen_y >= rect.y + rect.height) continue;
         int left = rect.x > transfer.x ? rect.x : transfer.x;
@@ -92,9 +94,9 @@ void display_overlay__compose_row_locked(
 }
 
 bruce_result_t display_overlay__paint_direct_locked(bruce_display_rect_t clip) {
-    for (int i = 0; i < DISPLAY__MAX_OVERLAYS; ++i) {
-        display__overlay_t *overlay = &s_overlays[i];
-        if (!overlay->in_use || !overlay->visible) continue;
+    for (int n = 0; n < 2 * DISPLAY__MAX_OVERLAYS; ++n) {
+        display__overlay_t *overlay = &s_overlays[n % DISPLAY__MAX_OVERLAYS];
+        if (!overlay->in_use || !overlay->visible || overlay->topmost != (n >= DISPLAY__MAX_OVERLAYS)) continue;
         bruce_display_rect_t rect = overlay->rect;
         int left = rect.x > clip.x ? rect.x : clip.x;
         int right = (rect.x + rect.width) < (clip.x + clip.width) ? rect.x + rect.width : clip.x + clip.width;
@@ -216,6 +218,7 @@ display__overlay_create(int16_t x, int16_t y, int16_t w, int16_t h, bruce_displa
     overlay->pixels = pixels;
     overlay->visible = false;
     overlay->keyed = false;
+    overlay->topmost = false;
     overlay->generation++;
     SemaphoreHandle_t surface_lock = overlay->surface.lock;
     memset(&overlay->surface, 0, sizeof(overlay->surface));
@@ -343,6 +346,23 @@ bruce_result_t display__overlay_set_image(
     overlay->key = transparent;
     overlay->generation++;
     bruce_result_t result = overlay->visible ? display_internal__repaint_rect_locked(overlay->rect) : BRUCE_OK;
+    display_internal__unlock_registry();
+    return result;
+}
+
+bruce_result_t display__overlay_set_topmost(bruce_display_overlay_id_t id, bool topmost) {
+    bruce_process_id_t caller = process__current_id();
+    display_internal__lock_registry();
+    display__overlay_t *overlay = display_overlay__find_locked(id);
+    if (overlay == NULL || overlay->owner != caller) {
+        display_internal__unlock_registry();
+        return overlay == NULL ? BRUCE_ERR_NOT_FOUND : BRUCE_ERR_PERMISSION;
+    }
+    bool changed = overlay->topmost != topmost;
+    overlay->topmost = topmost;
+    if (changed) overlay->generation++;
+    bruce_result_t result =
+        changed && overlay->visible ? display_internal__repaint_rect_locked(overlay->rect) : BRUCE_OK;
     display_internal__unlock_registry();
     return result;
 }
