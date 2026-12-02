@@ -9,3 +9,13 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 # target could use. Kconfig's BT_HOST choice makes this exclusive with
 # Bluedroid automatically.
 CONFIG_BT_NIMBLE_ENABLED=y
+
+# USB device modes (src/core/usb/usb_device.c, components/esp_tinyusb):
+# USB Drive (MSC over the SD card), MTP (SD card and internal flash) and
+# "Act as Keyboard/Mouse" (one HID interface: keyboard, mouse and media keys).
+# No CDC: the serial console stays on USB Serial/JTAG outside those modes.
+CONFIG_TINYUSB_MSC_ENABLED=y
+CONFIG_TINYUSB_MTP_ENABLED=y
+CONFIG_TINYUSB_MTP_MAX_STORAGES=3
+CONFIG_TINYUSB_MTP_MAX_OBJECTS=512
+CONFIG_TINYUSB_HID_COUNT=1

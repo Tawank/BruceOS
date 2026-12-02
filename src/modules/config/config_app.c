@@ -11,6 +11,7 @@
 #include "core_sdk/result.h"
 #include "core_sdk/runtime.h"
 #include "core_sdk/stdio.h"
+#include "core_sdk/usb.h"
 #include "theme_presets.h"
 
 #include <ctype.h>
@@ -861,60 +862,137 @@ static int config_app__mobile_gui(void) {
     }
 }
 
-static const char *config_app__usb_state(bruce_usb_host_state_t state) {
-    switch (state) {
-        case BRUCE_USB_HOST_WAITING: return "powering the port, waiting for a device";
-        case BRUCE_USB_HOST_CONNECTED: return "device connected";
-        default: return "off (USB console)";
+typedef struct {
+    bruce_usb_mode_t mode;
+    const char *name;  /* For "config usb mode <name>". */
+    const char *label; /* Says who controls whom: Host and HID both involve keyboards. */
+    const char *hint;
+} config_app__usb_mode_info_t;
+
+static const config_app__usb_mode_info_t s_usb_modes[] = {
+    {BRUCE_USB_MODE_CONSOLE, "console", "Serial console", "Default: the USB port is Bruce's serial console."},
+    {BRUCE_USB_MODE_HOST, "host", "Plug in keyboard/mouse",
+     "Bruce powers the port: plug a keyboard or mouse in within 15 s to control Bruce with it. Not remembered."},
+    {BRUCE_USB_MODE_DRIVE, "drive", "USB drive (SD card)",
+     "Plug Bruce into a computer: the SD card shows up as a drive. Bruce can't use the card meanwhile; eject it "
+     "on the computer before switching back."},
+    {BRUCE_USB_MODE_MTP, "mtp", "File transfer (MTP)",
+     "Plug Bruce into a computer: internal storage and SD card show up like a phone's. macOS needs an MTP app."},
+    {BRUCE_USB_MODE_HID, "hid", "Act as keyboard/mouse",
+     "Plug Bruce into a computer: Bruce types and clicks on it (BadUSB, Remote Keyboard, Clicker)."},
+};
+#define CONFIG_APP__USB_MODE_COUNT (sizeof(s_usb_modes) / sizeof(s_usb_modes[0]))
+
+static const config_app__usb_mode_info_t *config_app__usb_mode_info(bruce_usb_mode_t mode) {
+    for (size_t i = 0; i < CONFIG_APP__USB_MODE_COUNT; ++i) {
+        if (s_usb_modes[i].mode == mode) return &s_usb_modes[i];
     }
+    return &s_usb_modes[0];
 }
 
-static const char *config_app__usb_start_error(bruce_result_t result) {
-    if (result == BRUCE_ERR_BUSY) return "Unplug the computer or charger first";
-    if (result == BRUCE_ERR_UNSUPPORTED) return "This device can't power its USB port";
+static const char *config_app__usb_status(bruce_usb_mode_t mode) {
+    if (mode == BRUCE_USB_MODE_CONSOLE) return "";
+    if (mode == BRUCE_USB_MODE_HOST) return usb__connected() ? "device connected" : "waiting for a device";
+    return usb__connected() ? "computer connected" : "waiting for a computer";
+}
+
+static const char *config_app__usb_error(bruce_usb_mode_t mode, bruce_result_t result) {
+    if (result == BRUCE_ERR_BUSY && mode == BRUCE_USB_MODE_HOST) return "Unplug the computer or charger first";
+    if (result == BRUCE_ERR_BUSY && mode == BRUCE_USB_MODE_DRIVE) return "Close the files open on the SD card first";
+    if (result == BRUCE_ERR_NOT_FOUND && mode == BRUCE_USB_MODE_DRIVE) return "No SD card";
+    if (result == BRUCE_ERR_UNSUPPORTED) return "This device can't do that";
     return result__to_string(result);
+}
+
+/* Switches now and remembers it for the next boots (Host never is). */
+static bruce_result_t config_app__usb_switch(bruce_usb_mode_t mode) {
+    bruce_result_t result = usb__set_mode(mode);
+    if (result != BRUCE_OK) return result;
+    return usb__set_boot_mode(mode);
 }
 
 static int config_app__usb_gui(void) {
     for (;;) {
-        bruce_usb_host_state_t state = device__usb_host_state();
-        bool off = state == BRUCE_USB_HOST_OFF;
-        char message[192];
-        snprintf(message, sizeof(message), "%s\n%s", config_app__usb_state(state),
-                 off ? "Plug the device in within 15 s of starting. The USB console stops until it is unplugged."
-                     : "Unplugging the device ends it.");
-        const bruce_dialog_choice_t choices[] = {
-            {.label = off ? "Start" : "Stop", .value = "toggle"},
-            {.label = "Back",                 .value = "back"  },
-        };
-        size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("USB host", message, choices, 2, &selected);
-        if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == 1)) return BRUCE_OK;
-        if (result != BRUCE_OK) return result;
-        if (!off) {
-            (void)device__usb_host_stop();
-            continue;
+        bruce_usb_mode_t current = usb__mode();
+        bruce_usb_mode_t boot = usb__boot_mode();
+        const config_app__usb_mode_info_t *info = config_app__usb_mode_info(current);
+        const char *status = config_app__usb_status(current);
+        char message[320];
+        snprintf(message, sizeof(message), "%s%s%s\n%s", info->label, status[0] != '\0' ? ": " : "", status,
+                 info->hint);
+        bruce_dialog_choice_t choices[CONFIG_APP__USB_MODE_COUNT + 1];
+        size_t count = 0;
+        for (size_t i = 0; i < CONFIG_APP__USB_MODE_COUNT; ++i) {
+            if (!usb__mode_supported(s_usb_modes[i].mode)) continue;
+            const char *right = s_usb_modes[i].mode == current ? "on" : s_usb_modes[i].mode == boot ? "boot" : NULL;
+            choices[count++] = (bruce_dialog_choice_t){
+                .label = s_usb_modes[i].label, .value = s_usb_modes[i].name, .right_text = right};
         }
-        result = device__usb_host_start();
-        if (result != BRUCE_OK) dialog__message(BRUCE_DIALOG_ERROR, "USB host", config_app__usb_start_error(result));
+        choices[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
+        size_t selected = 0;
+        bruce_result_t result = dialog__choice_launcher("USB Mode", message, choices, count, &selected);
+        if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == count - 1)) return BRUCE_OK;
+        if (result != BRUCE_OK) return result;
+        bruce_usb_mode_t mode = BRUCE_USB_MODE_CONSOLE;
+        for (size_t i = 0; i < CONFIG_APP__USB_MODE_COUNT; ++i) {
+            if (strcmp(s_usb_modes[i].name, choices[selected].value) == 0) mode = s_usb_modes[i].mode;
+        }
+        result = config_app__usb_switch(mode);
+        if (result != BRUCE_OK) dialog__message(BRUCE_DIALOG_ERROR, "USB Mode", config_app__usb_error(mode, result));
     }
 }
 
-/* "config usb": the state; "config usb host [on|off]": start or stop it. */
-static int config_app__usb_cli(ArgParser *usb, ArgParser *usb_host) {
-    if (ap_get_cmd_parser(usb) != usb_host) {
-        stdio__printf("USB host: %s\n", config_app__usb_state(device__usb_host_state()));
+static void config_app__usb_print(void) {
+    bruce_usb_mode_t current = usb__mode();
+    const char *status = config_app__usb_status(current);
+    stdio__printf("USB mode: %s%s%s (at boot: %s)\n", config_app__usb_mode_info(current)->name,
+                  status[0] != '\0' ? ", " : "", status, config_app__usb_mode_info(usb__boot_mode())->name);
+}
+
+/* "config usb": the mode; "config usb mode <name>": switch and remember;
+ * "config usb host [on|off]": Host now (kept for old launcher menus);
+ * "config usb type <text>": type on the computer in HID mode. */
+static int config_app__usb_cli(ArgParser *usb, ArgParser *usb_mode, ArgParser *usb_host, ArgParser *usb_type) {
+    ArgParser *action = ap_get_cmd_parser(usb);
+    bruce_usb_mode_t mode = BRUCE_USB_MODE_CONSOLE;
+    if (action == usb_mode) {
+        const char *name = ap_get_arg(usb_mode, "name");
+        if (name == NULL) {
+            config_app__usb_print();
+            return BRUCE_OK;
+        }
+        bool found = false;
+        for (size_t i = 0; i < CONFIG_APP__USB_MODE_COUNT; ++i) {
+            if (strcmp(s_usb_modes[i].name, name) == 0) {
+                mode = s_usb_modes[i].mode;
+                found = true;
+            }
+        }
+        if (!found) return BRUCE_ERR_INVALID_ARGUMENT;
+    } else if (action == usb_host) {
+        const char *state = ap_get_arg(usb_host, "state");
+        if (state != NULL && strcmp(state, "off") != 0 && strcmp(state, "on") != 0) return BRUCE_ERR_INVALID_ARGUMENT;
+        if (state != NULL && strcmp(state, "off") == 0) {
+            return usb__mode() == BRUCE_USB_MODE_HOST ? usb__set_mode(BRUCE_USB_MODE_CONSOLE) : BRUCE_OK;
+        }
+        mode = BRUCE_USB_MODE_HOST;
+    } else if (action == usb_type) {
+        const char *text = ap_get_arg(usb_type, "text");
+        if (text == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+        bruce_result_t result = usb__hid_type(text);
+        if (result == BRUCE_ERR_INVALID_STATE) stdio__printf("USB: switch to HID first (config usb mode hid)\n");
+        if (result == BRUCE_ERR_NOT_FOUND) stdio__printf("USB: no computer connected\n");
+        return result;
+    } else {
+        config_app__usb_print();
         return BRUCE_OK;
     }
-    const char *state = ap_get_arg(usb_host, "state");
-    if (state != NULL && strcmp(state, "off") == 0) return device__usb_host_stop();
-    if (state != NULL && strcmp(state, "on") != 0) return BRUCE_ERR_INVALID_ARGUMENT;
-    bruce_result_t result = device__usb_host_start();
+    bruce_result_t result = config_app__usb_switch(mode);
     if (result != BRUCE_OK) {
-        stdio__printf("USB host: %s\n", config_app__usb_start_error(result));
+        stdio__printf("USB mode: %s\n", config_app__usb_error(mode, result));
         return result;
     }
-    stdio__printf("USB host: plug the device in within 15 s; the USB console stops until it is unplugged\n");
+    stdio__printf("USB mode: %s. %s\n", config_app__usb_mode_info(mode)->name, config_app__usb_mode_info(mode)->hint);
     return BRUCE_OK;
 }
 
@@ -1202,7 +1280,9 @@ int config_app_main(int argc, char **argv) {
     ArgParser *audio_volume = audio != NULL ? ap_new_cmd(audio, "volume") : NULL;
     ArgParser *mobile = ap_new_cmd(root, "mobile");
     ArgParser *usb = ap_new_cmd(root, "usb");
+    ArgParser *usb_mode = usb != NULL ? ap_new_cmd(usb, "mode") : NULL;
     ArgParser *usb_host = usb != NULL ? ap_new_cmd(usb, "host") : NULL;
+    ArgParser *usb_type = usb != NULL ? ap_new_cmd(usb, "type") : NULL;
     ArgParser *parsers[] = {
         system,
         clock,
@@ -1241,7 +1321,9 @@ int config_app_main(int argc, char **argv) {
         audio_volume,
         mobile,
         usb,
+        usb_mode,
         usb_host,
+        usb_type,
     };
     for (size_t i = 0; i < sizeof(parsers) / sizeof(parsers[0]); ++i) {
         if (parsers[i] == NULL) {
@@ -1318,9 +1400,13 @@ int config_app_main(int argc, char **argv) {
     ap_set_helptext(mobile, "Mobile data: data on|off, apn <name> (none: automatic).");
     ap_add_optional_arg(mobile, "setting", "data or apn");
     ap_add_optional_arg(mobile, "value", "on/off, or the APN");
-    ap_set_helptext(usb, "Show the USB host state.");
-    ap_set_helptext(usb_host, "Power the USB port and take input from a USB device (keyboards and mice so far).");
+    ap_set_helptext(usb, "Show the USB mode.");
+    ap_set_helptext(usb_mode, "Switch the USB port's mode now and at boot (host: now only).");
+    ap_add_optional_arg(usb_mode, "name", "console, host, drive, mtp or hid");
+    ap_set_helptext(usb_host, "Power the USB port and take input from a USB keyboard or mouse (USB mode host).");
     ap_add_optional_arg(usb_host, "state", "on (default) or off");
+    ap_set_helptext(usb_type, "Type text on the computer, in USB mode hid.");
+    ap_add_optional_arg(usb_type, "text", "the text; quote it if it has spaces");
 
     if (!ap_parse(root, argc, argv)) {
         ap_status_t status = ap_get_status(root);
@@ -1352,7 +1438,10 @@ int config_app_main(int argc, char **argv) {
     } else if (wifi_startup_hierarchy) {
         result = gui ? config_app__wifi_startup_gui() : config_app__wifi_startup_cli(wifi_startup, wifi_startup_toggle);
     } else if (usb_hierarchy) {
-        result = gui ? config_app__usb_gui() : config_app__usb_cli(usb, usb_host);
+        ArgParser *usb_action = ap_get_cmd_parser(usb);
+        bool usb_command = usb_action == usb_type || (usb_action == usb_mode && ap_get_arg(usb_mode, "name") != NULL) ||
+                           (usb_action == usb_host && ap_get_arg(usb_host, "state") != NULL);
+        result = gui && !usb_command ? config_app__usb_gui() : config_app__usb_cli(usb, usb_mode, usb_host, usb_type);
     } else if (mobile_hierarchy) {
         result = gui ? config_app__mobile_gui() : config_app__mobile_cli(mobile);
     } else if (audio_hierarchy) {

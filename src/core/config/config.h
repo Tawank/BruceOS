@@ -93,6 +93,9 @@ typedef struct {
     bool cellularData;
     const char *cellularApn;
 
+    /* USB mode applied at boot (bruce_usb_mode_t; never Host). */
+    int usbBootMode;
+
     /* Misc */
     bruce_config_startup_apps_t startup;
     int devMode;
@@ -138,6 +141,10 @@ bool config__get_cellular_data(void);
 bruce_result_t config__set_cellular_data(bool value);
 void config__get_cellular_apn(char *out, size_t capacity);
 bruce_result_t config__set_cellular_apn(const char *apn);
+
+/* USB mode applied at boot (core/usb), a bruce_usb_mode_t. */
+int config__get_usb_boot_mode(void);
+bruce_result_t config__set_usb_boot_mode(int value);
 
 /* Compatibility initializer. New callers should use config__init(). */
 void config__init_defaults(void);

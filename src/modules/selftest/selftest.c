@@ -19,6 +19,7 @@
 #include "audio_test.h"
 #include "base64_test.h"
 #include "bluetooth_test.h"
+#include "hid_text_test.h"
 #include "bnu_test.h"
 #include "bnu_sed_test.h"
 #include "clock_test.h"
@@ -317,6 +318,7 @@ static const selftest__case_t selftest__cases[] = {
     SELFTEST_CASE(selftest__run_input_hotkey_bind_case),
     SELFTEST_CASE(selftest__run_bluetooth_hid_keyboard_translation_case),
     SELFTEST_CASE(selftest__run_bluetooth_hid_validation_case),
+    SELFTEST_CASE(selftest__run_hid_text_round_trip_case),
     SELFTEST_CASE(selftest__run_dialog_text_input_case),
     SELFTEST_CASE(selftest__run_dialog_hex_input_case),
     SELFTEST_CASE(selftest__run_dialog_number_input_case),

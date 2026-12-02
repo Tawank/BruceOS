@@ -6,6 +6,7 @@ set(BRUCE_SELFTEST_SOURCES
     "modules/selftest/audio_test.c"
     "modules/selftest/base64_test.c"
     "modules/selftest/bluetooth_test.c"
+    "modules/selftest/hid_text_test.c"
     "modules/selftest/clock_test.c"
     "modules/selftest/clock_model_test.c"
     "modules/selftest/bnu_test.c"
@@ -225,7 +226,10 @@ idf_component_register(SRCS
                     "hal/drivers/battery/bq27220.c"
                     "hal/drivers/charger/sy6970.c"
                     "core/hid/hid_keyboard.c"
+                    "core/hid/hid_text.c"
                     "core/pointer/pointer.c"
+                    "core/usb/usb.c"
+                    "core/usb/usb_device.c"
                     "core/usb/usb_host.c"
                     "hal/drivers/gpio/xl9555.c"
                     "hal/drivers/haptic/drv2605.c"
@@ -390,9 +394,10 @@ idf_component_register(SRCS
                       PRIV_INCLUDE_DIRS
                       ".")
 
-# USB host (core/usb/usb_host.c) on targets with USB OTG.
+# USB host (core/usb/usb_host.c) and device modes (core/usb/usb_device.c) on
+# targets with USB OTG.
 if(CONFIG_SOC_USB_OTG_SUPPORTED)
-    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__usb)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__usb idf::esp_tinyusb)
 endif()
 
 # The board's HAL devices (src/hal/hal.h): boards/<id>/board.c, or none.

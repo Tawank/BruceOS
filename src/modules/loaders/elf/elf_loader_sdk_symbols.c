@@ -45,6 +45,7 @@
 #include "core_sdk/compress.h"
 #include "core_sdk/config.h"
 #include "core_sdk/device.h"
+#include "core_sdk/usb.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/disk.h"
 #include "core_sdk/display.h"
@@ -2061,6 +2062,20 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(device__usb_host_start),
     ESP_ELFSYM_EXPORT(device__usb_host_stop),
     ESP_ELFSYM_EXPORT(device__usb_host_state),
+
+    /* USB modes (core_sdk/usb.h) */
+    ESP_ELFSYM_EXPORT(usb__mode_supported),
+    ESP_ELFSYM_EXPORT(usb__mode),
+    ESP_ELFSYM_EXPORT(usb__set_mode),
+    ESP_ELFSYM_EXPORT(usb__boot_mode),
+    ESP_ELFSYM_EXPORT(usb__set_boot_mode),
+    ESP_ELFSYM_EXPORT(usb__connected),
+    ESP_ELFSYM_EXPORT(usb__hid_keyboard),
+    ESP_ELFSYM_EXPORT(usb__hid_key_tap),
+    ESP_ELFSYM_EXPORT(usb__hid_type),
+    ESP_ELFSYM_EXPORT(usb__hid_mouse),
+    ESP_ELFSYM_EXPORT(usb__hid_consumer_tap),
+    ESP_ELFSYM_EXPORT(usb__hid_leds),
     ESP_ELFSYM_EXPORT(device__restart),
     ESP_ELFSYM_EXPORT(device__power_off),
     ESP_ELFSYM_EXPORT(device__coredump_get_size),

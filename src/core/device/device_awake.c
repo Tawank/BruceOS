@@ -5,6 +5,7 @@
 #include "core_sdk/audio.h"
 #include "core_sdk/device.h"
 #include "core_sdk/process.h"
+#include "core_sdk/usb.h"
 #include "core_sdk/wifi.h"
 
 #include <stdint.h>
@@ -82,6 +83,8 @@ const char *device__awake_reason(void) {
     if (audio__file_is_playing()) return "audio";
     /* The console would drop; a charger alone sends no USB frames. */
     if (usb_serial_jtag_is_connected()) return "usb";
+    /* Drive, MTP or HID with a computer on the other end. */
+    if (usb__mode() > BRUCE_USB_MODE_HOST && usb__connected()) return "usb";
     return NULL;
 }
 
@@ -90,6 +93,13 @@ const char *device__chip_reason(void) {
     if (gps__is_on()) return "gps";
     if (cellular__mux_running()) return "mobile data";
     if (wifi__is_ap_running()) return "wifi ap"; /* Clients would wait out every sleep. */
-    if (device__usb_host_state() != BRUCE_USB_HOST_OFF) return "usb host";
+    switch (usb__mode()) {
+        case BRUCE_USB_MODE_HOST: return "usb host";
+        /* A sleeping chip misses the computer being plugged in. */
+        case BRUCE_USB_MODE_DRIVE: return "usb drive";
+        case BRUCE_USB_MODE_MTP: return "usb mtp";
+        case BRUCE_USB_MODE_HID: return "usb hid";
+        default: break;
+    }
     return NULL;
 }

@@ -195,6 +195,8 @@ static void config__set_defaults(config__t *cfg) {
 /* ------------------------------------------------------------------------ */
 
 static void config__validate(config__t *cfg) {
+    /* bruce_usb_mode_t: console, host, drive, mtp, hid; Host only by hand. */
+    if (cfg->usbBootMode < 0 || cfg->usbBootMode > 4 || cfg->usbBootMode == 1) cfg->usbBootMode = 0;
     if (cfg->displayRotation < 0 || cfg->displayRotation > 3) cfg->displayRotation = 0;
 
     if (cfg->displayDimTimeout < 0) cfg->displayDimTimeout = 10;
@@ -358,6 +360,9 @@ static void config__parse_json(config__t *cfg, const cJSON *root) {
         json_get_string(cellular, "apn", &cfg->cellularApn);
     }
 
+    const cJSON *usb = cJSON_GetObjectItemCaseSensitive(root, "usb");
+    if (cJSON_IsObject(usb)) json_get_int(usb, "bootMode", &cfg->usbBootMode);
+
     const cJSON *sound = cJSON_GetObjectItemCaseSensitive(root, "sound");
     if (cJSON_IsObject(sound)) {
         json_get_bool(sound, "enabled", &cfg->soundEnabled);
@@ -499,6 +504,9 @@ static cJSON *config__build_json(const config__t *cfg) {
     cJSON_AddBoolToObject(cellular, "enabled", cfg->cellularEnabled);
     cJSON_AddBoolToObject(cellular, "data", cfg->cellularData);
     cJSON_AddStringToObject(cellular, "apn", config__or_empty(cfg->cellularApn));
+
+    cJSON *usb = cJSON_AddObjectToObject(root, "usb");
+    cJSON_AddNumberToObject(usb, "bootMode", cfg->usbBootMode);
 
     cJSON *sound = cJSON_AddObjectToObject(root, "sound");
     cJSON_AddBoolToObject(sound, "enabled", cfg->soundEnabled);
@@ -982,6 +990,7 @@ CONFIG__DEFINE_BOOL_FIELD(sound_enabled, soundEnabled)
 CONFIG__DEFINE_BOOL_FIELD_GUARDED(appdata_on_sd, appdataOnSd, config__guard_core)
 CONFIG__DEFINE_BOOL_FIELD_GUARDED(cellular_enabled, cellularEnabled, config__guard_core)
 CONFIG__DEFINE_BOOL_FIELD_GUARDED(cellular_data, cellularData, config__guard_core)
+CONFIG__DEFINE_INT_FIELD_GUARDED(usb_boot_mode, usbBootMode, config__guard_core)
 
 void config__get_cellular_apn(char *out, size_t capacity) {
     out[0] = '\0';

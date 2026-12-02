@@ -1183,11 +1183,57 @@ the public input vocabulary. Descriptor-specific report layouts that do not
 match that common format are not guessed. All accepted HID reports enter Bruce
 only through `input__inject()`; modules never receive ESP-IDF Bluetooth handles.
 
-## USB host
+## USB modes
 
-`device__usb_host_start()` (`core/usb/usb_host.c`; Config > USB Host,
-`config usb host [on|off]`) turns the USB port into a host for one input
-device; boot-protocol keyboards and mice are the classes taken so far. It needs a charger chip that can power the port (`hal_charger_set_otg()`:
+The ESP32-S3 has one USB PHY, so the port does one thing at a time
+(`core_sdk/usb.h`, `core/usb/usb.c`; Config > USB Mode, `config usb mode
+<name>`). `usb__set_mode()` stops the current mode and starts the next;
+`usb__set_boot_mode()` remembers it in the config (`usb.bootMode`), and
+`usb__init()` applies it at boot once storage is mounted. Host is never
+remembered: it powers the port from the battery.
+
+| Mode | Name | Who controls whom |
+|---|---|---|
+| `BRUCE_USB_MODE_CONSOLE` | Serial console (default) | USB Serial/JTAG console |
+| `BRUCE_USB_MODE_HOST` | Plug in keyboard/mouse | a USB keyboard or mouse controls Bruce (below) |
+| `BRUCE_USB_MODE_DRIVE` | USB drive (SD card) | a computer owns the SD card as a mass-storage drive |
+| `BRUCE_USB_MODE_MTP` | File transfer (MTP) | a computer browses internal storage and the SD card |
+| `BRUCE_USB_MODE_HID` | Act as keyboard/mouse | Bruce types and clicks on a computer |
+
+Drive, MTP and HID run on TinyUSB (`components/esp_tinyusb`, Espressif's
+`esp_tinyusb` 3.0.1 vendored with an MTP patch, see its `BRUCEOS.md`), in
+`core/usb/usb_device.c`, each with its own descriptors and PID (Espressif VID
+0x303A) so a computer keeps one driver per mode. No mode keeps a CDC serial
+console; the console comes back (`usb_new_phy()` with
+`USB_PHY_CTRL_SERIAL_JTAG`) when the port returns to Console.
+- **Drive:** `storage__sd_lend()` unmounts the SD card's FAT and hands the
+  initialized card to TinyUSB MSC with automatic remounting off: the computer
+  alone writes the filesystem, and the card is absent in Bruce
+  (`storage__sd_mount_spi()` refuses meanwhile). Refused with
+  `BRUCE_ERR_BUSY` while a file on it is open. Leaving the mode calls
+  `storage__sd_reclaim()`, which remounts it; eject on the computer first.
+- **MTP:** files, not blocks, so nothing is unmounted and Bruce keeps using
+  them. Storages: "Internal" (LittleFS, the VFS root, as `/`) and "SD card".
+  The patch's `space` hook sizes LittleFS (upstream knows only FATFS) and its
+  `hidden` hook drops other filesystems' mount directories (`/sdcard`, extra
+  partitions) from the internal listing.
+- **HID:** one interface, report IDs 1 keyboard, 2 mouse, 3 consumer (media
+  keys). `usb__hid_type()` types US-layout text (`core/hid/hid_text.c`, the
+  reverse of `hid_keyboard.c`, checked by the hid-text selftest);
+  `usb__hid_leds()` returns the LEDs the computer set. Tools built on it
+  (BadUSB scripts, a remote keyboard, a presentation clicker) are apps.
+- **Power:** while in Drive, MTP or HID the chip doesn't light-sleep
+  (`device__chip_reason()` "usb drive"/"usb mtp"/"usb hid"), or a computer
+  plugged in later would not be answered.
+
+### USB host
+
+`device__usb_host_start()` (`core/usb/usb_host.c`; Config > USB Mode > Plug
+in keyboard/mouse, `config usb host [on|off]`) turns the USB port into a host for one input
+device; boot-protocol keyboards and mice are the classes taken so far,
+every boot keyboard and mouse interface of the device at once (a combo
+receiver has one of each, each with its own interrupt endpoint and keys down).
+It refuses with `BRUCE_ERR_BUSY` while a USB device mode holds the port. It needs a charger chip that can power the port (`hal_charger_set_otg()`:
 the SY6970's boost, which the T-Deck MAX enables with its OTG pin pulled high)
 and refuses with `BRUCE_ERR_BUSY` while a computer or charger is plugged in:
 the SY6970 leaves its boost only above 6 V, so it would push 5 V against them.

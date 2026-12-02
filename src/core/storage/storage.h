@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include "core_sdk/storage.h" // IWYU pragma: export
+#include "sd_protocol_types.h"
 
 /* All paths are VFS paths: internal files use /..., SD files use /sdcard/....
  * An empty mount path registers LittleFS as the fallback VFS (root filesystem).
@@ -41,6 +42,18 @@ bool storage__is_sd_path(const char *path);
 bool storage__sd_mount_spi(const storage__sdspi_config_t *config);
 bruce_result_t storage__sd_unmount(void);
 bool storage__sd_is_ready(void);
+
+/* Hands the SD card to someone else (core/usb's USB Drive mode): unmounts
+ * its filesystem and gives back the card, initialized and its own again.
+ * Until storage__sd_reclaim() the SD card is absent for everyone here.
+ * BRUCE_ERR_NOT_FOUND without a card, BRUCE_ERR_BUSY while a file on it is
+ * open through storage__open(). */
+bruce_result_t storage__sd_lend(sdmmc_card_t **out_card);
+/* Takes the lent card back and mounts it again; true once mounted. */
+bool storage__sd_reclaim(void);
+
+/* `path` is where another filesystem is mounted (/sdcard or an extra partition). */
+bool storage__is_mount_point(const char *path);
 bool storage__get_sd_capacity(uint64_t *out_size);
 bool storage__is_internal_partition_mounted(const char *label);
 

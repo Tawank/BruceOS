@@ -16,6 +16,7 @@
 #include "core/process/process.h"
 #include "core/stdio/stdio.h"
 #include "core/storage/storage.h"
+#include "core/usb/usb_internal.h"
 
 #include "modules/apps/apps_app.h"
 #include "modules/archive/archive_app.h"
@@ -276,6 +277,8 @@ void app_main(void) {
 
     app_runner__register_defaults();
     cellular__start();
+    /* The remembered USB mode (Drive, MTP or HID); storage is mounted by now. */
+    usb__init();
 
     autostart__run(ui_ok);
 

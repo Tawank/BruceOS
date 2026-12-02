@@ -1,0 +1,466 @@
+#include "usb_internal.h"
+
+#include "sdkconfig.h"
+
+#if defined(CONFIG_SOC_USB_OTG_SUPPORTED) && defined(CONFIG_TINYUSB_HID_COUNT)
+#define USB_DEVICE__ENABLED 1
+#else
+#define USB_DEVICE__ENABLED 0
+#endif
+
+#if USB_DEVICE__ENABLED
+
+#include <string.h>
+
+#include "core/hid/hid_text.h"
+#include "core/storage/storage.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "tinyusb.h"
+#include "tinyusb_default_config.h"
+
+/* What this build's sdkconfig turned on (sdkconfig.defaults.esp32s3). The
+ * USB drive is the SD card over SPI, read through the SDMMC protocol layer. */
+#if defined(CONFIG_TINYUSB_MSC_ENABLED) && defined(CONFIG_SOC_SDMMC_HOST_SUPPORTED) && defined(CONFIG_BRUCE_SD_ENABLED)
+#define USB_DEVICE__DRIVE 1
+#include "esp_vfs_fat.h"
+#include "tinyusb_msc.h"
+#else
+#define USB_DEVICE__DRIVE 0
+#endif
+#if defined(CONFIG_TINYUSB_MTP_ENABLED)
+#define USB_DEVICE__MTP 1
+#include "esp_vfs_fat.h"
+#include "tinyusb_mtp.h"
+#else
+#define USB_DEVICE__MTP 0
+#endif
+#if CONFIG_TINYUSB_HID_COUNT > 0
+#define USB_DEVICE__HID 1
+#else
+#define USB_DEVICE__HID 0
+#endif
+
+/* Espressif's VID; the PIDs follow esp_tinyusb's own class bitmap
+ * (MSC 1<<1, HID 1<<2, MTP 1<<6), so a computer keeps one driver per mode. */
+#define USB_DEVICE__VID 0x303A
+#define USB_DEVICE__PID_DRIVE 0x4002
+#define USB_DEVICE__PID_HID 0x4004
+#define USB_DEVICE__PID_MTP 0x4040
+#define USB_DEVICE__EP_OUT 0x01
+#define USB_DEVICE__EP_IN 0x81
+#define USB_DEVICE__EP_EVENT 0x82
+#define USB_DEVICE__FS_PACKET 64
+/* How long a HID report waits for the previous one to leave. */
+#define USB_DEVICE__HID_WAIT_MS 250
+#define USB_DEVICE__HID_REPORT_KEYBOARD 1
+#define USB_DEVICE__HID_REPORT_MOUSE 2
+#define USB_DEVICE__HID_REPORT_CONSUMER 3
+
+enum {
+    USB_DEVICE__STR_LANGUAGE,
+    USB_DEVICE__STR_MANUFACTURER,
+    USB_DEVICE__STR_PRODUCT,
+    USB_DEVICE__STR_SERIAL,
+    USB_DEVICE__STR_INTERFACE,
+    USB_DEVICE__STR_COUNT,
+};
+
+static const char *const TAG = "usb_device";
+static volatile bruce_usb_mode_t s_mode = BRUCE_USB_MODE_CONSOLE;
+static tusb_desc_device_t s_device_descriptor;
+static const char *s_strings[USB_DEVICE__STR_COUNT];
+
+static void usb_device__fill_descriptors(uint16_t pid, const char *product, const char *interface) {
+    s_device_descriptor = (tusb_desc_device_t){
+        .bLength = sizeof(tusb_desc_device_t),
+        .bDescriptorType = TUSB_DESC_DEVICE,
+        .bcdUSB = 0x0200,
+        .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
+        .idVendor = USB_DEVICE__VID,
+        .idProduct = pid,
+        .bcdDevice = 0x0100,
+        .iManufacturer = USB_DEVICE__STR_MANUFACTURER,
+        .iProduct = USB_DEVICE__STR_PRODUCT,
+        .iSerialNumber = USB_DEVICE__STR_SERIAL,
+        .bNumConfigurations = 1,
+    };
+    static const char language[] = {0x09, 0x04}; /* English (0x0409). */
+    s_strings[USB_DEVICE__STR_LANGUAGE] = language;
+    s_strings[USB_DEVICE__STR_MANUFACTURER] = "Bruce";
+    s_strings[USB_DEVICE__STR_PRODUCT] = product;
+    s_strings[USB_DEVICE__STR_SERIAL] = NULL; /* esp_tinyusb: the chip's MAC. */
+    s_strings[USB_DEVICE__STR_INTERFACE] = interface;
+}
+
+static esp_err_t usb_device__install(const uint8_t *config_descriptor) {
+    tinyusb_config_t config = TINYUSB_DEFAULT_CONFIG();
+    config.descriptor.device = &s_device_descriptor;
+    config.descriptor.string = s_strings;
+    config.descriptor.string_count = USB_DEVICE__STR_COUNT;
+    config.descriptor.full_speed_config = config_descriptor;
+    return tinyusb_driver_install(&config);
+}
+
+/* ---------------------------------------------------------------- Drive -- */
+
+#if USB_DEVICE__DRIVE
+static const uint8_t s_drive_config[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_MSC_DESC_LEN, 0, 100),
+    TUD_MSC_DESCRIPTOR(0, USB_DEVICE__STR_INTERFACE, USB_DEVICE__EP_OUT, USB_DEVICE__EP_IN, USB_DEVICE__FS_PACKET),
+};
+static tinyusb_msc_storage_handle_t s_drive_storage;
+
+static void usb_device__drive_stop(void) {
+    if (s_drive_storage != NULL) {
+        esp_err_t err = tinyusb_msc_delete_storage(s_drive_storage);
+        if (err != ESP_OK) ESP_LOGW(TAG, "USB drive not released cleanly: %s", esp_err_to_name(err));
+        s_drive_storage = NULL;
+    }
+    (void)tinyusb_msc_uninstall_driver();
+    (void)storage__sd_reclaim();
+}
+
+static bruce_result_t usb_device__drive_start(void) {
+    sdmmc_card_t *card = NULL;
+    bruce_result_t result = storage__sd_lend(&card);
+    if (result != BRUCE_OK) return result;
+    /* The computer alone owns the card: never mounted here behind its back. */
+    const tinyusb_msc_driver_config_t driver = {.user_flags.auto_mount_off = 1};
+    const tinyusb_msc_storage_config_t storage = {
+        .medium.card = card,
+        .mount_point = TINYUSB_MSC_STORAGE_MOUNT_USB,
+        .fat_fs.do_not_format = true,
+    };
+    esp_err_t err = tinyusb_msc_install_driver(&driver);
+    if (err == ESP_OK) err = tinyusb_msc_new_storage_sdmmc(&storage, &s_drive_storage);
+    if (err == ESP_OK) {
+        usb_device__fill_descriptors(USB_DEVICE__PID_DRIVE, "Bruce USB Drive", "Bruce SD card");
+        err = usb_device__install(s_drive_config);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "USB drive failed: %s", esp_err_to_name(err));
+        usb_device__drive_stop();
+        return err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
+    }
+    return BRUCE_OK;
+}
+#endif
+
+/* ------------------------------------------------------------------ MTP -- */
+
+#if USB_DEVICE__MTP
+static const uint8_t s_mtp_config[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_MTP_DESC_LEN, 0, 100),
+    TUD_MTP_DESCRIPTOR(0, USB_DEVICE__STR_INTERFACE, USB_DEVICE__EP_EVENT, 64, 1, USB_DEVICE__EP_OUT,
+                       USB_DEVICE__EP_IN, USB_DEVICE__FS_PACKET),
+};
+
+static esp_err_t usb_device__mtp_space(const char *base_path, uint64_t *total, uint64_t *free_bytes) {
+    /* 64-bit for cards past 4 GB; storage__get_usage_internal() is size_t. */
+    if (storage__is_sd_path(base_path)) return esp_vfs_fat_info(STORAGE__SD_MOUNT_PATH, total, free_bytes);
+    size_t total_bytes = 0;
+    size_t used_bytes = 0;
+    if (!storage__get_usage_internal(base_path, &total_bytes, &used_bytes)) return ESP_ERR_NOT_FOUND;
+    *total = total_bytes;
+    *free_bytes = total_bytes > used_bytes ? total_bytes - used_bytes : 0;
+    return ESP_OK;
+}
+
+/* The internal storage's root holds /sdcard and extra partitions' mount
+ * directories: those are other storages (or none), not folders to delete. */
+static bool usb_device__mtp_hidden(const char *path) { return storage__is_mount_point(path); }
+
+static void usb_device__mtp_stop(void) {
+    (void)tinyusb_mtp_uninstall_driver();
+    tinyusb_mtp_set_hooks(NULL);
+}
+
+static bruce_result_t usb_device__mtp_start(void) {
+    const tinyusb_mtp_hooks_t hooks = {.space = usb_device__mtp_space, .hidden = usb_device__mtp_hidden};
+    tinyusb_mtp_set_hooks(&hooks);
+    const tinyusb_mtp_driver_config_t driver = {.manufacturer = "Bruce", .model = "Bruce", .friendly_name = "Bruce"};
+    esp_err_t err = tinyusb_mtp_install_driver(&driver);
+    if (err == ESP_OK) {
+        /* LittleFS is the VFS root (STORAGE__MOUNT_PATH ""), so "/" reaches it. */
+        const tinyusb_mtp_storage_config_t internal = {.base_path = "/", .display_name = "Internal"};
+        err = tinyusb_mtp_register_storage(&internal, NULL);
+    }
+    if (err == ESP_OK && storage__sd_is_ready()) {
+        const tinyusb_mtp_storage_config_t sd = {
+            .base_path = STORAGE__SD_MOUNT_PATH, .display_name = "SD card", .removable = true};
+        if (tinyusb_mtp_register_storage(&sd, NULL) != ESP_OK) ESP_LOGW(TAG, "SD card not shown over MTP");
+    }
+    if (err == ESP_OK) {
+        usb_device__fill_descriptors(USB_DEVICE__PID_MTP, "Bruce", "Bruce files");
+        err = usb_device__install(s_mtp_config);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "MTP failed: %s", esp_err_to_name(err));
+        usb_device__mtp_stop();
+        return err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
+    }
+    return BRUCE_OK;
+}
+#endif
+
+/* ------------------------------------------------------------------ HID -- */
+
+#if USB_DEVICE__HID
+static const uint8_t s_hid_report[] = {
+    TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(USB_DEVICE__HID_REPORT_KEYBOARD)),
+    TUD_HID_REPORT_DESC_MOUSE(HID_REPORT_ID(USB_DEVICE__HID_REPORT_MOUSE)),
+    TUD_HID_REPORT_DESC_CONSUMER(HID_REPORT_ID(USB_DEVICE__HID_REPORT_CONSUMER)),
+};
+static const uint8_t s_hid_config[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_HID_DESCRIPTOR(0, USB_DEVICE__STR_INTERFACE, HID_ITF_PROTOCOL_NONE, sizeof(s_hid_report), USB_DEVICE__EP_IN,
+                       16, 1),
+};
+static StaticSemaphore_t s_hid_lock_storage;
+static SemaphoreHandle_t s_hid_lock;
+static volatile uint8_t s_hid_leds;
+
+uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance) {
+    (void)instance;
+    return s_hid_report;
+}
+
+uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t report_type, uint8_t *buffer,
+                               uint16_t reqlen) {
+    (void)instance;
+    (void)report_id;
+    (void)report_type;
+    (void)buffer;
+    (void)reqlen;
+    return 0;
+}
+
+/* The keyboard's LEDs; the last byte, whether or not the report ID came along. */
+void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t report_type, uint8_t const *buffer,
+                           uint16_t bufsize) {
+    (void)instance;
+    if (report_type == HID_REPORT_TYPE_OUTPUT && bufsize > 0 &&
+        (report_id == USB_DEVICE__HID_REPORT_KEYBOARD || report_id == 0)) {
+        s_hid_leds = buffer[bufsize - 1];
+    }
+}
+
+static bruce_result_t usb_device__hid_start(void) {
+    if (s_hid_lock == NULL) s_hid_lock = xSemaphoreCreateMutexStatic(&s_hid_lock_storage);
+    s_hid_leds = 0;
+    usb_device__fill_descriptors(USB_DEVICE__PID_HID, "Bruce Keyboard", "Bruce keyboard and mouse");
+    esp_err_t err = usb_device__install(s_hid_config);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "HID failed: %s", esp_err_to_name(err));
+        return err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
+    }
+    return BRUCE_OK;
+}
+
+/* Waits for the computer to take the last report, then queues this one. */
+static bruce_result_t usb_device__hid_send(uint8_t report_id, const void *report, uint16_t length) {
+    if (s_mode != BRUCE_USB_MODE_HID) return BRUCE_ERR_INVALID_STATE;
+    xSemaphoreTake(s_hid_lock, portMAX_DELAY);
+    bruce_result_t result = BRUCE_OK;
+    if (!tud_mounted()) {
+        result = BRUCE_ERR_NOT_FOUND;
+    } else {
+        if (tud_suspended()) (void)tud_remote_wakeup();
+        int waited = 0;
+        while (!tud_hid_ready() && tud_mounted() && waited < USB_DEVICE__HID_WAIT_MS) {
+            vTaskDelay(1);
+            waited += portTICK_PERIOD_MS;
+        }
+        if (!tud_mounted()) {
+            result = BRUCE_ERR_NOT_FOUND;
+        } else if (!tud_hid_ready()) {
+            result = BRUCE_ERR_TIMEOUT;
+        } else if (!tud_hid_report(report_id, report, length)) {
+            result = BRUCE_ERR_IO;
+        }
+    }
+    xSemaphoreGive(s_hid_lock);
+    return result;
+}
+#endif
+
+/* ----------------------------------------------------------- Lifecycle -- */
+
+bool usb_device__supported(bruce_usb_mode_t mode) {
+    switch (mode) {
+#if USB_DEVICE__DRIVE
+        case BRUCE_USB_MODE_DRIVE: return true;
+#endif
+#if USB_DEVICE__MTP
+        case BRUCE_USB_MODE_MTP: return true;
+#endif
+#if USB_DEVICE__HID
+        case BRUCE_USB_MODE_HID: return true;
+#endif
+        default: return false;
+    }
+}
+
+bruce_result_t usb_device__start(bruce_usb_mode_t mode) {
+    if (!usb_device__supported(mode)) return BRUCE_ERR_UNSUPPORTED;
+    if (s_mode != BRUCE_USB_MODE_CONSOLE) return BRUCE_ERR_INVALID_STATE;
+    usb__console_detach();
+    bruce_result_t result = BRUCE_ERR_UNSUPPORTED;
+    switch (mode) {
+#if USB_DEVICE__DRIVE
+        case BRUCE_USB_MODE_DRIVE: result = usb_device__drive_start(); break;
+#endif
+#if USB_DEVICE__MTP
+        case BRUCE_USB_MODE_MTP: result = usb_device__mtp_start(); break;
+#endif
+#if USB_DEVICE__HID
+        case BRUCE_USB_MODE_HID: result = usb_device__hid_start(); break;
+#endif
+        default: break;
+    }
+    if (result != BRUCE_OK) {
+        usb__console_attach();
+        return result;
+    }
+    s_mode = mode;
+    return BRUCE_OK;
+}
+
+void usb_device__stop(void) {
+    bruce_usb_mode_t mode = s_mode;
+    if (mode == BRUCE_USB_MODE_CONSOLE) return;
+#if USB_DEVICE__HID
+    /* No report half-sent while the stack goes. */
+    if (s_hid_lock != NULL) xSemaphoreTake(s_hid_lock, portMAX_DELAY);
+    s_mode = BRUCE_USB_MODE_CONSOLE;
+    if (s_hid_lock != NULL) xSemaphoreGive(s_hid_lock);
+#else
+    s_mode = BRUCE_USB_MODE_CONSOLE;
+#endif
+    esp_err_t err = tinyusb_driver_uninstall();
+    if (err != ESP_OK) ESP_LOGW(TAG, "TinyUSB uninstall: %s", esp_err_to_name(err));
+#if USB_DEVICE__DRIVE
+    if (mode == BRUCE_USB_MODE_DRIVE) usb_device__drive_stop();
+#endif
+#if USB_DEVICE__MTP
+    if (mode == BRUCE_USB_MODE_MTP) usb_device__mtp_stop();
+#endif
+    usb__console_attach();
+}
+
+bruce_usb_mode_t usb_device__mode(void) { return s_mode; }
+
+bool usb_device__connected(void) { return s_mode != BRUCE_USB_MODE_CONSOLE && tud_mounted() && !tud_suspended(); }
+
+/* ------------------------------------------------------------- HID API -- */
+
+#if USB_DEVICE__HID
+bruce_result_t usb__hid_keyboard(uint8_t modifiers, const uint8_t keys[6]) {
+    uint8_t report[8] = {modifiers, 0};
+    if (keys != NULL) memcpy(&report[2], keys, 6);
+    return usb_device__hid_send(USB_DEVICE__HID_REPORT_KEYBOARD, report, sizeof(report));
+}
+
+bruce_result_t usb__hid_key_tap(uint8_t modifiers, uint8_t key) {
+    const uint8_t keys[6] = {key};
+    bruce_result_t result = usb__hid_keyboard(modifiers, keys);
+    bruce_result_t released = usb__hid_keyboard(0, NULL);
+    return result != BRUCE_OK ? result : released;
+}
+
+bruce_result_t usb__hid_type(const char *text) {
+    if (text == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    for (; *text != '\0'; ++text) {
+        uint8_t usage = 0;
+        bool shift = false;
+        if (!hid_text__key(*text, &usage, &shift)) continue;
+        bruce_result_t result = usb__hid_key_tap(shift ? BRUCE_USB_HID_MOD_LSHIFT : 0, usage);
+        if (result != BRUCE_OK) return result;
+    }
+    return BRUCE_OK;
+}
+
+static int8_t usb_device__clamp(int value) { return (int8_t)(value < -127 ? -127 : value > 127 ? 127 : value); }
+
+bruce_result_t usb__hid_mouse(uint8_t buttons, int dx, int dy, int wheel) {
+    /* Moves past one report's range go out in steps. */
+    bruce_result_t result = BRUCE_OK;
+    do {
+        int8_t x = usb_device__clamp(dx);
+        int8_t y = usb_device__clamp(dy);
+        int8_t w = usb_device__clamp(wheel);
+        const hid_mouse_report_t report = {.buttons = buttons, .x = x, .y = y, .wheel = w, .pan = 0};
+        result = usb_device__hid_send(USB_DEVICE__HID_REPORT_MOUSE, &report, sizeof(report));
+        dx -= x;
+        dy -= y;
+        wheel -= w;
+    } while (result == BRUCE_OK && (dx != 0 || dy != 0 || wheel != 0));
+    return result;
+}
+
+bruce_result_t usb__hid_consumer_tap(uint16_t usage) {
+    bruce_result_t result = usb_device__hid_send(USB_DEVICE__HID_REPORT_CONSUMER, &usage, sizeof(usage));
+    const uint16_t none = 0;
+    bruce_result_t released = usb_device__hid_send(USB_DEVICE__HID_REPORT_CONSUMER, &none, sizeof(none));
+    return result != BRUCE_OK ? result : released;
+}
+
+uint8_t usb__hid_leds(void) { return s_mode == BRUCE_USB_MODE_HID ? s_hid_leds : 0; }
+#endif
+
+#else /* !USB_DEVICE__ENABLED */
+
+bool usb_device__supported(bruce_usb_mode_t mode) {
+    (void)mode;
+    return false;
+}
+
+bruce_result_t usb_device__start(bruce_usb_mode_t mode) {
+    (void)mode;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+void usb_device__stop(void) {}
+
+bruce_usb_mode_t usb_device__mode(void) { return BRUCE_USB_MODE_CONSOLE; }
+
+bool usb_device__connected(void) { return false; }
+
+#endif
+
+#if !USB_DEVICE__ENABLED || !(CONFIG_TINYUSB_HID_COUNT > 0)
+bruce_result_t usb__hid_keyboard(uint8_t modifiers, const uint8_t keys[6]) {
+    (void)modifiers;
+    (void)keys;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+bruce_result_t usb__hid_key_tap(uint8_t modifiers, uint8_t key) {
+    (void)modifiers;
+    (void)key;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+bruce_result_t usb__hid_type(const char *text) {
+    (void)text;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+bruce_result_t usb__hid_mouse(uint8_t buttons, int dx, int dy, int wheel) {
+    (void)buttons;
+    (void)dx;
+    (void)dy;
+    (void)wheel;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+bruce_result_t usb__hid_consumer_tap(uint16_t usage) {
+    (void)usage;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+uint8_t usb__hid_leds(void) { return 0; }
+#endif
