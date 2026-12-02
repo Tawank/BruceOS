@@ -176,12 +176,12 @@ static void rf_gui__notify(rf_gui_t *gui) {
     gui->told_ms = now;
 }
 
-/* The spectrum is swept only while it can be seen: sweeping costs listening time. */
-static void rf_gui__follow_background(rf_gui_t *gui) {
-    bool background = process__is_background();
-    if (background == gui->background) return;
-    gui->background = background;
-    (void)rf_model__set_sweeping(&gui->model, !background);
+/* The spectrum is swept only while it can be seen: sweeping costs listening
+ * time. Follow needs the sweep, so it holds its frequency meanwhile. */
+static void rf_gui__update_sweeping(rf_gui_t *gui) {
+    gui->background = process__is_background();
+    bool sweep = !gui->background && rf_views__has(&gui->views, RF_PANEL_SPECTRUM);
+    if (sweep != gui->model.sweeping) (void)rf_model__set_sweeping(&gui->model, sweep);
 }
 
 static void rf_gui__take_news(rf_gui_t *gui) {
@@ -204,9 +204,9 @@ static void rf_gui__take_news(rf_gui_t *gui) {
 
 static bruce_result_t rf_gui__loop(rf_gui_t *gui) {
     while (!gui->exit) {
-        rf_gui__follow_background(gui);
         rf_gui__take_news(gui);
         if (display__width() > 0) rf_views__show(&gui->views);
+        rf_gui__update_sweeping(gui);
         uint32_t wait = lvgl__step();
 
         rf_action_t action = gui->views.action;

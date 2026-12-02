@@ -26,6 +26,8 @@ typedef struct {
     int8_t dbm[RF_MODEL_ROWS];
     int8_t history[RF_MODEL_ROWS][RF_MODEL_HISTORY]; /* A ring; `history_head` is the next column. */
     size_t history_head;
+    int16_t floor_x16[RF_MODEL_ROWS]; /* Each row's usual reading in 1/16 dB: a carrier always there sits in it. */
+    bool floor_known;
     uint32_t sweeps;
     size_t listening; /* The row whose frequency bursts are captured on. */
     bool follow;      /* `listening` moves to the strongest signal. */
@@ -55,7 +57,7 @@ bruce_result_t rf_model__listen(rf_model_t *model, size_t row);
 /* Listens on `khz`, which needn't be a row; not remembered. */
 bruce_result_t rf_model__listen_khz(rf_model_t *model, uint32_t khz);
 void rf_model__set_follow(rf_model_t *model, bool follow);
-/* Sweeping costs listening time; off in the background. */
+/* Sweeping costs listening time; on only while the spectrum is on screen. */
 bruce_result_t rf_model__set_sweeping(rf_model_t *model, bool sweeping);
 
 uint32_t rf_model__khz(const rf_model_t *model);

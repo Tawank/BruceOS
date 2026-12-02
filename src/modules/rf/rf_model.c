@@ -4,10 +4,15 @@
 #include <string.h>
 
 #include "core_sdk/app_config.h"
+#include "esp_log.h"
+
+static const char *TAG = "rf_app";
 
 #define RF_MODEL_SIGNAL_DBM -80 /* Weaker is noise. */
 #define RF_MODEL_FOLLOW_DB 6    /* How much stronger another frequency must be for follow to move. */
+#define RF_MODEL_ABOVE_FLOOR_DB 10 /* Over its row's usual reading: weaker is that row's background. */
 #define RF_MODEL_MERGE_MS 1500  /* A burst this soon after one on the same frequency is the same press. */
+#define RF_MODEL_PIECE_MS 500   /* An undecoded burst this soon after a decoded one is a piece of it. */
 #define RF_MODEL_DEFAULT_KHZ 433920
 
 /* Where sub-GHz remotes, sensors and doorbells usually send. */
@@ -96,11 +101,19 @@ bruce_result_t rf_model__set_sweeping(rf_model_t *model, bool sweeping) {
     return rf_model__apply(model, model->khz[model->listening]);
 }
 
-/* The strongest row over the noise; `rows` when none. */
+/* How far `row` is over its usual reading. */
+static int rf_model__excess(const rf_model_t *model, size_t row) { return model->dbm[row] - model->floor_x16[row] / 16; }
+
+static bool rf_model__signal(const rf_model_t *model, size_t row) {
+    return model->dbm[row] >= RF_MODEL_SIGNAL_DBM && rf_model__excess(model, row) >= RF_MODEL_ABOVE_FLOOR_DB;
+}
+
+/* The row the most over its usual reading; `rows` when none has a signal. */
 static size_t rf_model__strongest(const rf_model_t *model) {
     size_t strongest = model->rows;
     for (size_t i = 0; i < model->rows; ++i) {
-        if (model->dbm[i] >= RF_MODEL_SIGNAL_DBM && (strongest == model->rows || model->dbm[i] > model->dbm[strongest])) {
+        if (rf_model__signal(model, i) &&
+            (strongest == model->rows || rf_model__excess(model, i) > rf_model__excess(model, strongest))) {
             strongest = i;
         }
     }
@@ -108,15 +121,27 @@ static size_t rf_model__strongest(const rf_model_t *model) {
 }
 
 /* Follow moves only to a clearly stronger frequency: a strong remote also
- * shows on its neighbours, where it doesn't decode. */
+ * shows on its neighbours, where it doesn't decode. Strength is over each
+ * row's usual reading, so a carrier that is always there doesn't pull it. */
 static void rf_model__follow(rf_model_t *model) {
     size_t strongest = rf_model__strongest(model);
     if (!model->follow || strongest == model->rows || strongest == model->listening) return;
-    if (model->dbm[model->listening] < RF_MODEL_SIGNAL_DBM ||
-        model->dbm[strongest] >= model->dbm[model->listening] + RF_MODEL_FOLLOW_DB) {
+    if (!rf_model__signal(model, model->listening) ||
+        rf_model__excess(model, strongest) >= rf_model__excess(model, model->listening) + RF_MODEL_FOLLOW_DB) {
         model->listening = strongest;
         (void)rf_model__apply(model, model->khz[strongest]);
     }
+}
+
+/* Rises slowly (a few seconds of sweeps), so a remote's press stays over
+ * it; falls fast once a carrier goes. */
+static void rf_model__track_floors(rf_model_t *model) {
+    for (size_t i = 0; i < model->rows; ++i) {
+        int32_t delta = model->dbm[i] * 16 - model->floor_x16[i];
+        if (!model->floor_known) model->floor_x16[i] = (int16_t)(model->dbm[i] * 16); /* The first sweep is the floor. */
+        else model->floor_x16[i] = (int16_t)(model->floor_x16[i] + (delta < 0 ? delta / 2 : delta / 16));
+    }
+    model->floor_known = true;
 }
 
 static bool rf_model__take_sweep(rf_model_t *model) {
@@ -127,30 +152,42 @@ static bool rf_model__take_sweep(rf_model_t *model) {
     memcpy(model->dbm, dbm, model->rows);
     for (size_t i = 0; i < model->rows; ++i) model->history[i][model->history_head] = dbm[i];
     model->history_head = (model->history_head + 1) % RF_MODEL_HISTORY;
-    rf_model__follow(model);
+    if (model->floor_known) rf_model__follow(model);
+    rf_model__track_floors(model);
     return true;
 }
 
+/* RCSwitch codes by their bits: the details also hold the measured pulse
+ * width, which differs by a microsecond or two between frames. */
 static bool rf_model__same(const bruce_rf_burst_t *a, const bruce_rf_burst_t *b) {
-    return a->decoded == b->decoded && strcmp(a->code.protocol, b->code.protocol) == 0 &&
-           strcmp(a->code.details, b->code.details) == 0;
+    if (a->decoded != b->decoded || strcmp(a->code.protocol, b->code.protocol) != 0) return false;
+    if (a->code.rcswitch != 0 || b->code.rcswitch != 0) {
+        return a->code.rcswitch == b->code.rcswitch && a->code.bits == b->code.bits && a->code.code == b->code.code;
+    }
+    return strcmp(a->code.details, b->code.details) == 0;
 }
 
-/* A held button sends the same burst again and again, and the frames
- * that don't decode belong to the same press: they count as repeats. */
-static void rf_model__add(rf_model_t *model, const bruce_rf_burst_t *burst, rf_model_news_t *news) {
+/* A held button sends the same burst again and again: those count as
+ * repeats. A burst that doesn't decode right after a decoded one is a piece
+ * of the same press and is dropped; later ones are noise and neither count
+ * nor keep the press going, or a noisy band would grow it forever. */
+static const char *rf_model__merge(rf_model_t *model, const bruce_rf_burst_t *burst, rf_model_news_t *news) {
     rf_capture_t *newest = model->capture_count > 0 ? &model->captures[0] : NULL;
-    bool press = newest != NULL && burst->frequency_khz == newest->burst.frequency_khz &&
-                 burst->time_ms - newest->last_ms <= RF_MODEL_MERGE_MS;
-    if (press && (!burst->decoded || rf_model__same(burst, &newest->burst) || !newest->burst.decoded)) {
+    bool near = newest != NULL && burst->frequency_khz == newest->burst.frequency_khz;
+    uint64_t gap_ms = near ? burst->time_ms - newest->last_ms : 0;
+    if (near && newest->burst.decoded && !burst->decoded) {
+        if (gap_ms <= RF_MODEL_PIECE_MS) return "piece, dropped";
+    } else if (near && gap_ms <= RF_MODEL_MERGE_MS && (rf_model__same(burst, &newest->burst) || !newest->burst.decoded)) {
         if (burst->decoded && !newest->burst.decoded) {
+            /* The pieces before were this signal, not repeats of it. */
             newest->burst = *burst;
+            newest->repeats = 0;
             news->capture = true;
         }
         newest->repeats++;
         newest->last_ms = burst->time_ms;
         news->repeat = true;
-        return;
+        return "repeat";
     }
     if (model->capture_count < RF_MODEL_CAPTURES) model->capture_count++;
     memmove(&model->captures[1], &model->captures[0], (model->capture_count - 1) * sizeof(model->captures[0]));
@@ -161,6 +198,26 @@ static void rf_model__add(rf_model_t *model, const bruce_rf_burst_t *burst, rf_m
     /* The same entry stays picked, unless it was the newest. */
     if (model->capture_selected > 0 && model->capture_selected + 1 < model->capture_count) model->capture_selected++;
     news->capture = true;
+    return "new";
+}
+
+/* Debugging: every burst, and what became of it. */
+static void rf_model__add(rf_model_t *model, const bruce_rf_burst_t *burst, rf_model_news_t *news) {
+    const rf_capture_t *newest = model->capture_count > 0 ? &model->captures[0] : NULL;
+    long gap_ms = newest != NULL ? (long)(burst->time_ms - newest->last_ms) : -1;
+    const char *what = rf_model__merge(model, burst, news);
+    ESP_LOGW(TAG, "burst %lu kHz t=%llu gap=%ldms %d/%d dBm %u pulses %s%s%s -> %s, x%u", (unsigned long)burst->frequency_khz,
+             (unsigned long long)burst->time_ms, gap_ms, burst->rssi_dbm, burst->noise_dbm, (unsigned)burst->count,
+             burst->decoded ? burst->code.protocol : "RAW", burst->decoded ? " " : "", burst->decoded ? burst->code.details : "",
+             what, (unsigned)model->captures[0].repeats);
+    char line[32 * 12]; /* Up to 32 pulses, each " -100000" at most. */
+    for (size_t i = 0; i < burst->count;) {
+        size_t used = 0;
+        for (size_t n = 0; n < 32 && i < burst->count; ++n, ++i) {
+            used += (size_t)snprintf(line + used, sizeof(line) - used, " %ld", (long)burst->pulses[i]);
+        }
+        ESP_LOGW(TAG, "pulses%s", line);
+    }
 }
 
 rf_model_news_t rf_model__poll(rf_model_t *model) {
