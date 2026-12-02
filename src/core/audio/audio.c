@@ -1107,25 +1107,25 @@ typedef struct {
 } audio__codec_t;
 
 static const audio__codec_t s_audio_codecs[] = {
-    {"mp3",   "mp3",   {NULL},                   true },
-    {"aac",   "aac",   {"aac"},                  true },
-    {"m4a",   "m4a",   {"aac", "alac"},          false},
-    {"mp4",   "m4a",   {"aac", "alac"},          false},
-    {"m4b",   "m4a",   {"aac", "alac"},          false},
-    {"ts",    "ts",    {"aac"},                  false},
-    {"flac",  "flac",  {"flac"},                 false},
-    {"ogg",   "ogg",   {"vorbis", "opus"},       false},
-    {"oga",   "ogg",   {"vorbis", "opus"},       false},
-    {"opus",  "ogg",   {"opus"},                 false},
-    {"amr",   "amr",   {"amrnb"},                false},
-    {"awb",   "awb",   {"amrwb"},                false},
-    {"sbc",   "sbc",   {"sbc"},                  false},
-    {"lc3",   "lc3",   {"lc3"},                  false},
-    {"g722",  "g722",  {"g722"},                 false},
-    {"g711a", "g711a", {"g711"},                 false},
-    {"g711u", "g711u", {"g711"},                 false},
+    {"mp3",   "mp3",   {NULL},                                     true },
+    {"aac",   "aac",   {"audio_aac"},                              true },
+    {"m4a",   "m4a",   {"audio_aac", "audio_alac"},                false},
+    {"mp4",   "m4a",   {"audio_aac", "audio_alac"},                false},
+    {"m4b",   "m4a",   {"audio_aac", "audio_alac"},                false},
+    {"ts",    "ts",    {"audio_aac"},                              false},
+    {"flac",  "flac",  {"audio_flac"},                             false},
+    {"ogg",   "ogg",   {"audio_vorbis", "audio_opus"},             false},
+    {"oga",   "ogg",   {"audio_vorbis", "audio_opus"},             false},
+    {"opus",  "ogg",   {"audio_opus"},                             false},
+    {"amr",   "amr",   {"audio_amrnb"},                            false},
+    {"awb",   "awb",   {"audio_amrwb"},                            false},
+    {"sbc",   "sbc",   {"audio_sbc"},                              false},
+    {"lc3",   "lc3",   {"audio_lc3"},                              false},
+    {"g722",  "g722",  {"audio_g722"},                             false},
+    {"g711a", "g711a", {"audio_g711"},                             false},
+    {"g711u", "g711u", {"audio_g711"},                             false},
     /* WAVs audio__wav_open() can't read: ADPCM, A-law/mu-law, float. */
-    {"wav",   "wav",   {"adpcm", "g711", "pcm"}, false},
+    {"wav",   "wav",   {"audio_adpcm", "audio_g711", "audio_pcm"}, false},
 };
 
 /* Context for audio__file_play_process_entry()/audio__mp3_play_process_entry()

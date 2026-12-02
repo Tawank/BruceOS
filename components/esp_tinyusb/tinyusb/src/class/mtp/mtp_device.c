@@ -117,7 +117,14 @@ typedef struct {
 // INTERNAL FUNCTION DECLARATION
 //--------------------------------------------------------------------+
 static mtpd_interface_t _mtpd_itf;
+#if defined(BRUCE_USB_STORAGE_LIB)
+/* BruceOS patch: see msc_device.c; internal RAM from mtpd_init() to mtpd_deinit(). */
+#include "esp_heap_caps.h"
+static mtpd_epbuf_t *_mtpd_epbuf_p;
+#define _mtpd_epbuf (*_mtpd_epbuf_p)
+#else
 CFG_TUD_MEM_SECTION static mtpd_epbuf_t _mtpd_epbuf;
+#endif
 
 static void preprocess_cmd(mtpd_interface_t* p_mtp, tud_mtp_cb_data_t* cb_data);
 
@@ -265,10 +272,19 @@ bool tud_mtp_event_send(mtp_event_t* event) {
 //--------------------------------------------------------------------+
 void mtpd_init(void) {
   tu_memclr(&_mtpd_itf, sizeof(mtpd_interface_t));
+#if defined(BRUCE_USB_STORAGE_LIB)
+  if (_mtpd_epbuf_p == NULL) {
+    _mtpd_epbuf_p = heap_caps_calloc(1, sizeof(*_mtpd_epbuf_p), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  }
+#endif
 }
 
 bool mtpd_deinit(void) {
-  return true; // nothing to do
+#if defined(BRUCE_USB_STORAGE_LIB)
+  heap_caps_free(_mtpd_epbuf_p);
+  _mtpd_epbuf_p = NULL;
+#endif
+  return true;
 }
 
 void mtpd_reset(uint8_t rhport) {
@@ -281,6 +297,9 @@ uint16_t mtpd_open(uint8_t rhport, tusb_desc_interface_t const* itf_desc, uint16
   TU_VERIFY(TUSB_CLASS_IMAGE == itf_desc->bInterfaceClass &&
             MTP_SUBCLASS_STILL_IMAGE == itf_desc->bInterfaceSubClass &&
             MTP_PROTOCOL_PIMA_15470 == itf_desc->bInterfaceProtocol, 0);
+#if defined(BRUCE_USB_STORAGE_LIB)
+  TU_VERIFY(_mtpd_epbuf_p != NULL, 0); // out of internal RAM at mtpd_init()
+#endif
 
   // mtp driver length is fixed
   const uint16_t mtpd_itf_size = sizeof(tusb_desc_interface_t) + 3 * sizeof(tusb_desc_endpoint_t);

@@ -960,6 +960,13 @@ if(CONFIG_IDF_TARGET_ARCH_XTENSA)
     idf_build_get_property(bruce_build_dir BUILD_DIR)
     idf_build_get_property(bruce_target IDF_TARGET)
     idf_component_get_property(bruce_audio_codec_dir espressif__esp_audio_codec COMPONENT_DIR)
+    # The usb_storage library (USB Drive, MTP) on targets with USB OTG, from
+    # components/usb_storage_lib's archive, which the firmware never links.
+    set(bruce_usb_storage_args "")
+    if(CONFIG_SOC_USB_OTG_SUPPORTED)
+        idf_component_get_property(bruce_usb_storage_lib usb_storage_lib COMPONENT_LIB)
+        set(bruce_usb_storage_args --usb-archive $<TARGET_FILE:${bruce_usb_storage_lib}>)
+    endif()
     add_custom_target(bruce_libs ALL
         COMMAND ${bruce_python} ${CMAKE_CURRENT_LIST_DIR}/../tools/build_libs.py
                 --cc ${CMAKE_C_COMPILER}
@@ -968,11 +975,15 @@ if(CONFIG_IDF_TARGET_ARCH_XTENSA)
                 --include ${CMAKE_CURRENT_LIST_DIR}/core/audio
                 --symbols ${CMAKE_CURRENT_LIST_DIR}/core/lib/lib_symbols.c
                 --out ${bruce_build_dir}/lib
-        BYPRODUCTS ${bruce_build_dir}/lib/g711_${bruce_target}.so
+                ${bruce_usb_storage_args}
+        BYPRODUCTS ${bruce_build_dir}/lib/audio_g711_${bruce_target}.so
         VERBATIM)
+    if(CONFIG_SOC_USB_OTG_SUPPORTED)
+        add_dependencies(bruce_libs ${bruce_usb_storage_lib})
+    endif()
     # QEMU selftest loads a real library: the small G.711 one, embedded.
     if(CONFIG_BRUCE_QEMU_TEST_MODE)
-        target_add_binary_data(${COMPONENT_LIB} ${bruce_build_dir}/lib/g711_${bruce_target}.so BINARY
+        target_add_binary_data(${COMPONENT_LIB} ${bruce_build_dir}/lib/audio_g711_${bruce_target}.so BINARY
                                RENAME_TO selftest_g711_lib DEPENDS bruce_libs)
     endif()
 endif()

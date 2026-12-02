@@ -69,24 +69,9 @@ if(CONFIG_TINYUSB_CDC_ENABLED)
     endif() # CONFIG_VFS_SUPPORT_IO
 endif() # CONFIG_TINYUSB_CDC_ENABLED
 
-if(CONFIG_TINYUSB_MSC_ENABLED)
-    list(APPEND srcs
-        "tinyusb_msc.c"
-        "storage_spiflash.c"
-        "tinyusb/src/class/msc/msc_device.c"
-        )
-    if(CONFIG_SOC_SDMMC_HOST_SUPPORTED)
-        list(APPEND srcs
-            "storage_sdmmc.c"
-            )
-    endif() # CONFIG_SOC_SDMMC_HOST_SUPPORTED
-    # storage_blockdev.c needs diskio_bdl.c, shipped since IDF 6.0.4/6.1.0 (not 6.0.0-6.0.3).
-    if(IDF_VERSION VERSION_GREATER_EQUAL "6.0.4")
-        list(APPEND srcs
-            "storage_blockdev.c"
-            )
-    endif() # IDF_VERSION >= 6.0.4
-endif() # CONFIG_TINYUSB_MSC_ENABLED
+# BruceOS patch: MSC (tinyusb_msc.c, storage_*.c, msc_device.c) and MTP
+# (mtp/*.c, mtp_device.c) are compiled by components/usb_storage_lib into the
+# /lib usb_storage library, not into the firmware; see BRUCEOS.md.
 
 if(CONFIG_TINYUSB_NET_MODE_NCM)
     list(APPEND srcs
@@ -156,19 +141,7 @@ if(CONFIG_TINYUSB_USB_OTG_WAKEUP)
     list(APPEND srcs "tinyusb_usb_wakeup.c")
 endif()
 
-if(CONFIG_TINYUSB_MTP_ENABLED)
-    list(APPEND srcs
-         "tinyusb/src/class/mtp/mtp_device.c"
-         "mtp/tinyusb_mtp.c"
-         "mtp/tinyusb_mtp_codec.c"
-         "mtp/tinyusb_mtp_object_store.c"
-         "mtp/tinyusb_mtp_operations.c"
-         "mtp/tinyusb_mtp_properties.c"
-         "mtp/tinyusb_mtp_read.c"
-         "mtp/tinyusb_mtp_transfer.c"
-         "mtp/tinyusb_mtp_transport.c"
-         "mtp/tinyusb_mtp_write.c")
-endif() # CONFIG_TINYUSB_MTP_ENABLED
+
 
 idf_component_register(SRCS ${srcs}
                        INCLUDE_DIRS "include" "tinyusb/src"

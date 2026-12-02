@@ -21,21 +21,28 @@
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
 
-/* What this build's sdkconfig turned on (sdkconfig.defaults.esp32s3). The
- * USB drive is the SD card over SPI, read through the SDMMC protocol layer. */
-#if defined(CONFIG_TINYUSB_MSC_ENABLED) && defined(CONFIG_SOC_SDMMC_HOST_SUPPORTED) && defined(CONFIG_BRUCE_SD_ENABLED)
-#define USB_DEVICE__DRIVE 1
+/* USB Drive and MTP come from the usb_storage library in /lib
+ * (core/usb/usb_storage_lib.h), which needs executable PSRAM to stay loaded
+ * outside any app (lib__open_core()). The drive is the SD card over SPI. */
+#if CONFIG_ELF_LOADER_LOAD_PSRAM
+#define USB_DEVICE__MTP 1
+#include "core/lib/lib.h"
+#include "class/msc/msc.h" /* Descriptor constants only: the drivers are in the library. */
+/* mtp.h is empty with CFG_TUD_MTP 0; TUD_MTP_DESCRIPTOR() needs these two
+ * (PIMA 15740 still image class, as in mtp.h). */
+#define MTP_SUBCLASS_STILL_IMAGE 1
+#define MTP_PROTOCOL_PIMA_15470 1
+#include "device/usbd_pvt.h"
 #include "esp_vfs_fat.h"
-#include "tinyusb_msc.h"
+#include "usb_storage_lib.h"
+#if CONFIG_SOC_SDMMC_HOST_SUPPORTED && CONFIG_BRUCE_SD_ENABLED
+#define USB_DEVICE__DRIVE 1
 #else
 #define USB_DEVICE__DRIVE 0
 #endif
-#if defined(CONFIG_TINYUSB_MTP_ENABLED)
-#define USB_DEVICE__MTP 1
-#include "esp_vfs_fat.h"
-#include "tinyusb_mtp.h"
 #else
 #define USB_DEVICE__MTP 0
+#define USB_DEVICE__DRIVE 0
 #endif
 #if CONFIG_TINYUSB_HID_COUNT > 0
 #define USB_DEVICE__HID 1
@@ -104,6 +111,49 @@ static esp_err_t usb_device__install(const uint8_t *config_descriptor) {
     return tinyusb_driver_install(&config);
 }
 
+/* ---------------------------------------------------- usb_storage library -- */
+
+#if USB_DEVICE__MTP
+#define USB_DEVICE__STORAGE_LIB "usb_storage"
+static lib_handle_t *s_storage_lib;
+static const usb_storage_lib_t *s_storage;
+/* The library's class driver while Drive or MTP runs, for TinyUSB. */
+static const usbd_class_driver_t *s_app_driver;
+
+usbd_class_driver_t const *usbd_app_driver_get_cb(uint8_t *driver_count) {
+    *driver_count = s_app_driver != NULL ? 1 : 0;
+    return s_app_driver;
+}
+
+static bruce_result_t usb_device__storage_open(void) {
+    const void *api = NULL;
+    bruce_result_t result = lib__open_core(USB_DEVICE__STORAGE_LIB, &s_storage_lib, &api);
+    if (result == BRUCE_ERR_NOT_FOUND) return BRUCE_ERR_NOT_INITIALIZED;
+    if (result != BRUCE_OK) return result;
+    s_storage = api;
+    if (s_storage->abi != USB_STORAGE_LIB_ABI) {
+        ESP_LOGW(TAG, "%s: ABI %lu, want %d", USB_DEVICE__STORAGE_LIB, (unsigned long)s_storage->abi,
+                 USB_STORAGE_LIB_ABI);
+        lib__close(s_storage_lib);
+        s_storage_lib = NULL;
+        s_storage = NULL;
+        return BRUCE_ERR_ABI_MISMATCH;
+    }
+    return BRUCE_OK;
+}
+
+static void usb_device__storage_close(void) {
+    s_app_driver = NULL;
+    lib__close(s_storage_lib);
+    s_storage_lib = NULL;
+    s_storage = NULL;
+}
+
+static bruce_result_t usb_device__result(esp_err_t err) {
+    return err == ESP_OK ? BRUCE_OK : err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
+}
+#endif
+
 /* ---------------------------------------------------------------- Drive -- */
 
 #if USB_DEVICE__DRIVE
@@ -111,41 +161,34 @@ static const uint8_t s_drive_config[] = {
     TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_MSC_DESC_LEN, 0, 100),
     TUD_MSC_DESCRIPTOR(0, USB_DEVICE__STR_INTERFACE, USB_DEVICE__EP_OUT, USB_DEVICE__EP_IN, USB_DEVICE__FS_PACKET),
 };
-static tinyusb_msc_storage_handle_t s_drive_storage;
 
+/* After tinyusb_driver_uninstall(), so nothing of the library runs any more. */
 static void usb_device__drive_stop(void) {
-    if (s_drive_storage != NULL) {
-        esp_err_t err = tinyusb_msc_delete_storage(s_drive_storage);
-        if (err != ESP_OK) ESP_LOGW(TAG, "USB drive not released cleanly: %s", esp_err_to_name(err));
-        s_drive_storage = NULL;
-    }
-    (void)tinyusb_msc_uninstall_driver();
+    s_storage->drive_stop();
+    usb_device__storage_close();
     (void)storage__sd_reclaim();
 }
 
 static bruce_result_t usb_device__drive_start(void) {
-    sdmmc_card_t *card = NULL;
-    bruce_result_t result = storage__sd_lend(&card);
+    bruce_result_t result = usb_device__storage_open();
     if (result != BRUCE_OK) return result;
-    /* The computer alone owns the card: never mounted here behind its back. */
-    const tinyusb_msc_driver_config_t driver = {.user_flags.auto_mount_off = 1};
-    const tinyusb_msc_storage_config_t storage = {
-        .medium.card = card,
-        .mount_point = TINYUSB_MSC_STORAGE_MOUNT_USB,
-        .fat_fs.do_not_format = true,
-    };
-    esp_err_t err = tinyusb_msc_install_driver(&driver);
-    if (err == ESP_OK) err = tinyusb_msc_new_storage_sdmmc(&storage, &s_drive_storage);
+    sdmmc_card_t *card = NULL;
+    result = storage__sd_lend(&card);
+    if (result != BRUCE_OK) {
+        usb_device__storage_close();
+        return result;
+    }
+    esp_err_t err = s_storage->drive_start(card);
     if (err == ESP_OK) {
+        s_app_driver = s_storage->msc_driver;
         usb_device__fill_descriptors(USB_DEVICE__PID_DRIVE, "Bruce USB Drive", "Bruce SD card");
         err = usb_device__install(s_drive_config);
     }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "USB drive failed: %s", esp_err_to_name(err));
         usb_device__drive_stop();
-        return err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
     }
-    return BRUCE_OK;
+    return usb_device__result(err);
 }
 #endif
 
@@ -174,35 +217,39 @@ static esp_err_t usb_device__mtp_space(const char *base_path, uint64_t *total, u
 static bool usb_device__mtp_hidden(const char *path) { return storage__is_mount_point(path); }
 
 static void usb_device__mtp_stop(void) {
-    (void)tinyusb_mtp_uninstall_driver();
-    tinyusb_mtp_set_hooks(NULL);
+    s_storage->mtp_stop();
+    usb_device__storage_close();
 }
 
 static bruce_result_t usb_device__mtp_start(void) {
-    const tinyusb_mtp_hooks_t hooks = {.space = usb_device__mtp_space, .hidden = usb_device__mtp_hidden};
-    tinyusb_mtp_set_hooks(&hooks);
-    const tinyusb_mtp_driver_config_t driver = {.manufacturer = "Bruce", .model = "Bruce", .friendly_name = "Bruce"};
-    esp_err_t err = tinyusb_mtp_install_driver(&driver);
-    if (err == ESP_OK) {
+    bruce_result_t result = usb_device__storage_open();
+    if (result != BRUCE_OK) return result;
+    usb_storage_lib_mtp_config_t config = {
+        .manufacturer = "Bruce",
+        .model = "Bruce",
+        .space = usb_device__mtp_space,
+        .hidden = usb_device__mtp_hidden,
         /* LittleFS is the VFS root (STORAGE__MOUNT_PATH ""), so "/" reaches it. */
-        const tinyusb_mtp_storage_config_t internal = {.base_path = "/", .display_name = "Internal"};
-        err = tinyusb_mtp_register_storage(&internal, NULL);
+        .storages = {{.base_path = "/", .name = "Internal"}},
+        .storage_count = 1,
+    };
+    if (storage__sd_is_ready()) {
+        config.storages[config.storage_count++] =
+            (usb_storage_lib_mtp_storage_t){.base_path = STORAGE__SD_MOUNT_PATH, .name = "SD card", .removable = true};
     }
-    if (err == ESP_OK && storage__sd_is_ready()) {
-        const tinyusb_mtp_storage_config_t sd = {
-            .base_path = STORAGE__SD_MOUNT_PATH, .display_name = "SD card", .removable = true};
-        if (tinyusb_mtp_register_storage(&sd, NULL) != ESP_OK) ESP_LOGW(TAG, "SD card not shown over MTP");
-    }
+    esp_err_t err = s_storage->mtp_start(&config);
     if (err == ESP_OK) {
-        usb_device__fill_descriptors(USB_DEVICE__PID_MTP, "Bruce", "Bruce files");
+        s_app_driver = s_storage->mtp_driver;
+        /* libmtp (Linux: udev's mtp-probe, so Dolphin, GNOME Files) takes an
+         * unknown VID:PID as MTP only if an interface's name contains "MTP". */
+        usb_device__fill_descriptors(USB_DEVICE__PID_MTP, "Bruce", "Bruce MTP");
         err = usb_device__install(s_mtp_config);
     }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "MTP failed: %s", esp_err_to_name(err));
         usb_device__mtp_stop();
-        return err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
     }
-    return BRUCE_OK;
+    return usb_device__result(err);
 }
 #endif
 

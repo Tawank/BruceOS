@@ -88,9 +88,20 @@ typedef struct {
 
 static mscd_interface_t _mscd_itf;
 
+#if defined(BRUCE_USB_STORAGE_LIB)
+/* BruceOS patch: this driver runs from a /lib library in PSRAM, which USB DMA
+ * can't reach, so its endpoint buffer comes from internal RAM while the
+ * stack is up (mscd_init() to mscd_deinit()). */
+#include "esp_heap_caps.h"
+static struct mscd_epbuf_s {
+  TUD_EPBUF_DEF(buf, CFG_TUD_MSC_EP_BUFSIZE);
+} *_mscd_epbuf_p;
+#define _mscd_epbuf (*_mscd_epbuf_p)
+#else
 CFG_TUD_MEM_SECTION static struct {
   TUD_EPBUF_DEF(buf, CFG_TUD_MSC_EP_BUFSIZE);
 } _mscd_epbuf;
+#endif
 
 TU_VERIFY_STATIC(CFG_TUD_MSC_EP_BUFSIZE >= 64, "CFG_TUD_MSC_EP_BUFSIZE must be at least 64");
 
@@ -357,10 +368,19 @@ bool tud_msc_async_io_done(int32_t bytes_io, bool in_isr) {
 void mscd_init(void) {
   TU_LOG_INT(CFG_TUD_MSC_LOG_LEVEL, sizeof(mscd_interface_t));
   tu_memclr(&_mscd_itf, sizeof(mscd_interface_t));
+#if defined(BRUCE_USB_STORAGE_LIB)
+  if (_mscd_epbuf_p == NULL) {
+    _mscd_epbuf_p = heap_caps_calloc(1, sizeof(*_mscd_epbuf_p), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  }
+#endif
 }
 
 bool mscd_deinit(void) {
-  return true; // nothing to do
+#if defined(BRUCE_USB_STORAGE_LIB)
+  heap_caps_free(_mscd_epbuf_p);
+  _mscd_epbuf_p = NULL;
+#endif
+  return true;
 }
 
 void mscd_reset(uint8_t rhport) {
@@ -373,6 +393,9 @@ uint16_t mscd_open(uint8_t rhport, tusb_desc_interface_t const * itf_desc, uint1
   TU_VERIFY(TUSB_CLASS_MSC    == itf_desc->bInterfaceClass &&
             MSC_SUBCLASS_SCSI == itf_desc->bInterfaceSubClass &&
             MSC_PROTOCOL_BOT  == itf_desc->bInterfaceProtocol, 0);
+#if defined(BRUCE_USB_STORAGE_LIB)
+  TU_VERIFY(_mscd_epbuf_p != NULL, 0); // out of internal RAM at mscd_init()
+#endif
   uint16_t const drv_len = sizeof(tusb_desc_interface_t) + 2*sizeof(tusb_desc_endpoint_t);
   TU_ASSERT(max_len >= drv_len, 0); // Max length must be at least 1 interface + 2 endpoints
 

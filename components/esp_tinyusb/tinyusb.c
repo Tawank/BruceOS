@@ -61,9 +61,11 @@ static inline void pm_event(tinyusb_event_t *event);
  */
 void tud_mount_cb(void)
 {
-#if (CONFIG_TINYUSB_MSC_ENABLED)
+/* BruceOS patch: CFG_TUD_MSC, 0 in the firmware (MSC lives in /lib, which
+ * never automounts: auto_mount_off). */
+#if (CFG_TUD_MSC)
     msc_storage_mount_to_usb();
-#endif // CONFIG_TINYUSB_MSC_ENABLED
+#endif // CFG_TUD_MSC
     tinyusb_event_t event = {
         .id = TINYUSB_EVENT_ATTACHED,
         .rhport = s_ctx.port,
@@ -85,9 +87,9 @@ void tud_mount_cb(void)
  */
 void tud_umount_cb(void)
 {
-#if (CONFIG_TINYUSB_MSC_ENABLED)
+#if (CFG_TUD_MSC)
     msc_storage_mount_to_app();
-#endif // CONFIG_TINYUSB_MSC_ENABLED
+#endif // CFG_TUD_MSC
     tinyusb_event_t event = {
         .id = TINYUSB_EVENT_DETACHED,
         .rhport = s_ctx.port,

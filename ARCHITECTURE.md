@@ -793,9 +793,15 @@ registry call; a separate lock serializes loads. A library is Core code, not an 
 loader's resolver while `lib__resolving()`, and exports one entry point,
 `lib_main(void)`, whose return value is that kind of library's API.
 
+`lib__open_core()` opens a library for Core itself: the handle belongs to no
+process, so it lives until `lib__close()` (the USB device modes keep
+usb_storage loaded after Config exits). It needs executable PSRAM, since a
+library in swap belongs to a process.
+
 The audio codec libraries are the first kind (`core/audio/audio_codec_lib.h`).
 `tools/build_libs.py`, run by the firmware build, makes one per decoder of
-Espressif's prebuilt `libesp_audio_codec.a` into `<build>/lib`: AAC, ALAC,
+Espressif's prebuilt `libesp_audio_codec.a` into `<build>/lib`, named
+`audio_<codec>_<chip>.so` (e.g. `audio_flac_esp32s3.so`): AAC, ALAC,
 FLAC, Vorbis, Opus, AMR-NB/WB, ADPCM, PCM, G.711, G.722, SBC and LC3. It
 links each through one relocatable object whose symbols are made local
 (hiding them with `--exclude-libs` crashes ld 2.45), with writable `.rodata`
@@ -1194,18 +1200,31 @@ remembered: it powers the port from the battery.
 
 | Mode | Name | Who controls whom |
 |---|---|---|
-| `BRUCE_USB_MODE_CONSOLE` | Serial console (default) | USB Serial/JTAG console |
-| `BRUCE_USB_MODE_HOST` | Plug in keyboard/mouse | a USB keyboard or mouse controls Bruce (below) |
-| `BRUCE_USB_MODE_DRIVE` | USB drive (SD card) | a computer owns the SD card as a mass-storage drive |
-| `BRUCE_USB_MODE_MTP` | File transfer (MTP) | a computer browses internal storage and the SD card |
-| `BRUCE_USB_MODE_HID` | Act as keyboard/mouse | Bruce types and clicks on a computer |
+| `BRUCE_USB_MODE_CONSOLE` | Serial (default) | USB Serial/JTAG console |
+| `BRUCE_USB_MODE_HOST` | Host | a USB keyboard or mouse controls Bruce (below) |
+| `BRUCE_USB_MODE_DRIVE` | USB Drive (SD Card) | a computer owns the SD card as a mass-storage drive |
+| `BRUCE_USB_MODE_MTP` | MTP File Transfer | a computer browses internal storage and the SD card |
+| `BRUCE_USB_MODE_HID` | HID BadUSB | Bruce types and clicks on a computer |
 
 Drive, MTP and HID run on TinyUSB (`components/esp_tinyusb`, Espressif's
-`esp_tinyusb` 3.0.1 vendored with an MTP patch, see its `BRUCEOS.md`), in
+`esp_tinyusb` 3.0.1 vendored and patched, see its `BRUCEOS.md`), driven by
 `core/usb/usb_device.c`, each with its own descriptors and PID (Espressif VID
 0x303A) so a computer keeps one driver per mode. No mode keeps a CDC serial
 console; the console comes back (`usb_new_phy()` with
 `USB_PHY_CTRL_SERIAL_JTAG`) when the port returns to Console.
+
+TinyUSB itself and HID are in the firmware. MSC and MTP (~35 KB) are the
+**usb_storage** library in `/lib` (`core/usb/usb_storage_lib.h`):
+`components/usb_storage_lib` compiles them with `BRUCE_USB_STORAGE_LIB`, the
+firmware never links that archive, and `tools/build_libs.py` turns it into
+`<build>/lib/usb_storage_<chip>.so`. Starting Drive or MTP loads it with
+`lib__open_core()`, a Core-owned handle that outlives the app that switched
+modes, so it needs executable PSRAM; boards without it don't offer Drive or
+MTP. The library's class driver reaches TinyUSB through
+`usbd_app_driver_get_cb()`, and its endpoint buffers come from internal RAM,
+since USB DMA can't reach PSRAM. A missing library is
+`BRUCE_ERR_NOT_INITIALIZED`; the library is unloaded when the mode ends,
+after TinyUSB is uninstalled.
 - **Drive:** `storage__sd_lend()` unmounts the SD card's FAT and hands the
   initialized card to TinyUSB MSC with automatic remounting off: the computer
   alone writes the filesystem, and the card is absent in Bruce
@@ -1228,8 +1247,7 @@ console; the console comes back (`usb_new_phy()` with
 
 ### USB host
 
-`device__usb_host_start()` (`core/usb/usb_host.c`; Config > USB Mode > Plug
-in keyboard/mouse, `config usb host [on|off]`) turns the USB port into a host for one input
+`device__usb_host_start()` (`core/usb/usb_host.c`; Config > USB Mode > Host, `config usb host [on|off]`) turns the USB port into a host for one input
 device; boot-protocol keyboards and mice are the classes taken so far,
 every boot keyboard and mouse interface of the device at once (a combo
 receiver has one of each, each with its own interrupt endpoint and keys down).

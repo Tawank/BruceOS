@@ -12,6 +12,7 @@
 #include "core_sdk/runtime.h"
 #include "core_sdk/stdio.h"
 #include "core_sdk/usb.h"
+#include "sdkconfig.h"
 #include "theme_presets.h"
 
 #include <ctype.h>
@@ -865,20 +866,20 @@ static int config_app__mobile_gui(void) {
 typedef struct {
     bruce_usb_mode_t mode;
     const char *name;  /* For "config usb mode <name>". */
-    const char *label; /* Says who controls whom: Host and HID both involve keyboards. */
+    const char *label;
     const char *hint;
 } config_app__usb_mode_info_t;
 
 static const config_app__usb_mode_info_t s_usb_modes[] = {
-    {BRUCE_USB_MODE_CONSOLE, "console", "Serial console", "Default: the USB port is Bruce's serial console."},
-    {BRUCE_USB_MODE_HOST, "host", "Plug in keyboard/mouse",
+    {BRUCE_USB_MODE_CONSOLE, "console", "Serial", "Default: the USB port is Bruce's serial console."},
+    {BRUCE_USB_MODE_HOST, "host", "Host",
      "Bruce powers the port: plug a keyboard or mouse in within 15 s to control Bruce with it. Not remembered."},
-    {BRUCE_USB_MODE_DRIVE, "drive", "USB drive (SD card)",
+    {BRUCE_USB_MODE_DRIVE, "drive", "USB Drive (SD Card)",
      "Plug Bruce into a computer: the SD card shows up as a drive. Bruce can't use the card meanwhile; eject it "
      "on the computer before switching back."},
-    {BRUCE_USB_MODE_MTP, "mtp", "File transfer (MTP)",
+    {BRUCE_USB_MODE_MTP, "mtp", "MTP File Transfer",
      "Plug Bruce into a computer: internal storage and SD card show up like a phone's. macOS needs an MTP app."},
-    {BRUCE_USB_MODE_HID, "hid", "Act as keyboard/mouse",
+    {BRUCE_USB_MODE_HID, "hid", "HID BadUSB",
      "Plug Bruce into a computer: Bruce types and clicks on it (BadUSB, Remote Keyboard, Clicker)."},
 };
 #define CONFIG_APP__USB_MODE_COUNT (sizeof(s_usb_modes) / sizeof(s_usb_modes[0]))
@@ -900,6 +901,7 @@ static const char *config_app__usb_error(bruce_usb_mode_t mode, bruce_result_t r
     if (result == BRUCE_ERR_BUSY && mode == BRUCE_USB_MODE_HOST) return "Unplug the computer or charger first";
     if (result == BRUCE_ERR_BUSY && mode == BRUCE_USB_MODE_DRIVE) return "Close the files open on the SD card first";
     if (result == BRUCE_ERR_NOT_FOUND && mode == BRUCE_USB_MODE_DRIVE) return "No SD card";
+    if (result == BRUCE_ERR_NOT_INITIALIZED) return "Copy usb_storage_" CONFIG_IDF_TARGET ".so to /lib first";
     if (result == BRUCE_ERR_UNSUPPORTED) return "This device can't do that";
     return result__to_string(result);
 }

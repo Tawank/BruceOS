@@ -11,11 +11,14 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_BT_NIMBLE_ENABLED=y
 
 # USB device modes (src/core/usb/usb_device.c, components/esp_tinyusb):
-# USB Drive (MSC over the SD card), MTP (SD card and internal flash) and
-# "Act as Keyboard/Mouse" (one HID interface: keyboard, mouse and media keys).
+# HID BadUSB (one HID interface: keyboard, mouse and media keys) in the
+# firmware; USB Drive (MSC over the SD card) and MTP (SD card and internal
+# flash) in the /lib usb_storage library, which these MSC/MTP options build.
 # No CDC: the serial console stays on USB Serial/JTAG outside those modes.
 CONFIG_TINYUSB_MSC_ENABLED=y
 CONFIG_TINYUSB_MTP_ENABLED=y
 CONFIG_TINYUSB_MTP_MAX_STORAGES=3
 CONFIG_TINYUSB_MTP_MAX_OBJECTS=512
 CONFIG_TINYUSB_HID_COUNT=1
+# No TinyUSB assert/log strings: the app partition is nearly full.
+CONFIG_TINYUSB_DEBUG_LEVEL=0

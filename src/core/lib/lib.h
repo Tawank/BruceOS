@@ -18,6 +18,11 @@ typedef struct lib__handle lib_handle_t;
  * it exits first. *out_api is what lib_main() returned. BRUCE_ERR_NOT_FOUND
  * when there is no such file. */
 bruce_result_t lib__open(const char *name, lib_handle_t **out_lib, const void **out_api);
+/* Like lib__open(), for Core: the handle belongs to no process and lives
+ * until lib__close(), e.g. a driver that outlasts the app that started it.
+ * Executable PSRAM only (swap belongs to a process): BRUCE_ERR_UNSUPPORTED
+ * on builds without it. */
+bruce_result_t lib__open_core(const char *name, lib_handle_t **out_lib, const void **out_api);
 /* Whether lib__open() would find the library's file. */
 bool lib__exists(const char *name);
 /* Unloads the library when its last user closes it. */

@@ -20,7 +20,10 @@ typedef enum {
     BRUCE_USB_MODE_COUNT,
 } bruce_usb_mode_t;
 
-/** @brief Whether this board can use `mode`. Host also needs a charger able to power the port. */
+/**
+ * @brief Whether this board can use `mode`. Host also needs a charger able to
+ * power the port; Drive and MTP need PSRAM and the usb_storage library in /lib.
+ */
 bool usb__mode_supported(bruce_usb_mode_t mode);
 
 /** @brief The mode in use now. Host falls back to Console once its device is gone. */
@@ -32,7 +35,9 @@ bruce_usb_mode_t usb__mode(void);
  * @return BRUCE_ERR_UNSUPPORTED if the board can't;
  *         BRUCE_ERR_BUSY for Host while a computer or charger is plugged in,
  *         and for Drive while a file on the SD card is open;
- *         BRUCE_ERR_NOT_FOUND for Drive without an SD card.
+ *         BRUCE_ERR_NOT_FOUND for Drive without an SD card;
+ *         BRUCE_ERR_NOT_INITIALIZED for Drive and MTP while the usb_storage
+ *         library (/lib/usb_storage_<chip>.so) is missing.
  *         On failure the port is back on the console.
  */
 bruce_result_t usb__set_mode(bruce_usb_mode_t mode);

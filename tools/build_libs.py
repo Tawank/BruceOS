@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Builds the audio codec libraries for /lib from Espressif's prebuilt
-libesp_audio_codec.a, one shared object per codec (see core/lib and
-core/audio/audio_codec_lib.h), named <codec>_<target>.so like ELF apps.
+"""Builds Core's libraries for /lib (see core/lib), named <name>_<target>.so
+like ELF apps: the audio codec libraries (audio_<codec>) from Espressif's
+prebuilt libesp_audio_codec.a, one shared object per codec
+(core/audio/audio_codec_lib.h), and, given --usb-archive, the usb_storage
+library (USB Drive and MTP, core/usb/usb_storage_lib.h) from the
+components/usb_storage_lib archive the firmware build compiles.
 Fails when a library imports a name Core's library table
 (core/lib/lib_symbols.c) lacks.
 
@@ -99,6 +102,7 @@ def main():
         "--include", default=os.path.join(REPO, "src", "core", "audio"), help="directory with audio_codec_lib.h"
     )
     parser.add_argument("--symbols", default=os.path.join(REPO, "src", "core", "lib", "lib_symbols.c"))
+    parser.add_argument("--usb-archive", help="libusb_storage_lib.a from the firmware build: also build usb_storage")
     args = parser.parse_args()
     if args.cc is None:
         args.cc = shutil.which(f"xtensa-{args.target}-elf-gcc")
@@ -135,7 +139,7 @@ def main():
         run([tool(args.cc, "objcopy"), "--set-section-flags", ".rodata*=alloc,load,contents,data", archive, writable])
 
     for name, (header, decoders) in CODECS.items():
-        output = os.path.join(args.out, f"{name}_{args.target}.so")
+        output = os.path.join(args.out, f"audio_{name}_{args.target}.so")
         if os.path.exists(output) and os.path.getmtime(output) >= newest_input:
             continue
         source = os.path.join(work, f"{name}_lib.c")
@@ -155,20 +159,45 @@ def main():
         run([tool(args.cc, "ld"), "-r", "-u", "lib_main", "-e", "lib_main", "--gc-sections", "-o", merged, obj,
              "--start-group", writable, libm, libgcc, "--end-group"])
         run([tool(args.cc, "objcopy"), "--keep-global-symbol=lib_main", merged])
-        # --no-keep-memory: without it ld 2.45 corrupts its heap on LC3.
-        run([args.cc, "-mlongcalls", "-fPIC", "-shared", "-nostdlib", "-nostartfiles", "-e", "lib_main",
-             "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-Wl,--no-keep-memory", f"-Wl,-T,{script}",
-             "-o", output, merged])
-        run([tool(args.cc, "strip"), "--strip-unneeded", "--remove-section=.comment",
-             "--remove-section=.got.loc", "--remove-section=.xt.lit", "--remove-section=.xt.prop",
-             "--remove-section=.xtensa.info", output])
-        listing = run([tool(args.cc, "nm"), "-D", "--undefined-only", output])
-        imports = set(line.split()[-1] for line in listing.splitlines() if line.strip())
-        missing = sorted(imports - allowed)
-        if missing:
-            os.remove(output)
-            sys.exit(f"build_libs: {name} imports {', '.join(missing)}; add them to {args.symbols}")
-        print(f"build_libs: {output} ({os.path.getsize(output)} bytes)")
+        link_shared(args, name, merged, output, script, allowed)
+
+    if args.usb_archive:
+        build_usb_storage(args, script, allowed, libgcc, work)
+
+
+def link_shared(args, name, merged, output, script, allowed):
+    """Links one merged object into a library and checks its imports."""
+    # --no-keep-memory: without it ld 2.45 corrupts its heap on LC3.
+    run([args.cc, "-mlongcalls", "-fPIC", "-shared", "-nostdlib", "-nostartfiles", "-e", "lib_main",
+         "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-Wl,--no-keep-memory", f"-Wl,-T,{script}",
+         "-o", output, merged])
+    run([tool(args.cc, "strip"), "--strip-unneeded", "--remove-section=.comment",
+         "--remove-section=.got.loc", "--remove-section=.xt.lit", "--remove-section=.xt.prop",
+         "--remove-section=.xtensa.info", output])
+    listing = run([tool(args.cc, "nm"), "-D", "--undefined-only", output])
+    imports = set(line.split()[-1] for line in listing.splitlines() if line.strip())
+    missing = sorted(imports - allowed)
+    if missing:
+        os.remove(output)
+        sys.exit(f"build_libs: {name} imports {', '.join(missing)}; add them to {args.symbols}")
+    print(f"build_libs: {output} ({os.path.getsize(output)} bytes)")
+
+
+def build_usb_storage(args, script, allowed, libgcc, work):
+    """USB Drive and MTP: the archive already holds lib_main (usb_storage_lib.c)."""
+    archive = os.path.abspath(args.usb_archive)
+    output = os.path.join(args.out, f"usb_storage_{args.target}.so")
+    inputs = [archive, os.path.abspath(__file__), args.symbols]
+    if os.path.exists(output) and os.path.getmtime(output) >= max(os.path.getmtime(p) for p in inputs):
+        return
+    merged = os.path.join(work, "usb_storage_all.o")
+    # mtp_dispatch: tinyusb_mtp_transport.c only overrides TinyUSB's weak
+    # tud_mtp_* callbacks, so nothing else would pull it from the archive.
+    run([tool(args.cc, "ld"), "-r", "-u", "lib_main", "-u", "mtp_dispatch", "-e", "lib_main", "--gc-sections",
+         "-o", merged, "--start-group", archive, libgcc, "--end-group"])
+    run([tool(args.cc, "objcopy"), "--keep-global-symbol=lib_main",
+         "--set-section-flags", ".rodata*=alloc,load,contents,data", merged])
+    link_shared(args, "usb_storage", merged, output, script, allowed)
 
 
 if __name__ == "__main__":

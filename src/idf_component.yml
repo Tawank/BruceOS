@@ -34,6 +34,12 @@ dependencies:
     override_path: ../components/esp_tinyusb
     rules:
       - if: target in [esp32s2, esp32s3, esp32p4]
+  # USB Drive and MTP, built as the /lib usb_storage library, not linked into
+  # the firmware (src/core/usb/usb_storage_lib.h, tools/build_libs.py).
+  bruce/usb_storage_lib:
+    override_path: ../components/usb_storage_lib
+    rules:
+      - if: target in [esp32s2, esp32s3, esp32p4]
   # USB host for keyboards (core/usb/usb_host.c), on targets with USB OTG.
   espressif/usb:
     version: ^1.6.0

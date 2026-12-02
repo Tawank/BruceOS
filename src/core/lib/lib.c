@@ -172,7 +172,7 @@ static void lib__cleanup(void *context) {
     free(handle);
 }
 
-bruce_result_t lib__open(const char *name, lib_handle_t **out_lib, const void **out_api) {
+static bruce_result_t lib__open_as(const char *name, bool core, lib_handle_t **out_lib, const void **out_api) {
     if (!lib__valid_name(name) || out_lib == NULL || out_api == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
     *out_lib = NULL;
     *out_api = NULL;
@@ -206,8 +206,9 @@ bruce_result_t lib__open(const char *name, lib_handle_t **out_lib, const void **
 
     if (result == BRUCE_OK) {
         handle->entry = entry;
-        handle->resource = process_registry__resource_register(lib__cleanup, handle);
-        if (handle->resource == BRUCE_RESOURCE_ID_INVALID) {
+        handle->resource = core ? BRUCE_RESOURCE_ID_INVALID
+                                : process_registry__resource_register(lib__cleanup, handle);
+        if (!core && handle->resource == BRUCE_RESOURCE_ID_INVALID) {
             lib__release(entry, false);
             result = BRUCE_ERR_NO_MEMORY;
         }
@@ -221,9 +222,24 @@ bruce_result_t lib__open(const char *name, lib_handle_t **out_lib, const void **
     return BRUCE_OK;
 }
 
+bruce_result_t lib__open(const char *name, lib_handle_t **out_lib, const void **out_api) {
+    return lib__open_as(name, false, out_lib, out_api);
+}
+
+bruce_result_t lib__open_core(const char *name, lib_handle_t **out_lib, const void **out_api) {
+#if CONFIG_ELF_LOADER_LOAD_PSRAM
+    return lib__open_as(name, true, out_lib, out_api);
+#else
+    (void)name;
+    (void)out_lib;
+    (void)out_api;
+    return BRUCE_ERR_UNSUPPORTED;
+#endif
+}
+
 void lib__close(lib_handle_t *lib) {
     if (lib == NULL) return;
-    (void)process_registry__resource_release(lib->resource);
+    if (lib->resource != BRUCE_RESOURCE_ID_INVALID) (void)process_registry__resource_release(lib->resource);
     lib__release(lib->entry, false);
     free(lib);
 }

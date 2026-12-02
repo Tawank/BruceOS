@@ -1,0 +1,5 @@
+description: BruceOS /lib usb_storage library (USB Drive and MTP over TinyUSB)
+targets:
+  - esp32s2
+  - esp32s3
+  - esp32p4

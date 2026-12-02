@@ -121,7 +121,14 @@ extern "C" {
 #   define CFG_TUD_MEM_CACHE_ENABLE     0
 #endif // CONFIG_CACHE_L1_CACHE_LINE_SIZE && CONFIG_SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE
 
+/* BruceOS patch: on S2/S3 plain .bss is internal, DMA-capable RAM already.
+ * DRAM_DMA_ALIGNED_ATTR puts the endpoint buffers (MTP's alone is 4 KB) in
+ * initialized .dram1, so their zeros were stored in the app image. */
+#if CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3
+#define CFG_TUSB_MEM_SECTION
+#else
 #define CFG_TUSB_MEM_SECTION        DRAM_DMA_ALIGNED_ATTR
+#endif
 
 #define CFG_TUSB_OS                 OPT_OS_FREERTOS
 
@@ -243,8 +250,17 @@ ESP_STATIC_ASSERT(CFG_TUD_VENDOR_TX_BUFSIZE >= EP_SIZE_VENDOR, "Vendor TX buffer
 
 // Enabled device class driver
 #define CFG_TUD_CDC                 CONFIG_TINYUSB_CDC_COUNT
+/* BruceOS patch: MSC and MTP are built only into the usb_storage library
+ * (/lib, components/usb_storage_lib), which compiles with
+ * BRUCE_USB_STORAGE_LIB and hands them to the firmware's TinyUSB through
+ * usbd_app_driver_get_cb(). The firmware's own TinyUSB leaves them out. */
+#if defined(BRUCE_USB_STORAGE_LIB)
 #define CFG_TUD_MSC                 CONFIG_TINYUSB_MSC_ENABLED
 #define CFG_TUD_MTP                 CONFIG_TINYUSB_MTP_ENABLED
+#else
+#define CFG_TUD_MSC                 0
+#define CFG_TUD_MTP                 0
+#endif
 #define CFG_TUD_HID                 CONFIG_TINYUSB_HID_COUNT
 #define CFG_TUD_MIDI                CONFIG_TINYUSB_MIDI_COUNT
 #define CFG_TUD_VENDOR              CONFIG_TINYUSB_VENDOR_COUNT

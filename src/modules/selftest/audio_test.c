@@ -370,7 +370,7 @@ bool selftest__run_audio_codec_lib_case(void) {
     bool ok = audio__file_supported("/a.mp3") && audio__file_supported("/music/A.WAV") &&
               !audio__file_supported("/a.txt") && !audio__file_supported("/a") &&
               !audio__file_supported(NULL);
-    ok = ok && lib__open("../aac", &lib, &api) == BRUCE_ERR_INVALID_ARGUMENT;
+    ok = ok && lib__open("../audio_aac", &lib, &api) == BRUCE_ERR_INVALID_ARGUMENT;
     ok = ok && lib__open("selftest_none", &lib, &api) == BRUCE_ERR_NOT_FOUND && lib == NULL && api == NULL;
     ok = ok && !lib__exists("selftest_none") && !audio__file_supported("/a.flac");
     bruce_file_id_t file;
@@ -404,7 +404,7 @@ static bool audio_test__write_blob(const char *path, const uint8_t *data, size_t
 /* Loads the real G.711 codec library (embedded in QEMU builds, which have no
  * PSRAM, so it runs from swap) and decodes mu-law with it. */
 bool selftest__run_audio_codec_lib_load_case(void) {
-    static const char path[] = "/lib/g711_" CONFIG_IDF_TARGET ".so";
+    static const char path[] = "/lib/audio_g711_" CONFIG_IDF_TARGET ".so";
     (void)storage__mkdir_internal("/lib");
     bool ok = audio_test__write_blob(
         path,
@@ -415,11 +415,11 @@ bool selftest__run_audio_codec_lib_load_case(void) {
     lib_handle_t *again = NULL;
     const void *api = NULL;
     const void *api_again = NULL;
-    ok = ok && lib__exists("g711") && lib__open("g711", &lib, &api) == BRUCE_OK;
+    ok = ok && lib__exists("audio_g711") && lib__open("audio_g711", &lib, &api) == BRUCE_OK;
     const audio_codec_lib_t *codec = api;
     ok = ok && codec->abi == AUDIO_CODEC_LIB_ABI && codec->decoder_count == 2 &&
          codec->decoders[1].type == ESP_AUDIO_TYPE_G711U;
-    ok = ok && lib__open("g711", &again, &api_again) == BRUCE_OK && api_again == api;
+    ok = ok && lib__open("audio_g711", &again, &api_again) == BRUCE_OK && api_again == api;
     lib__close(again);
     int16_t pcm[3] = {1, 1, 1};
     if (ok) {
