@@ -16,6 +16,7 @@ typedef enum {
 } rf_panel_t;
 
 #define RF_VIEWS_TAB_PANELS 3
+#define RF_VIEWS_LINE_MAX 96
 
 typedef struct {
     const char *label;
@@ -51,6 +52,16 @@ typedef struct {
     lv_obj_t *panels[RF_PANEL_COUNT]; /* NULL when not on the tab. */
     size_t spectrum_first;            /* The rows scrolled to. */
     size_t captures_first;
+    /* The panels' text, made before LVGL draws: the draw callbacks run
+     * deep in LVGL's renderer, on the app's small stack. */
+    char spectrum_title[48];
+    char row_khz[RF_MODEL_ROWS][12];
+    char row_dbm[RF_MODEL_ROWS][8];
+    char signal_title[RF_VIEWS_LINE_MAX];
+    char signal_detail[RF_VIEWS_LINE_MAX];
+    char last[RF_VIEWS_LINE_MAX];
+    char captures_title[24];
+    char captures[RF_MODEL_CAPTURES][RF_VIEWS_LINE_MAX];
     int32_t press_x; /* A drag on the signal pans it. */
     int32_t drag_x;
     bool panning;
@@ -61,7 +72,7 @@ typedef struct {
 /* The tabs for a screen `height` high: fewer panels each on short screens. */
 void rf_views__init(rf_views_t *views, const rf_model_t *model, int16_t height);
 
-/* Builds the tab when it or the screen changed. */
+/* Builds the tab when it or the screen changed, and brings the text up to date. */
 void rf_views__show(rf_views_t *views);
 
 /* Draws `panel` again, when it's on the tab. */

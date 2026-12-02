@@ -6,6 +6,7 @@
 
 #include "core_sdk/config.h"
 #include "core_sdk/display.h"
+#include "core_sdk/icon.h"
 
 #define RF_VIEWS_TALL_H 180 /* Shorter screens get three tabs. */
 #define RF_VIEWS_GAP 2
@@ -17,7 +18,6 @@
 #define RF_VIEWS_ZOOM_MAX 64
 #define RF_VIEWS_ICON_MAX 20
 #define RF_VIEWS_POSITION_H 3
-#define RF_VIEWS_LINE_MAX 96
 
 static const rf_tab_t RF_VIEWS_TALL_TABS[] = {
     {"Spectrum", "antenna",           {RF_PANEL_SPECTRUM, RF_PANEL_SIGNAL, RF_PANEL_LAST}, 3},
@@ -57,7 +57,6 @@ static void rf_views__text(lv_layer_t *layer, int32_t x, int32_t y, int32_t x2, 
     dsc.font = lvgl__font(1);
     dsc.color = color;
     dsc.text = text;
-    dsc.text_local = 1;
     lv_area_t area = {x, y, x2, y + rf_views__line_h() - 1};
     lv_draw_label(layer, &dsc, &area);
 }
@@ -87,12 +86,10 @@ static void rf_views__row_strength(const rf_views_t *views, lv_layer_t *layer, s
     int32_t height = rf_views__row_h() - 2;
     int32_t bottom = y + height;
     if (!views->waterfall) {
-        char dbm[8];
-        snprintf(dbm, sizeof(dbm), "%4d", model->dbm[row]);
         int32_t text_w = lv_text_get_width("-000", 4, lvgl__font(1), 0) + 2;
         int32_t length = rf_views__level(model->dbm[row], x2 - x1 - text_w);
         if (length > 0) rf_views__rect(layer, x1, y + 2, x1 + length - 1, bottom - 1, color);
-        rf_views__text(layer, x2 - text_w + 2, y + 1, x2, dbm, color);
+        rf_views__text(layer, x2 - text_w + 2, y + 1, x2, views->row_dbm[row], color);
         return;
     }
     /* Newest on the right; each column one sweep. */
@@ -116,10 +113,8 @@ static void rf_views__draw_spectrum(lv_event_t *event) {
     lv_color_t background = rf_views__color(config__get_color_background());
     lv_color_t text = rf_views__color(config__get_color_text());
 
-    char khz[12], line[48];
-    rf_model__format_khz(rf_model__khz(model), khz, sizeof(khz));
-    snprintf(line, sizeof(line), "Listening %s MHz%s", khz, model->follow ? ", follow" : "");
-    rf_views__text(layer, area.x1, area.y1, area.x2, line, rf_views__color(config__get_color_text_muted()));
+    rf_views__text(layer, area.x1, area.y1, area.x2, views->spectrum_title,
+                   rf_views__color(config__get_color_text_muted()));
 
     int32_t top = area.y1 + rf_views__row_h();
     size_t visible = rf_views__visible_rows(&area, top);
@@ -131,8 +126,7 @@ static void rf_views__draw_spectrum(lv_event_t *event) {
         bool listening = row == model->listening;
         lv_color_t color = listening ? background : text;
         if (listening) rf_views__rect(layer, area.x1, y, area.x2, y + rf_views__row_h() - 1, primary);
-        rf_model__format_khz(model->khz[row], khz, sizeof(khz));
-        rf_views__text(layer, area.x1 + 1, y + 1, area.x1 + label_w, khz, color);
+        rf_views__text(layer, area.x1 + 1, y + 1, area.x1 + label_w, views->row_khz[row], color);
         rf_views__row_strength(views, layer, row, area.x1 + label_w, area.x2 - 1, y, listening ? background : primary);
     }
 }
@@ -224,28 +218,15 @@ static void rf_views__draw_signal(lv_event_t *event) {
     lv_color_t muted = rf_views__color(config__get_color_text_muted());
     lv_color_t primary = rf_views__color(config__get_color_primary());
     const rf_capture_t *capture = rf_model__selected(views->model);
-    char line[RF_VIEWS_LINE_MAX];
-    if (capture == NULL) {
-        char khz[12];
-        rf_model__format_khz(rf_model__khz(views->model), khz, sizeof(khz));
-        snprintf(line, sizeof(line), "Waiting for a signal on %s MHz", khz);
-        rf_views__text(layer, area.x1, area.y1, area.x2, line, muted);
-        return;
-    }
-    const bruce_rf_burst_t *burst = &capture->burst;
-    rf_model__describe(capture, line, sizeof(line));
-    rf_views__text(layer, area.x1, area.y1, area.x2, line, rf_views__color(config__get_color_text()));
-    if (burst->decoded) {
-        snprintf(line, sizeof(line), "%s, %d dBm", burst->code.details, burst->rssi_dbm);
-    } else {
-        snprintf(line, sizeof(line), "%u pulses, %d dBm", (unsigned)burst->count, burst->rssi_dbm);
-    }
-    rf_views__text(layer, area.x1, area.y1 + rf_views__line_h(), area.x2, line, muted);
+    rf_views__text(layer, area.x1, area.y1, area.x2, views->signal_title,
+                   capture != NULL ? rf_views__color(config__get_color_text()) : muted);
+    if (capture == NULL) return;
+    rf_views__text(layer, area.x1, area.y1 + rf_views__line_h(), area.x2, views->signal_detail, muted);
     int32_t high = area.y1 + 2 * rf_views__line_h() + 2;
     int32_t low = area.y2 - RF_VIEWS_POSITION_H - 2;
     if (low - high < 4) return;
-    rf_views__draw_wave(views, layer, burst, &area, high, low, primary);
-    rf_views__draw_position(views, layer, burst, &area, muted, primary);
+    rf_views__draw_wave(views, layer, &capture->burst, &area, high, low, primary);
+    rf_views__draw_position(views, layer, &capture->burst, &area, muted, primary);
 }
 
 static void rf_views__draw_captures(lv_event_t *event) {
@@ -255,10 +236,8 @@ static void rf_views__draw_captures(lv_event_t *event) {
     lv_area_t area;
     lv_obj_get_content_coords(lv_event_get_current_target(event), &area);
     lv_color_t text = rf_views__color(config__get_color_text());
-    char line[RF_VIEWS_LINE_MAX];
-    snprintf(line, sizeof(line), model->capture_count == 0 ? "No captures yet" : "Captures (%u)",
-             (unsigned)model->capture_count);
-    rf_views__text(layer, area.x1, area.y1, area.x2, line, rf_views__color(config__get_color_text_muted()));
+    rf_views__text(layer, area.x1, area.y1, area.x2, views->captures_title,
+                   rf_views__color(config__get_color_text_muted()));
     int32_t top = area.y1 + rf_views__row_h();
     size_t visible = rf_views__visible_rows(&area, top);
     rf_views__scroll(&views->captures_first, model->capture_selected, visible, model->capture_count);
@@ -270,9 +249,8 @@ static void rf_views__draw_captures(lv_event_t *event) {
             rf_views__rect(layer, area.x1, y, area.x2, y + rf_views__row_h() - 1,
                            rf_views__color(config__get_color_primary()));
         }
-        rf_model__describe(&model->captures[index], line, sizeof(line));
-        rf_views__text(layer, area.x1 + 1, y + 1, area.x2,
-                       line, selected ? rf_views__color(config__get_color_background()) : text);
+        rf_views__text(layer, area.x1 + 1, y + 1, area.x2, views->captures[index],
+                       selected ? rf_views__color(config__get_color_background()) : text);
     }
 }
 
@@ -280,13 +258,7 @@ static void rf_views__draw_last(lv_event_t *event) {
     rf_views_t *views = lv_event_get_user_data(event);
     lv_area_t area;
     lv_obj_get_content_coords(lv_event_get_current_target(event), &area);
-    char line[RF_VIEWS_LINE_MAX] = "Last: none yet";
-    if (views->model->capture_count > 0) {
-        char what[RF_VIEWS_LINE_MAX - 8];
-        rf_model__describe(&views->model->captures[0], what, sizeof(what));
-        snprintf(line, sizeof(line), "Last: %s", what);
-    }
-    rf_views__text(lv_event_get_layer(event), area.x1, area.y1, area.x2, line,
+    rf_views__text(lv_event_get_layer(event), area.x1, area.y1, area.x2, views->last,
                    rf_views__color(config__get_color_text()));
 }
 
@@ -341,33 +313,107 @@ static void rf_views__signal_touched(lv_event_t *event) {
     }
 }
 
+/* The bar's slots: the tabs, then the menu and Close. */
+static size_t rf_views__slots(const rf_views_t *views) { return views->tab_count + 2; }
+
 static void rf_views__bar_clicked(lv_event_t *event) {
     rf_views_t *views = lv_event_get_user_data(event);
-    int32_t packed = (int32_t)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(event));
-    views->action = (rf_action_t)(packed >> 8);
-    views->arg = packed & 0xFF;
+    lv_area_t area;
+    lv_obj_get_coords(lv_event_get_current_target(event), &area);
+    size_t slots = rf_views__slots(views);
+    int32_t slot = (rf_views__point().x - area.x1) * (int32_t)slots / lv_area_get_width(&area);
+    if (slot < 0 || (size_t)slot >= slots) return;
+    if ((size_t)slot < views->tab_count) {
+        views->action = RF_ACTION_TAB;
+        views->arg = slot;
+    } else {
+        views->action = (size_t)slot == views->tab_count ? RF_ACTION_MENU : RF_ACTION_CLOSE;
+    }
+}
+
+/* ---- The bar ------------------------------------------------------------- */
+
+/* A built-in icon scaled to `size`, as runs of pixels: rectangles keep the
+ * draw shallower than an image would. */
+static void rf_views__icon(lv_layer_t *layer, const char *name, int32_t x, int32_t y, int32_t size, lv_color_t color) {
+    const bruce_icon_t *icon = icon__get(name);
+    if (icon == NULL) return;
+    uint32_t row_bytes = (icon->width + 7u) / 8u;
+    for (int32_t py = 0; py < size; ++py) {
+        uint32_t sy = (uint32_t)py * icon->height / (uint32_t)size;
+        int32_t run = -1;
+        for (int32_t px = 0; px <= size; ++px) {
+            uint32_t sx = (uint32_t)px * icon->width / (uint32_t)size;
+            bool set = px < size && (icon->bits[sy * row_bytes + sx / 8u] & (0x80u >> (sx % 8u)));
+            if (set && run < 0) run = px;
+            if (!set && run >= 0) {
+                rf_views__rect(layer, x + run, y + py, x + px - 1, y + py, color);
+                run = -1;
+            }
+        }
+    }
+}
+
+static void rf_views__draw_bar(lv_event_t *event) {
+    static const char *const extra_labels[] = {"Menu", "Close"};
+    static const char *const extra_icons[] = {"cog", "close"};
+    rf_views_t *views = lv_event_get_user_data(event);
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t area;
+    lv_obj_get_coords(lv_event_get_current_target(event), &area);
+    bool tall = views->tabs == RF_VIEWS_TALL_TABS;
+    size_t slots = rf_views__slots(views);
+    int32_t width = lv_area_get_width(&area), height = lv_area_get_height(&area) - RF_VIEWS_GAP;
+    int32_t icon = height - 4 - (tall ? rf_views__line_h() : 0);
+    if (icon > RF_VIEWS_ICON_MAX) icon = RF_VIEWS_ICON_MAX;
+    for (size_t i = 0; i < slots; ++i) {
+        bool tab = i < views->tab_count;
+        bool current = tab && i == views->tab;
+        int32_t x1 = area.x1 + width * (int32_t)i / (int32_t)slots + RF_VIEWS_GAP / 2;
+        int32_t x2 = area.x1 + width * (int32_t)(i + 1) / (int32_t)slots - RF_VIEWS_GAP / 2 - 1;
+        lv_color_t fill = rf_views__color(current ? config__get_color_primary() : config__get_color_surface());
+        lv_color_t ink = rf_views__color(current ? config__get_color_background() : config__get_color_text());
+        rf_views__rect(layer, x1, area.y1, x2, area.y1 + height - 1, fill);
+        const char *name = tab ? views->tabs[i].icon : extra_icons[i - views->tab_count];
+        int32_t top = area.y1 + 2;
+        rf_views__icon(layer, name, (x1 + x2 + 1 - icon) / 2, top, icon, ink);
+        if (!tall) continue;
+        lv_draw_label_dsc_t label;
+        lv_draw_label_dsc_init(&label);
+        label.font = lvgl__font(1);
+        label.color = ink;
+        label.align = LV_TEXT_ALIGN_CENTER;
+        label.text = tab ? views->tabs[i].label : extra_labels[i - views->tab_count];
+        lv_area_t text = {x1, top + icon + 1, x2, top + icon + rf_views__line_h()};
+        lv_draw_label(layer, &label, &text);
+    }
 }
 
 /* ---- Building ------------------------------------------------------------ */
 
-static lv_obj_t *rf_views__box(lv_obj_t *parent, lv_flex_flow_t flow) {
-    lv_obj_t *box = lv_obj_create(parent);
-    lv_obj_remove_style_all(box);
-    lv_obj_set_flex_flow(box, flow);
-    lv_obj_set_style_pad_gap(box, RF_VIEWS_GAP, 0);
-    lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
-    return box;
+/* Panels and bar sit right on the screen, placed by hand: each level of
+ * nesting costs LVGL's renderer stack, and the app has little. */
+static lv_obj_t *rf_views__plain(lv_obj_t *screen, int32_t x, int32_t y, int32_t w, int32_t h) {
+    lv_obj_t *obj = lv_obj_create(screen);
+    lv_obj_remove_style_all(obj);
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_pos(obj, x, y);
+    lv_obj_set_size(obj, w, h);
+    return obj;
 }
 
-static void rf_views__add_panel(rf_views_t *views, lv_obj_t *parent, rf_panel_t panel, bool first) {
+static int32_t rf_views__fixed_h(rf_panel_t panel, bool first) {
+    return RF_VIEWS_WEIGHT[panel] > 0 ? 0 : rf_views__line_h() + 2 * RF_VIEWS_GAP + (first ? 0 : 1);
+}
+
+static void rf_views__add_panel(rf_views_t *views, lv_obj_t *screen, rf_panel_t panel, bool first, int32_t y,
+                                int32_t h) {
     static const lv_event_cb_t draw[RF_PANEL_COUNT] = {
         [RF_PANEL_SPECTRUM] = rf_views__draw_spectrum, [RF_PANEL_SIGNAL] = rf_views__draw_signal,
         [RF_PANEL_LAST] = rf_views__draw_last,         [RF_PANEL_CAPTURES] = rf_views__draw_captures,
     };
-    lv_obj_t *obj = rf_views__box(parent, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_width(obj, LV_PCT(100));
-    if (RF_VIEWS_WEIGHT[panel] > 0) lv_obj_set_flex_grow(obj, (uint8_t)RF_VIEWS_WEIGHT[panel]);
-    else lv_obj_set_height(obj, rf_views__line_h() + 2 * RF_VIEWS_GAP + (first ? 0 : 1));
+    lv_obj_t *obj = rf_views__plain(screen, RF_VIEWS_GAP, y, views->width - 2 * RF_VIEWS_GAP, h);
     if (!first) {
         lv_obj_set_style_border_side(obj, LV_BORDER_SIDE_TOP, 0);
         lv_obj_set_style_border_width(obj, 1, 0);
@@ -375,59 +421,38 @@ static void rf_views__add_panel(rf_views_t *views, lv_obj_t *parent, rf_panel_t 
         lv_obj_set_style_pad_top(obj, RF_VIEWS_GAP, 0);
     }
     lv_obj_add_event_cb(obj, draw[panel], LV_EVENT_DRAW_MAIN, views);
-    lv_obj_add_flag(obj, LV_OBJ_FLAG_CLICKABLE);
     if (panel == RF_PANEL_SPECTRUM) lv_obj_add_event_cb(obj, rf_views__spectrum_clicked, LV_EVENT_CLICKED, views);
     if (panel == RF_PANEL_CAPTURES) lv_obj_add_event_cb(obj, rf_views__captures_clicked, LV_EVENT_CLICKED, views);
     if (panel == RF_PANEL_SIGNAL) lv_obj_add_event_cb(obj, rf_views__signal_touched, LV_EVENT_ALL, views);
     views->panels[panel] = obj;
 }
 
-static void rf_views__add_button(rf_views_t *views, lv_obj_t *bar, const char *label, const char *icon, int32_t h,
-                                 rf_action_t action, int arg, bool checked) {
-    lv_obj_t *button = lv_button_create(bar);
-    lv_obj_set_height(button, h);
-    lv_obj_set_flex_grow(button, 1);
-    lv_obj_set_flex_flow(button, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(button, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(button, 1, 0);
-    int32_t size = h - 4 - (label != NULL ? rf_views__line_h() : 0);
-    lvgl__icon_create(button, icon, size > RF_VIEWS_ICON_MAX ? RF_VIEWS_ICON_MAX : size);
-    if (label != NULL) lv_label_set_text(lv_label_create(button), label);
-    if (checked) lv_obj_add_state(button, LV_STATE_CHECKED);
-    lv_obj_set_user_data(button, (void *)(intptr_t)(((int32_t)action << 8) | (arg & 0xFF)));
-    lv_obj_add_event_cb(button, rf_views__bar_clicked, LV_EVENT_CLICKED, views);
-}
-
-/* The tabs, the menu and Close, with labels when there's room. */
-static void rf_views__add_bar(rf_views_t *views, lv_obj_t *screen, bool tall) {
-    int32_t h = tall ? 34 : 22;
-    lv_obj_t *bar = rf_views__box(screen, LV_FLEX_FLOW_ROW);
-    lv_obj_set_size(bar, LV_PCT(100), h);
-    lv_obj_set_style_pad_hor(bar, RF_VIEWS_GAP, 0);
-    lv_obj_set_style_pad_bottom(bar, RF_VIEWS_GAP, 0);
-    for (size_t i = 0; i < views->tab_count; ++i) {
-        rf_views__add_button(views, bar, tall ? views->tabs[i].label : NULL, views->tabs[i].icon, h - RF_VIEWS_GAP,
-                             RF_ACTION_TAB, (int)i, i == views->tab);
-    }
-    rf_views__add_button(views, bar, tall ? "Menu" : NULL, "cog", h - RF_VIEWS_GAP, RF_ACTION_MENU, 0, false);
-    rf_views__add_button(views, bar, tall ? "Close" : NULL, "close", h - RF_VIEWS_GAP, RF_ACTION_CLOSE, 0, false);
-}
-
+/* The tab's panels share the height above the bar by their weights. */
 static void rf_views__build(rf_views_t *views) {
     lv_obj_t *screen = lv_screen_active();
     lv_obj_clean(screen);
     memset(views->panels, 0, sizeof(views->panels));
-    lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(screen, 0, 0);
-    lv_obj_set_style_pad_gap(screen, 0, 0);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *content = rf_views__box(screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_width(content, LV_PCT(100));
-    lv_obj_set_flex_grow(content, 1);
-    lv_obj_set_style_pad_all(content, RF_VIEWS_GAP, 0);
+    bool tall = views->tabs == RF_VIEWS_TALL_TABS;
+    int32_t bar_h = tall ? 34 : 22;
     const rf_tab_t *tab = &views->tabs[views->tab];
-    for (size_t i = 0; i < tab->panel_count; ++i) rf_views__add_panel(views, content, tab->panels[i], i == 0);
-    rf_views__add_bar(views, screen, views->tabs == RF_VIEWS_TALL_TABS);
+    int32_t space = views->height - bar_h - RF_VIEWS_GAP, weights = 0;
+    for (size_t i = 0; i < tab->panel_count; ++i) {
+        space -= rf_views__fixed_h(tab->panels[i], i == 0);
+        weights += RF_VIEWS_WEIGHT[tab->panels[i]];
+    }
+    int32_t y = RF_VIEWS_GAP;
+    for (size_t i = 0; i < tab->panel_count; ++i) {
+        rf_panel_t panel = tab->panels[i];
+        int32_t h = rf_views__fixed_h(panel, i == 0);
+        if (h == 0) h = weights > 0 ? space * RF_VIEWS_WEIGHT[panel] / weights : space;
+        rf_views__add_panel(views, screen, panel, i == 0, y, h);
+        y += h;
+    }
+    lv_obj_t *bar = rf_views__plain(screen, RF_VIEWS_GAP, views->height - bar_h, views->width - 2 * RF_VIEWS_GAP, bar_h);
+    lv_obj_add_event_cb(bar, rf_views__draw_bar, LV_EVENT_DRAW_MAIN, views);
+    lv_obj_add_event_cb(bar, rf_views__bar_clicked, LV_EVENT_CLICKED, views);
     views->built = true;
     views->built_tab = views->tab;
 }
@@ -442,7 +467,48 @@ void rf_views__init(rf_views_t *views, const rf_model_t *model, int16_t height) 
                             : sizeof(RF_VIEWS_SHORT_TABS) / sizeof(RF_VIEWS_SHORT_TABS[0]);
 }
 
+static void rf_views__update_signal_text(rf_views_t *views) {
+    const rf_capture_t *capture = rf_model__selected(views->model);
+    if (capture == NULL) {
+        char khz[12];
+        rf_model__format_khz(rf_model__khz(views->model), khz, sizeof(khz));
+        snprintf(views->signal_title, sizeof(views->signal_title), "Waiting for a signal on %s MHz", khz);
+        views->signal_detail[0] = '\0';
+        return;
+    }
+    const bruce_rf_burst_t *burst = &capture->burst;
+    rf_model__describe(capture, views->signal_title, sizeof(views->signal_title));
+    if (burst->decoded) {
+        snprintf(views->signal_detail, sizeof(views->signal_detail), "%.*s, %d dBm", (int)sizeof(burst->code.details),
+                 burst->code.details, burst->rssi_dbm);
+    } else {
+        snprintf(views->signal_detail, sizeof(views->signal_detail), "%u pulses, %d dBm", (unsigned)burst->count,
+                 burst->rssi_dbm);
+    }
+}
+
+static void rf_views__update_text(rf_views_t *views) {
+    const rf_model_t *model = views->model;
+    char khz[12];
+    rf_model__format_khz(rf_model__khz(model), khz, sizeof(khz));
+    snprintf(views->spectrum_title, sizeof(views->spectrum_title), "Listening %s MHz%s", khz,
+             model->follow ? ", follow" : "");
+    for (size_t i = 0; i < model->rows; ++i) {
+        rf_model__format_khz(model->khz[i], views->row_khz[i], sizeof(views->row_khz[i]));
+        snprintf(views->row_dbm[i], sizeof(views->row_dbm[i]), "%4d", model->dbm[i]);
+    }
+    rf_views__update_signal_text(views);
+    snprintf(views->captures_title, sizeof(views->captures_title),
+             model->capture_count == 0 ? "No captures yet" : "Captures (%u)", (unsigned)model->capture_count);
+    for (size_t i = 0; i < model->capture_count; ++i) {
+        rf_model__describe(&model->captures[i], views->captures[i], sizeof(views->captures[i]));
+    }
+    snprintf(views->last, sizeof(views->last), "Last: %.*s", (int)(sizeof(views->last) - 7),
+             model->capture_count > 0 ? views->captures[0] : "none yet");
+}
+
 void rf_views__show(rf_views_t *views) {
+    rf_views__update_text(views);
     int16_t width = (int16_t)display__width(), height = (int16_t)display__height();
     if (views->built && views->built_tab == views->tab && views->width == width && views->height == height) return;
     views->width = width;

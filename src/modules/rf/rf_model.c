@@ -154,7 +154,10 @@ static void rf_model__add(rf_model_t *model, const bruce_rf_burst_t *burst, rf_m
     }
     if (model->capture_count < RF_MODEL_CAPTURES) model->capture_count++;
     memmove(&model->captures[1], &model->captures[0], (model->capture_count - 1) * sizeof(model->captures[0]));
-    model->captures[0] = (rf_capture_t){.burst = *burst, .repeats = 1, .last_ms = burst->time_ms};
+    /* Field by field: a compound literal would put a whole capture on the stack. */
+    model->captures[0].burst = *burst;
+    model->captures[0].repeats = 1;
+    model->captures[0].last_ms = burst->time_ms;
     /* The same entry stays picked, unless it was the newest. */
     if (model->capture_selected > 0 && model->capture_selected + 1 < model->capture_count) model->capture_selected++;
     news->capture = true;
