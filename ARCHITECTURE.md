@@ -1453,7 +1453,12 @@ into fixed storage and duration is clamped to 250 through 30000 ms) are a
 thin mailbox in `core/notification` -- a depth-one queue any process may
 write to, always returning immediately. The one built-in reader is
 `modules/notification`'s background service, started at boot like the
-launcher or input service, which renders the banner using only
+launcher or input service. `notification__post()` adds a built-in icon's
+name and a title to the text (`notification__push()` is it without them):
+the banner is a card in the bottom-right corner with a bar in the theme's
+primary colour, the icon, the title in bold and the text under it (wrapped to
+two lines), and a console line reads "title: text". The service renders it
+using only
 `display__overlay_*`/`display__draw_*`, the same public primitive any other
 app has. Because rendering is just another consumer of `display__overlay_*`,
 a user who wants a different notification UI does not need Core's cooperation

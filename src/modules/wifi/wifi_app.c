@@ -54,6 +54,13 @@ static const char *wifi_app_result_label(bruce_result_t result) {
     }
 }
 
+/* A Wi-Fi notification: `title` in bold, `text` (or NULL) under it. */
+static void wifi_app__notify(const char *icon, const char *title, const char *text, uint32_t duration_ms) {
+    (void)notification__post(
+        &(bruce_notification_t){.icon = icon, .title = title, .text = text, .duration_ms = duration_ms}
+    );
+}
+
 /* Announces the start of a connect attempt. Kept as its own push (rather
  * than folded into the result notification) so the user sees the attempt
  * start, not just its outcome -- notification__push() is last-writer-wins,
@@ -62,23 +69,22 @@ static const char *wifi_app_result_label(bruce_result_t result) {
  * actually reaches the user -- a GUI banner or a console line -- is decided
  * by notification__push()/modules/notification_service, not here. */
 static void wifi_app_notify_connecting(uint32_t banner_duration_ms) {
-    (void)notification__push("Connecting to Wi-Fi...", banner_duration_ms);
+    wifi_app__notify("wifi", "Wi-Fi", "Connecting...", banner_duration_ms);
 }
 
 static void wifi_app_notify_connect_result(bruce_result_t result) {
     if (result == BRUCE_OK) {
-        (void)notification__push("Wi-Fi connected", 3000);
+        wifi_app__notify("wifi", "Wi-Fi connected", NULL, 3000);
         return;
     }
-    char message[BRUCE_NOTIFICATION_TEXT_MAX];
-    snprintf(message, sizeof(message), "Wi-Fi connect failed: %s", wifi_app_result_label(result));
-    (void)notification__push(message, 4000);
+    wifi_app__notify("wifi-cancel", "Wi-Fi connect failed", wifi_app_result_label(result), 4000);
 }
 
-static void wifi_app_notify_ap_starting(void) { (void)notification__push("Starting Wi-Fi AP...", 8000); }
+static void wifi_app_notify_ap_starting(void) { wifi_app__notify("access-point", "Wi-Fi AP", "Starting...", 8000); }
 
 static void wifi_app_notify_ap_result(bruce_result_t result) {
-    (void)notification__push(result == BRUCE_OK ? "Wi-Fi AP started" : "Wi-Fi AP failed to start", 4000);
+    if (result == BRUCE_OK) wifi_app__notify("access-point", "Wi-Fi AP started", NULL, 4000);
+    else wifi_app__notify("wifi-cancel", "Wi-Fi AP failed", "It could not start", 4000);
 }
 
 static int wifi_app_default(void) {
@@ -326,7 +332,7 @@ static int wifi_app__gui(void) {
         if (count == 0) snprintf(subtitle, sizeof(subtitle), "Wi-Fi No networks found");
         else snprintf(subtitle, sizeof(subtitle), "Wi-Fi %d network%s found", count, count == 1 ? "" : "s");
 
-        (void)notification__push("Wi-Fi scan ended", 1000);
+        wifi_app__notify("wifi", "Wi-Fi scan ended", NULL, 1000);
         size_t selected = 0;
         bruce_result_t result;
         do {
@@ -426,13 +432,13 @@ static int wifi_app_on(void) {
     wifi_app_notify_connecting(WIFI_APP_KNOWN_CONNECT_BANNER_MS);
     bruce_result_t connect_result = wifi__connect_known();
     if (connect_result == BRUCE_OK) {
-        (void)notification__push("Wi-Fi connected", 3000);
+        wifi_app__notify("wifi", "Wi-Fi connected", NULL, 3000);
         return 0;
     }
     if (connect_result == BRUCE_ERR_NOT_FOUND && runtime__is_gui_requested()) {
         bruce_result_t foreground_result = runtime__to_foreground();
         if (foreground_result != BRUCE_OK) return -1;
-        (void)notification__push("Choose a Wi-Fi network", 3000);
+        wifi_app__notify("wifi", "Wi-Fi", "Choose a network", 3000);
         return wifi_app__gui();
     }
     if (connect_result == BRUCE_ERR_NOT_FOUND) {
@@ -449,7 +455,8 @@ static int wifi_app_on(void) {
  * core/wifi/wifi_common.c), so this is also how the AP is stopped. */
 static int wifi_app_off(const char *notice) {
     bruce_result_t disconnect_result = wifi__disconnect();
-    (void)notification__push(disconnect_result == BRUCE_OK ? notice : "Wi-Fi disconnect failed", 3000);
+    if (disconnect_result == BRUCE_OK) wifi_app__notify("wifi-cancel", notice, NULL, 3000);
+    else wifi_app__notify("wifi-cancel", "Wi-Fi disconnect failed", NULL, 3000);
     return disconnect_result == BRUCE_OK ? 0 : -1;
 }
 

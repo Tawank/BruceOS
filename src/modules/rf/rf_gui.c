@@ -164,14 +164,15 @@ static void rf_gui__key(rf_gui_t *gui, const bruce_input_event_t *event) {
 /* In the background a new signal is told in a notification, a repeat of
  * it only once that has gone. */
 static void rf_gui__notify(rf_gui_t *gui) {
-    char text[BRUCE_NOTIFICATION_TEXT_MAX], what[BRUCE_NOTIFICATION_TEXT_MAX - 4];
-    rf_model__describe(&gui->model.captures[0], what, sizeof(what));
-    snprintf(text, sizeof(text), "RF %s", what);
+    char text[BRUCE_NOTIFICATION_TEXT_MAX];
+    rf_model__describe(&gui->model.captures[0], text, sizeof(text));
     char *repeat = strstr(text, " x");
     if (repeat != NULL) *repeat = '\0';
     uint64_t now = runtime__now();
     if (strcmp(text, gui->told) == 0 && now - gui->told_ms < RF_GUI_NOTIFY_MS) return;
-    (void)notification__push(text, RF_GUI_NOTIFY_MS);
+    (void)notification__post(&(bruce_notification_t){
+        .icon = "radio-handheld", .title = "Signal found", .text = text, .duration_ms = RF_GUI_NOTIFY_MS
+    });
     snprintf(gui->told, sizeof(gui->told), "%s", text);
     gui->told_ms = now;
 }

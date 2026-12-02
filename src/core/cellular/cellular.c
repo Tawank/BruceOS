@@ -700,11 +700,12 @@ static void cellular__log_call(const bruce_cellular_call_record_t *record) {
     cellular__unlock();
     cellular__audio(false);
     if (record->result == BRUCE_CALL_RESULT_MISSED) {
-        char text[BRUCE_NOTIFICATION_TEXT_MAX];
-        snprintf(
-            text, sizeof(text), "Missed call: %s", record->number[0] != '\0' ? record->number : "unknown"
-        );
-        notification__push(text, BRUCE_NOTIFICATION_DURATION_MAX_MS);
+        (void)notification__post(&(bruce_notification_t){
+            .icon = "phone-missed",
+            .title = "Missed call",
+            .text = record->number[0] != '\0' ? record->number : "Unknown number",
+            .duration_ms = BRUCE_NOTIFICATION_DURATION_MAX_MS,
+        });
     }
 }
 
@@ -913,9 +914,12 @@ static void cellular__incoming(void) {
     cellular__unlock();
     if (!ring) return;
     cellular__audio(true);
-    char text[BRUCE_NOTIFICATION_TEXT_MAX];
-    snprintf(text, sizeof(text), "Incoming call: %s", number[0] != '\0' ? number : "unknown");
-    notification__push(text, BRUCE_NOTIFICATION_DURATION_MAX_MS);
+    (void)notification__post(&(bruce_notification_t){
+        .icon = "phone-incoming",
+        .title = "Incoming call",
+        .text = number[0] != '\0' ? number : "Unknown number",
+        .duration_ms = BRUCE_NOTIFICATION_DURATION_MAX_MS,
+    });
     /* The phone app is single-instance: a running one comes to the front. */
     (void)app_runner__run_command(CELLULAR__PHONE_COMMAND, BRUCE_LAUNCH_FOREGROUND);
 }
@@ -1101,17 +1105,22 @@ static void cellular__sms_arrived(void) {
     if (index <= 0) return;
     static bruce_cellular_message_t s_message;
     bool stored = false;
-    char text[BRUCE_NOTIFICATION_TEXT_MAX];
-    if (cellular__read_sms(index, &s_message, &stored)) {
-        /* The notification shows the start of the message. */
-        snprintf(text, sizeof(text), "%.31s: %.*s", s_message.number, (int)sizeof(text) - 34, s_message.text);
-    } else {
-        snprintf(text, sizeof(text), "New message");
+    /* The title is the sender, the text the start of the message. */
+    char title[BRUCE_NOTIFICATION_TITLE_MAX], text[BRUCE_NOTIFICATION_TEXT_MAX];
+    bool read = cellular__read_sms(index, &s_message, &stored);
+    if (read) {
+        snprintf(title, sizeof(title), "%s", s_message.number[0] != '\0' ? s_message.number : "New message");
+        snprintf(text, sizeof(text), "%.*s", (int)sizeof(text) - 1, s_message.text);
     }
     cellular__lock();
     s_message_sequence++;
     cellular__unlock();
-    notification__push(text, BRUCE_NOTIFICATION_DURATION_MAX_MS);
+    (void)notification__post(&(bruce_notification_t){
+        .icon = "message-text",
+        .title = read ? title : "New message",
+        .text = read && text[0] != '\0' ? text : NULL,
+        .duration_ms = BRUCE_NOTIFICATION_DURATION_MAX_MS,
+    });
 }
 
 /* Lines the modem sent while the device slept are lost, since the UART was
@@ -1140,7 +1149,11 @@ static void cellular__resync(void) {
                   s_message_sequence == s_sleep_sequence;
     if (missed) s_message_sequence++;
     cellular__unlock();
-    if (missed) notification__push("New message", BRUCE_NOTIFICATION_DURATION_MAX_MS);
+    if (missed) {
+        (void)notification__post(&(bruce_notification_t){
+            .icon = "message-text", .title = "New message", .duration_ms = BRUCE_NOTIFICATION_DURATION_MAX_MS
+        });
+    }
 }
 
 #if CONFIG_FREERTOS_USE_TICKLESS_IDLE && CONFIG_BRUCE_CELLULAR_RI_GPIO >= 0
@@ -1461,7 +1474,12 @@ static void cellular__data_step(void) {
     if (!want || now < s_data_retry_ms) return;
     if (!s_mux && !cellular__mux_start()) {
         s_data_failed = true;
-        notification__push("Mobile data: the modem could not start it", BRUCE_NOTIFICATION_DURATION_MAX_MS);
+        (void)notification__post(&(bruce_notification_t){
+            .icon = "signal-cellular-outline",
+            .title = "Mobile data failed",
+            .text = "The modem could not start it",
+            .duration_ms = BRUCE_NOTIFICATION_DURATION_MAX_MS,
+        });
         return;
     }
     if (!cellular__ppp_create() || !cellular__dial_data()) {

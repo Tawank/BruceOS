@@ -2558,6 +2558,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
 
     /* Unrestricted global UI services */
     ESP_ELFSYM_EXPORT(notification__push),
+    ESP_ELFSYM_EXPORT(notification__post),
     ESP_ELFSYM_EXPORT(notification__dismiss),
     ESP_ELFSYM_EXPORT(status_icon__push),
     ESP_ELFSYM_EXPORT(status_icon__push_named),

@@ -262,14 +262,11 @@ static void bluetooth_hid__gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_
     } else if (event == ESP_BT_GAP_CFM_REQ_EVT) {
         (void)esp_bt_gap_ssp_confirm_reply(parameter->cfm_req.bda, true);
     } else if (event == ESP_BT_GAP_KEY_NOTIF_EVT) {
-        char message[BRUCE_NOTIFICATION_TEXT_MAX];
-        snprintf(
-            message,
-            sizeof(message),
-            "Bluetooth pairing code: %06lu",
-            (unsigned long)parameter->key_notif.passkey
-        );
-        (void)notification__push(message, BRUCE_NOTIFICATION_DURATION_MAX_MS);
+        char code[16];
+        snprintf(code, sizeof(code), "%06lu", (unsigned long)parameter->key_notif.passkey);
+        (void)notification__post(&(bruce_notification_t){
+            .icon = "bluetooth", .title = "Pairing code", .text = code, .duration_ms = BRUCE_NOTIFICATION_DURATION_MAX_MS
+        });
     } else if (event == ESP_BT_GAP_PIN_REQ_EVT) {
         esp_bt_pin_code_t pin = {'1', '2', '3', '4'};
         (void)esp_bt_gap_pin_reply(parameter->pin_req.bda, true, 4, pin);

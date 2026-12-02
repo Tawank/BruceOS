@@ -96,6 +96,13 @@ static bruce_result_t webui_app__stop(void) {
     return result;
 }
 
+/* A WebUI notification: `title` in bold, `text` under it. */
+static void webui_app__notify(const char *icon, const char *title, const char *text, uint32_t duration_ms) {
+    (void)notification__post(
+        &(bruce_notification_t){.icon = icon, .title = title, .text = text, .duration_ms = duration_ms}
+    );
+}
+
 static int webui_app__start(webui_app_network_mode_t mode, bool gui) {
     if (gui) {
         bruce_result_t background_result = runtime__to_background();
@@ -103,11 +110,11 @@ static int webui_app__start(webui_app_network_mode_t mode, bool gui) {
     }
     bruce_result_t result;
     bool wifi_ready = mode == WEBUI_APP_NETWORK_AP ? wifi__is_ap_running() : wifi__is_connected();
-    if (!wifi_ready && gui) (void)notification__push("Starting Wi-Fi...", 12000);
+    if (!wifi_ready && gui) webui_app__notify("wifi", "Wi-Fi", "Starting...", 12000);
     if (mode == WEBUI_APP_NETWORK_AP) result = wifi_ready ? BRUCE_OK : wifi__setup_ap();
     else result = wifi_ready ? BRUCE_OK : wifi__connect_known();
     if (result != BRUCE_OK) {
-        if (gui) (void)notification__push("WebUI: could not start Wi-Fi", 5000);
+        if (gui) webui_app__notify("wifi-cancel", "WebUI failed", "Could not start Wi-Fi", 5000);
         else stdio__printf("Wi-Fi start failed: %d\n", result);
         return result;
     }
@@ -117,7 +124,7 @@ static int webui_app__start(webui_app_network_mode_t mode, bool gui) {
     s_network_mode = mode;
     result = http_server__start(&options);
     if (result != BRUCE_OK) {
-        if (gui) (void)notification__push("WebUI: could not start server", 5000);
+        if (gui) webui_app__notify("web", "WebUI failed", "Could not start the server", 5000);
         else stdio__printf("WebUI start failed: %d\n", result);
         return result;
     }
@@ -125,8 +132,8 @@ static int webui_app__start(webui_app_network_mode_t mode, bool gui) {
     if (gui) {
         const char *ip = wifi__get_ip();
         char notice[BRUCE_NOTIFICATION_TEXT_MAX];
-        snprintf(notice, sizeof(notice), "WebUI: http://%s", ip != NULL ? ip : "unknown");
-        (void)notification__push(notice, 6000);
+        snprintf(notice, sizeof(notice), "http://%s", ip != NULL ? ip : "unknown");
+        webui_app__notify("web", "WebUI started", notice, 6000);
         return BRUCE_OK;
     }
     return webui_app__status(gui);
