@@ -164,8 +164,9 @@ static int bluetooth_hid_app__scan_and_connect_gui(void) {
         choices[i].right_text = NULL;
     }
     size_t selected = 0;
-    bruce_result_t choice = dialog__choice_launcher(
-        "Classic Bluetooth HID", "Select a controller", choices, (size_t)count, &selected
+    bruce_result_t choice = dialog__choice_ex(
+        "Classic Bluetooth HID", "Select a controller", choices, (size_t)count, &selected,
+        BRUCE_DIALOG_WINDOW
     );
     int result = choice == BRUCE_OK ? bluetooth_hid_app__connect(devices[selected].address, true) : 0;
     memory__free(labels);
@@ -186,7 +187,7 @@ static int bluetooth_hid_app__gui(void) {
         {.label = "Disconnect",       .value = "disconnect", .icon_name = "bluetooth"},
     };
     size_t selected = 0;
-    if (dialog__choice_launcher("Bluetooth HID", "Keyboards and gamepads", choices, 2, &selected) != BRUCE_OK)
+    if (dialog__choice_ex("Bluetooth HID", "Keyboards and gamepads", choices, 2, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK)
         return 0;
     if (strcmp(choices[selected].value, "disconnect") == 0) return bluetooth_hid__disconnect();
     return bluetooth_hid_app__scan_and_connect_gui();

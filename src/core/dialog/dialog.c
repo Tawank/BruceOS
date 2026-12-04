@@ -56,23 +56,6 @@ bool dialog__current_process_wants_gui(void) {
 
 void dialog__note_last_call_was_gui(bool gui) { s_last_call_was_gui = gui; }
 
-bruce_dialog_render_params_t dialog__default_render_params(int text_size) {
-    uint16_t pri, sec, bg, surface, text, text_muted, border, success, warning, error;
-    dialog__get_colors(&pri, &sec, &bg, &surface, &text, &text_muted, &border, &success, &warning, &error);
-    bruce_dialog_render_params_t params = {0};
-    params.render_borders = true;
-    params.text_size = text_size > 0 ? text_size : dialog__default_list_text_size();
-    params.background_color = bg;
-    /* pri, not `text`: this is also the color list rows (folders/files in
-     * the picker) draw their label in, over background_color, so it should
-     * stay the theme accent. The title bar's own text needs a color that
-     * survives being filled with pri underneath it - dialog__gui_choice()
-     * (dialog_choice.c) picks that separately rather than borrowing this
-     * field. */
-    params.text_color = pri;
-    return params;
-}
-
 /* -------------------------------------------------------------------------- */
 /* Public API                                                                 */
 /* -------------------------------------------------------------------------- */
@@ -97,193 +80,38 @@ bruce_result_t dialog__choice(
     const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
     size_t *out_selected
 ) {
-    if (choices == NULL || choice_count == 0 || out_selected == NULL) { return BRUCE_ERR_INVALID_ARGUMENT; }
-    bool gui = dialog__current_process_wants_gui();
-    s_last_call_was_gui = gui;
-
-    if (s_test_choice_provider != NULL) {
-        return s_test_choice_provider(title, message, choices, choice_count, out_selected);
-    }
-
-    if (gui) {
-        bruce_dialog_render_params_t params = dialog__default_render_params(2);
-        params.padding_top = 8;
-        params.padding_bottom = 8;
-        params.padding_left = 12;
-        params.padding_right = 12;
-        return dialog__gui_choice(title, message, choices, choice_count, out_selected, &params, NULL);
-    }
-    return dialog__term_choice(title, message, choices, choice_count, out_selected);
-}
-
-static const bruce_dialog_render_params_t s_window_launcher = {.render_launcher = true};
-
-static bruce_result_t dialog__choice_poll_common(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    uint32_t poll_interval_ms, bruce_dialog_poll_callback_t poll_callback, void *poll_context,
-    bruce_dialog_cleanup_callback_t cleanup_callback, size_t *out_selected, bool *out_poll_complete, bool launcher
-) {
-    if (choices == NULL || choice_count == 0 || poll_interval_ms == 0 || poll_callback == NULL ||
-        out_selected == NULL || out_poll_complete == NULL) {
-        return BRUCE_ERR_INVALID_ARGUMENT;
-    }
-    *out_poll_complete = false;
-    bool gui = dialog__current_process_wants_gui();
-    s_last_call_was_gui = gui;
-    bruce_result_t result;
-    if (s_test_choice_provider != NULL) {
-        result = s_test_choice_provider(title, message, choices, choice_count, out_selected);
-    } else if (gui) {
-        dialog__choice_poll_t poll = {
-            .interval_ms = poll_interval_ms,
-            .callback = poll_callback,
-            .context = poll_context,
-            .out_complete = out_poll_complete,
-        };
-        if (launcher) {
-            result = dialog__gui_choice(title, message, choices, choice_count, out_selected, &s_window_launcher, &poll);
-        } else {
-            bruce_dialog_render_params_t params = dialog__default_render_params(2);
-            params.padding_top = 8;
-            params.padding_bottom = 8;
-            params.padding_left = 12;
-            params.padding_right = 12;
-            result = dialog__gui_choice(title, message, choices, choice_count, out_selected, &params, &poll);
-        }
-    } else {
-        result = BRUCE_ERR_INVALID_ARGUMENT;
-    }
-    if (cleanup_callback != NULL) { cleanup_callback(poll_context); }
-    return result;
-}
-
-bruce_result_t dialog__choice_poll(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    uint32_t poll_interval_ms, bruce_dialog_poll_callback_t poll_callback, void *poll_context,
-    bruce_dialog_cleanup_callback_t cleanup_callback, size_t *out_selected, bool *out_poll_complete
-) {
-    return dialog__choice_poll_common(
-        title, message, choices, choice_count, poll_interval_ms, poll_callback, poll_context, cleanup_callback,
-        out_selected, out_poll_complete, false
-    );
-}
-
-bruce_result_t dialog__choice_poll_launcher(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    uint32_t poll_interval_ms, bruce_dialog_poll_callback_t poll_callback, void *poll_context,
-    bruce_dialog_cleanup_callback_t cleanup_callback, size_t *out_selected, bool *out_poll_complete
-) {
-    return dialog__choice_poll_common(
-        title, message, choices, choice_count, poll_interval_ms, poll_callback, poll_context, cleanup_callback,
-        out_selected, out_poll_complete, true
-    );
-}
-
-bruce_result_t dialog__choice_launcher(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    size_t *out_selected
-) {
-    if (choices == NULL || choice_count == 0 || out_selected == NULL) { return BRUCE_ERR_INVALID_ARGUMENT; }
-    bool gui = dialog__current_process_wants_gui();
-    s_last_call_was_gui = gui;
-
-    if (s_test_choice_provider != NULL) {
-        return s_test_choice_provider(title, message, choices, choice_count, out_selected);
-    }
-
-    if (gui) {
-        return dialog__gui_choice(title, message, choices, choice_count, out_selected, &s_window_launcher, NULL);
-    }
-    return dialog__term_choice(title, message, choices, choice_count, out_selected);
-}
-
-bruce_result_t dialog__choice_launcher_ex(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    size_t *out_selected, const bruce_dialog_render_params_t *render_params
-) {
-    if (choices == NULL || choice_count == 0 || out_selected == NULL) { return BRUCE_ERR_INVALID_ARGUMENT; }
-    bool gui = dialog__current_process_wants_gui();
-    s_last_call_was_gui = gui;
-
-    if (s_test_choice_provider != NULL) {
-        return s_test_choice_provider(title, message, choices, choice_count, out_selected);
-    }
-
-    if (gui) {
-        bruce_dialog_render_params_t params = render_params != NULL ? *render_params : s_window_launcher;
-        params.render_launcher = true;
-        return dialog__gui_choice(title, message, choices, choice_count, out_selected, &params, NULL);
-    }
-    return dialog__term_choice(title, message, choices, choice_count, out_selected);
+    return dialog__choice_ex(title, message, choices, choice_count, out_selected, NULL);
 }
 
 bruce_result_t dialog__choice_ex(
     const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    size_t *out_selected, const bruce_dialog_render_params_t *render_params
+    size_t *out_selected, const bruce_dialog_options_t *options
 ) {
     if (choices == NULL || choice_count == 0 || out_selected == NULL) { return BRUCE_ERR_INVALID_ARGUMENT; }
+    bool polling = options != NULL && options->poll != NULL;
+    if (polling) {
+        if (options->poll_interval_ms == 0 || options->out_poll_complete == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+        *options->out_poll_complete = false;
+    }
+    if (options != NULL && options->query != NULL && options->query_size == 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (options != NULL && options->out_key != NULL) *options->out_key = 0;
     bool gui = dialog__current_process_wants_gui();
     s_last_call_was_gui = gui;
 
-    if (gui && render_params != NULL &&
-        (render_params->padding_top < 0 || render_params->padding_right < 0 ||
-         render_params->padding_bottom < 0 || render_params->padding_left < 0 ||
-         render_params->padding_left + render_params->padding_right >= display__width() ||
-         render_params->padding_top + render_params->padding_bottom >= display__height())) {
-        return BRUCE_ERR_INVALID_ARGUMENT;
-    }
-
+    bruce_result_t result;
     if (s_test_choice_provider != NULL) {
-        return s_test_choice_provider(title, message, choices, choice_count, out_selected);
+        result = s_test_choice_provider(title, message, choices, choice_count, out_selected);
+    } else if (gui) {
+        result = dialog__gui_choice(title, message, choices, choice_count, out_selected, options);
+    } else if (polling) {
+        result = BRUCE_ERR_INVALID_ARGUMENT;
+    } else {
+        /* The terminal has no live filter: a search lists every choice. */
+        bool search = options != NULL && options->query != NULL;
+        result = dialog__term_choice(title, search ? NULL : message, choices, choice_count, out_selected);
     }
-
-    if (gui) {
-        return dialog__gui_choice(title, message, choices, choice_count, out_selected, render_params, NULL);
-    }
-    return dialog__term_choice(title, message, choices, choice_count, out_selected);
-}
-
-static bruce_result_t dialog__choice_search_common(
-    const char *title, const char *prompt, const bruce_dialog_choice_t *choices, size_t choice_count, char *query,
-    size_t query_capacity, size_t *out_selected, const bruce_dialog_render_params_t *render_params
-) {
-    if (choices == NULL || choice_count == 0 || query == NULL || query_capacity == 0 || out_selected == NULL) {
-        return BRUCE_ERR_INVALID_ARGUMENT;
-    }
-    bool gui = dialog__current_process_wants_gui();
-    s_last_call_was_gui = gui;
-
-    if (s_test_choice_provider != NULL) {
-        return s_test_choice_provider(title, prompt, choices, choice_count, out_selected);
-    }
-
-    if (gui) {
-        return dialog__gui_choice_search(
-            title, prompt, choices, choice_count, query, query_capacity, out_selected, render_params
-        );
-    }
-    /* Terminal has no live-filtering equivalent -- the query the caller
-     * seeded/typed is dropped and every choice is listed, exactly like
-     * dialog__choice(). */
-    return dialog__term_choice(title, NULL, choices, choice_count, out_selected);
-}
-
-bruce_result_t dialog__choice_search_ex(
-    const char *title, const char *prompt, const bruce_dialog_choice_t *choices, size_t choice_count, char *query,
-    size_t query_capacity, size_t *out_selected, const bruce_dialog_render_params_t *render_params
-) {
-    return dialog__choice_search_common(
-        title, prompt, choices, choice_count, query, query_capacity, out_selected, render_params
-    );
-}
-
-bruce_result_t dialog__choice_search_launcher(
-    const char *title, const char *prompt, const bruce_dialog_choice_t *choices, size_t choice_count, char *query,
-    size_t query_capacity, size_t *out_selected
-) {
-    return dialog__choice_search_common(
-        title, prompt, choices, choice_count, query, query_capacity, out_selected, &s_window_launcher
-    );
+    if (polling && options->poll_cleanup != NULL) options->poll_cleanup(options->poll_context);
+    return result;
 }
 
 bruce_result_t dialog__pick_file(
@@ -295,7 +123,7 @@ bruce_result_t dialog__pick_file(
 
 bruce_result_t dialog__pick_file_ex(
     const char *initial_path, const char *extension_filter, char *out_path, size_t out_path_size,
-    const char *title, const bruce_dialog_render_params_t *render_params
+    const char *title, const bruce_dialog_options_t *options
 ) {
     if (out_path == NULL || out_path_size == 0) { return BRUCE_ERR_INVALID_ARGUMENT; }
 
@@ -307,9 +135,7 @@ bruce_result_t dialog__pick_file_ex(
     }
 
     if (gui) {
-        return dialog__gui_pick_file(
-            initial_path, extension_filter, out_path, out_path_size, title, render_params
-        );
+        return dialog__gui_pick_file(initial_path, extension_filter, out_path, out_path_size, title, options);
     }
     return dialog__term_pick_file(initial_path, extension_filter, out_path, out_path_size);
 }

@@ -147,7 +147,7 @@ static bruce_result_t ir_app__prepare_learning_file(
                 {.label = "Cancel",        .value = "cancel"   },
             };
             size_t selected = 0;
-            result = dialog__choice_launcher("Remote exists", path, collision, 4, &selected);
+            result = dialog__choice_ex("Remote exists", path, collision, 4, &selected, BRUCE_DIALOG_WINDOW);
             if (result != BRUCE_OK || selected == 3) return BRUCE_ERR_CANCELLED;
             if (selected == 0) {
                 bool available = false;
@@ -210,7 +210,7 @@ static bruce_result_t ir_app__custom_learn(void) {
         {.label = "Cancel",         .value = "cancel" },
     };
     size_t mode = 0;
-    bruce_result_t result = dialog__choice_launcher("Custom learn", "Capture format", modes, 3, &mode);
+    bruce_result_t result = dialog__choice_ex("Custom learn", "Capture format", modes, 3, &mode, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK || mode == 2) return BRUCE_ERR_CANCELLED;
 
     char *capture = memory__malloc(IR_APP_CAPTURE_SIZE);
@@ -222,8 +222,9 @@ static bruce_result_t ir_app__custom_learn(void) {
             {.label = "Cancel",       .value = "cancel"},
         };
         size_t selected = 0;
-        if (dialog__choice_launcher(
-                "Unknown protocol", "Capture this signal as raw timings?", retry, 2, &selected
+        if (dialog__choice_ex(
+                "Unknown protocol", "Capture this signal as raw timings?", retry, 2, &selected,
+                BRUCE_DIALOG_WINDOW
             ) == BRUCE_OK &&
             selected == 0) {
             result = ir_app__capture_signal(true, "the button again", capture);
@@ -242,7 +243,7 @@ static bruce_result_t ir_app__custom_learn(void) {
             {.label = "Discard",     .value = "discard"},
         };
         size_t action = 0;
-        result = dialog__choice_launcher("Signal captured", "Choose an action", actions, 4, &action);
+        result = dialog__choice_ex("Signal captured", "Choose an action", actions, 4, &action, BRUCE_DIALOG_WINDOW);
         if (result != BRUCE_OK || action == 3) break;
         if (action == 1) {
             result = ir__transmit_record(capture, 0);
@@ -292,7 +293,7 @@ static bruce_result_t ir_app__quick_learn(void) {
     };
     size_t device = 0;
     bruce_result_t result =
-        dialog__choice_launcher("Quick remote setup", "Device template", devices, 6, &device);
+        dialog__choice_ex("Quick remote setup", "Device template", devices, 6, &device, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK || device == 5) return BRUCE_ERR_CANCELLED;
 
     const char *const *buttons = s_tv_buttons;
@@ -316,7 +317,7 @@ static bruce_result_t ir_app__quick_learn(void) {
         {.label = "Decoded NEC",       .value = "decoded"},
     };
     size_t format = 0;
-    result = dialog__choice_launcher("Quick remote setup", "Capture format", formats, 2, &format);
+    result = dialog__choice_ex("Quick remote setup", "Capture format", formats, 2, &format, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK) return result;
 
     char remote[BRUCE_STORAGE_NAME_MAX];
@@ -337,7 +338,7 @@ static bruce_result_t ir_app__quick_learn(void) {
                 {.label = "Finish", .value = "finish"},
             };
             size_t action = 0;
-            if (dialog__choice_launcher("No signal", buttons[button], failed, 3, &action) != BRUCE_OK ||
+            if (dialog__choice_ex("No signal", buttons[button], failed, 3, &action, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
                 action == 2)
                 break;
             if (action == 1) button++;
@@ -352,7 +353,7 @@ static bruce_result_t ir_app__quick_learn(void) {
             {.label = "Finish", .value = "finish"},
         };
         size_t action = 0;
-        if (dialog__choice_launcher("Captured", buttons[button], captured, 5, &action) != BRUCE_OK ||
+        if (dialog__choice_ex("Captured", buttons[button], captured, 5, &action, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
             action == 4)
             break;
         if (action == 1) {
@@ -477,7 +478,7 @@ static bruce_result_t ir_app__tvbgone_pick(void) {
         {.label = "Cancel",               .value = "cancel"},
     };
     size_t region = 0;
-    bruce_result_t result = dialog__choice_launcher("TV-B-Gone", "Select region", regions, 3, &region);
+    bruce_result_t result = dialog__choice_ex("TV-B-Gone", "Select region", regions, 3, &region, BRUCE_DIALOG_WINDOW);
     if (result == BRUCE_OK && region < 2) return ir_tvbgone__run(region == 1, true);
     return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
 }
@@ -492,7 +493,7 @@ static bruce_result_t ir_app__jammer_pick(void) {
         {.label = "Cancel",         .value = "cancel"  },
     };
     size_t mode = 0;
-    bruce_result_t result = dialog__choice_launcher("IR jammer", "Select pattern", modes, 6, &mode);
+    bruce_result_t result = dialog__choice_ex("IR jammer", "Select pattern", modes, 6, &mode, BRUCE_DIALOG_WINDOW);
     if (result == BRUCE_OK && mode < 5) return ir_app__jammer(38000, 0, (unsigned int)mode, true);
     return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
 }
@@ -519,7 +520,7 @@ static bruce_result_t ir_app__read_signal_pick(void) {
     };
     size_t read_mode = 0;
     bruce_result_t result =
-        dialog__choice_launcher("Read signal", "Capture format", read_modes, 3, &read_mode);
+        dialog__choice_ex("Read signal", "Capture format", read_modes, 3, &read_mode, BRUCE_DIALOG_WINDOW);
     if (result == BRUCE_OK && read_mode < 2) return ir_app__receive(read_mode == 1, 10000, true);
     return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
 }
@@ -538,7 +539,7 @@ static int ir_app__gui(void) {
     };
     for (;;) {
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("Infrared", message, choices, 7, &selected);
+        bruce_result_t result = dialog__choice_ex("Infrared", message, choices, 7, &selected, BRUCE_DIALOG_WINDOW);
         const char *action = choices[selected].value;
         if (result == BRUCE_ERR_CANCELLED || strcmp(action, "exit") == 0) return 0;
         if (result != BRUCE_OK) return result;

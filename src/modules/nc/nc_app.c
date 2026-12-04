@@ -585,7 +585,7 @@ static int nc_app__gui(void) {
         {.label = "Back",            .value = "back"},
     };
     size_t selected = 0;
-    bruce_result_t result = dialog__choice_launcher("nc", NULL, choices, 4, &selected);
+    bruce_result_t result = dialog__choice_ex("nc", NULL, choices, 4, &selected, BRUCE_DIALOG_WINDOW);
     if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
     if (result != BRUCE_OK) return result;
     if (strcmp(choices[selected].value, "back") == 0) return BRUCE_OK;

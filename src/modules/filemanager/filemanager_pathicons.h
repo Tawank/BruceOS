@@ -14,7 +14,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* bruce_dialog_render_params_t.icon_for_path-shaped (core_sdk/dialog.h) --
+/* bruce_dialog_options_t.icon_for_path-shaped (core_sdk/dialog.h) --
  * filemanager_app.c wires this straight into its main browse loop's
  * dialog__pick_file_ex() call so a configured pathicons entry overrides the
  * picker's default icon for that exact path. `context` is unused. */

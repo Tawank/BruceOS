@@ -829,30 +829,6 @@ static bruce_result_t sftp_app__view(bruce_ssh_id_t session, const char *remote_
     return dialog__viewer_close(viewer);
 }
 
-/* render_callback for the browsing loop's dialog__choice_ex() below: draws
- * `context` (the host string sftp_app__browse() was given, see its own doc
- * comment for which one that is) right-aligned into the bottom bar
- * dialog__gui_choice() already fills sec-colored for a full-bleed listing --
- * the same spot/size dialog__pick_file_draw_footer_usage() (core/dialog/dialog.c)
- * draws a plain filesystem browse's free/used figure into, and
- * archive_app__draw_footer_usage() (modules/archive/archive_app.c) draws its
- * own uncompressed/on-disk totals into. There's no equivalent free/used
- * figure to show here without an extra round-trip the remote server may not
- * even support (SFTP has no standard "statvfs" request), so this shows the
- * one thing already in hand for free: which host this session is on. */
-static void sftp_app__draw_footer_host(void *context) {
-    const char *text = context;
-    if (text == NULL || text[0] == '\0') return;
-    int16_t char_w = 0, char_h = 0;
-    if (display__get_font_metrics(&char_w, &char_h) != BRUCE_OK || char_h <= 0) char_h = 10;
-    (void)char_w;
-    int footer_h = char_h + 4;
-    (void)display__set_text_color(config__get_color_text());
-    (void)display__set_text_size(1);
-    (void)display__set_text_bg_color(config__get_color_secondary());
-    (void)display__draw_right_string(text, display__width() - 2, display__height() - footer_h + 2);
-}
-
 /* Same ordering filemanager's own browser uses (dialog__compare_file_picker_entries()
  * in core/dialog/dialog.c): directories before files, then case-insensitive
  * by name within each group. */
@@ -949,12 +925,11 @@ static void sftp_app__browse(bruce_ssh_id_t session, const char *display_host) {
         char bar_title[SFTP_APP_REMOTE_PATH_MAX + 8];
         snprintf(bar_title, sizeof(bar_title), "SFTP - %s", remote_dir);
 
-        bruce_dialog_render_params_t render_params = dialog__default_render_params(2);
-        render_params.render_callback = sftp_app__draw_footer_host;
-        render_params.render_callback_context = (void *)display_host;
+        /* The footer shows which host this session is on. */
+        const bruce_dialog_options_t options = {.style = BRUCE_DIALOG_STYLE_FULLSCREEN, .footer = display_host};
 
         size_t selected = 0;
-        result = dialog__choice_ex(bar_title, NULL, choices, choice_count, &selected, &render_params);
+        result = dialog__choice_ex(bar_title, NULL, choices, choice_count, &selected, &options);
         memory__free(choices);
         if (right_text != NULL) memory__free(right_text);
         if (result != BRUCE_OK) break; /* Cancelled/Back also disconnects. */

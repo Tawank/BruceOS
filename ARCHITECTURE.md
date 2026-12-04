@@ -1074,35 +1074,36 @@ for processes launched with `GUI=1`, or a terminal choice such as:
 pick: _
 ```
 
-GUI callers may provide render parameters with per-edge padding, optional
-title/footer bars, choice text size, and content colors. The choice renderer
-derives its visible row count from the remaining padded viewport and scaled
-row height. An optional render callback runs inside the dialog frame, with a
-caller-selected refresh interval, so surrounding UI outside the padded
-viewport can remain current while the choice is open. Terminal rendering
-ignores these parameters. Each choice has a display `label`, a stable semantic
-`value`, and optional `icon_name` and `right_text` metadata. GUI uses
-`icon_name` with the built-in icon registry and right-aligns `right_text`;
-terminal output appends `right_text`. GUI labels that exceed their available
-row width use a single `>` overflow marker while idle and scroll horizontally
-when selected so their complete text remains accessible. Callers retain the selected index for
-locating the selected row, then branch on its `value` rather than its position.
-`dialog__choice_poll()` is GUI-only and keeps that choice UI responsive while
-calling a fast caller-owned poll callback at a requested interval. Its cleanup
-callback always runs after a validated call returns, allowing work such as a
-radio scan to be safely cancelled when the user backs out.
+`dialog__choice_ex()` takes `bruce_dialog_options_t`, zero for every default,
+so callers set only what they use. Its `style` puts the GUI dialog in a popup
+panel (what `dialog__choice()` shows), full screen between a title bar and a
+footer bar (with optional right-aligned `footer` text), or inside the system
+window: the border and status bar the shell registers with
+`dialog__set_window_renderer()`, so app menus match the home screen.
+`BRUCE_DIALOG_WINDOW` is the options for just that. Its `layout` is a list of
+rows or a grid of icon tiles (the home screen's grid layout is this grid).
+The renderer derives how many rows fit from the space left and the row
+height. Terminal rendering ignores these options. Each choice has a display
+`label`, a stable semantic `value`, and optional `icon_name` and `right_text`
+metadata. GUI uses `icon_name` with the built-in icon registry and right-aligns
+`right_text`; terminal output appends `right_text`. GUI labels that exceed
+their available width use a single `>` overflow marker while idle and scroll
+horizontally when selected so their complete text remains accessible. Callers
+retain the selected index for locating the selected row, then branch on its
+`value` rather than its position.
 
-`dialog__choice_search_ex()`/`dialog__choice_search_launcher()` are the same
-choice-list renderer with a live-filtering query line in place of a static
-message: printable keys append to a caller-owned query buffer, Backspace/Delete
-remove from its end, and the list is re-filtered on every change to the
-choices whose label contains the query as a case-insensitive substring.
-`out_selected` is always an index into the original, unfiltered choice array,
-regardless of what subset was on screen when the user picked one. GUI-only;
-a non-GUI process falls back to the plain numbered `dialog__choice()` list.
-The launcher's command palette (`bruce_launcher_app.c`) is this API's first
-caller: it flattens the menu tree into one searchable choice list instead of
-rendering its own.
+The same options add, without separate functions: a `poll` callback the GUI
+dialog calls at a requested interval while it stays responsive, whose cleanup
+always runs after a validated call returns, so work such as a radio scan can
+be cancelled when the user backs out (GUI only); a search, where a `query`
+line replaces the message, printable keys append to the caller-owned query,
+Backspace/Delete remove from its end, and the choices are filtered on every
+change to those whose label contains the query, ignoring case, with
+`out_selected` always an index into the unfiltered choices (a terminal lists
+every choice); long press reporting; and `out_key`, which returns a printable
+key the dialog doesn't use. The launcher's command palette
+(`bruce_launcher_app.c`) is a search: it flattens the menu tree into one
+searchable choice list instead of rendering its own.
 
 app_runner records the initial `GUI` environment request in process-local
 storage before launch-time permission checks. A background serial-monitor-style

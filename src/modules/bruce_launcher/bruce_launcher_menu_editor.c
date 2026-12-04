@@ -102,7 +102,7 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions(
     choices[n++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
 
     size_t selected = 0;
-    bruce_result_t result = dialog__choice_launcher(entry->label, NULL, choices, n, &selected);
+    bruce_result_t result = dialog__choice_ex(entry->label, NULL, choices, n, &selected, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK || selected == back_index) return BRUCE_OK;
 
     if (entry->is_submenu && selected == open_index) {
@@ -157,7 +157,7 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions(
         };
         size_t confirm_selected = 1;
         bruce_result_t confirm_result =
-            dialog__choice_launcher("Delete entry", message, confirm_choices, 2, &confirm_selected);
+            dialog__choice_ex("Delete entry", message, confirm_choices, 2, &confirm_selected, BRUCE_DIALOG_WINDOW);
         if (confirm_result != BRUCE_OK || confirm_selected != 0) return BRUCE_OK;
         return launcher__tree_delete(path_ptrs, path->depth, index);
     }
@@ -237,7 +237,7 @@ bruce_result_t bruce_launcher_menu_editor__run(void) {
         size_t depth = path->depth;
         if (selected_at_depth[depth] >= n) selected_at_depth[depth] = n > 0 ? n - 1 : 0;
         size_t selected = selected_at_depth[depth];
-        bruce_result_t result = dialog__choice_launcher(title, NULL, choices, n, &selected);
+        bruce_result_t result = dialog__choice_ex(title, NULL, choices, n, &selected, BRUCE_DIALOG_WINDOW);
         selected_at_depth[depth] = selected;
         memory__free(choices);
 

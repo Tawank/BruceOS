@@ -9,5 +9,5 @@
 
 bruce_result_t dialog__gui_pick_file(
     const char *initial_path, const char *extension_filter, char *out_path, size_t out_path_size,
-    const char *title, const bruce_dialog_render_params_t *render_params
+    const char *title, const bruce_dialog_options_t *options
 );

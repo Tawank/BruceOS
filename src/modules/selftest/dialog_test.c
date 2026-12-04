@@ -215,10 +215,13 @@ bool selftest__run_dialog_choice_poll_case(void) {
     s_choice_poll_callback_called = false;
     s_choice_poll_cleanup_called = false;
     dialog__test_set_choice_provider(selftest__dialog_choice_provider);
-    bruce_result_t result = dialog__choice_poll(
-        "Polling", NULL, choices, 1, 10, selftest__dialog_choice_poll_callback, NULL,
-        selftest__dialog_choice_poll_cleanup, &selected, &complete
-    );
+    const bruce_dialog_options_t options = {
+        .poll = selftest__dialog_choice_poll_callback,
+        .poll_interval_ms = 10,
+        .poll_cleanup = selftest__dialog_choice_poll_cleanup,
+        .out_poll_complete = &complete,
+    };
+    bruce_result_t result = dialog__choice_ex("Polling", NULL, choices, 1, &selected, &options);
     dialog__test_set_choice_provider(NULL);
 
     if (result != BRUCE_OK || selected != 0 || complete || s_choice_poll_callback_called ||

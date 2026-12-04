@@ -120,7 +120,7 @@ static int config_app__clock_gui(void) {
             {.label = "Back",                       .value = "back"     },
         };
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("System clock", NULL, choices, 7, &selected);
+        bruce_result_t result = dialog__choice_ex("System clock", NULL, choices, 7, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         const char *action = choices[selected].value;
@@ -148,8 +148,9 @@ static int config_app__clock_gui(void) {
                     tz_selected = i;
                 }
             }
-            if (dialog__choice_launcher(
-                    "Timezone", NULL, tz_choices, CONFIG_APP__TIMEZONE_OFFSET_COUNT, &tz_selected
+            if (dialog__choice_ex(
+                    "Timezone", NULL, tz_choices, CONFIG_APP__TIMEZONE_OFFSET_COUNT, &tz_selected,
+                    BRUCE_DIALOG_WINDOW
                 ) == BRUCE_OK)
                 (void)config__set_time_timezone(config_app__timezone_offsets[tz_selected]);
         } else if (strcmp(action, "dst") == 0) {
@@ -313,7 +314,7 @@ static int config_app__instant_boot_gui(void) {
             {.label = "Back", .value = "back"  },
         };
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("Instant boot", NULL, choices, 2, &selected);
+        bruce_result_t result = dialog__choice_ex("Instant boot", NULL, choices, 2, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         if (strcmp(choices[selected].value, "back") == 0) return BRUCE_OK;
@@ -352,7 +353,7 @@ static int config_app__wifi_startup_gui(void) {
             {.label = "Back", .value = "back"  },
         };
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("WiFi on startup", NULL, choices, 2, &selected);
+        bruce_result_t result = dialog__choice_ex("WiFi on startup", NULL, choices, 2, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         if (strcmp(choices[selected].value, "back") == 0) return BRUCE_OK;
@@ -423,7 +424,7 @@ static bruce_result_t config_app__full_refresh_gui(void) {
     bruce_dialog_choice_t choices[5];
     for (size_t i = 0; i < 5; ++i) choices[i] = (bruce_dialog_choice_t){.label = labels[i], .value = labels[i]};
     size_t selected = config_app__closest_index(every, 4, config__get_display_full_refresh_every());
-    bruce_result_t result = dialog__choice_launcher("Full refresh", NULL, choices, 5, &selected);
+    bruce_result_t result = dialog__choice_ex("Full refresh", NULL, choices, 5, &selected, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
     if (selected == 4) {
         display__full_refresh();
@@ -444,7 +445,7 @@ static bruce_result_t config_app__dither_gui(void) {
         choices[i] = (bruce_dialog_choice_t){.label = s_dither_labels[i], .value = s_dither_labels[i]};
     size_t selected = (size_t)config__get_display_dither();
     bruce_result_t result =
-        dialog__choice_launcher("Dithering", NULL, choices, BRUCE_DISPLAY_DITHER_COUNT, &selected);
+        dialog__choice_ex("Dithering", NULL, choices, BRUCE_DISPLAY_DITHER_COUNT, &selected, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
     return config__set_display_dither((int)selected);
 }
@@ -527,7 +528,7 @@ static int config_app__display_gui(void) {
         choices[count++] = (bruce_dialog_choice_t){.label = buffered_label, .value = "buffered"};
         choices[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("Display & UI", NULL, choices, count, &selected);
+        bruce_result_t result = dialog__choice_ex("Display & UI", NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW);
         const char *action = result == BRUCE_OK && selected < count ? choices[selected].value : "back";
         bool back = result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && strcmp(action, "back") == 0);
         bool reboot_notice = false;
@@ -539,8 +540,9 @@ static int config_app__display_gui(void) {
                         (bruce_dialog_choice_t){.label = brightness_labels[i], .value = brightness_labels[i]};
                 size_t brightness_selected =
                     config_app__closest_index(brightness_percents, brightness_count, brightness);
-                bruce_result_t brightness_result = dialog__choice_launcher(
-                    "Brightness", NULL, brightness_choices, brightness_count, &brightness_selected
+                bruce_result_t brightness_result = dialog__choice_ex(
+                    "Brightness", NULL, brightness_choices, brightness_count, &brightness_selected,
+                    BRUCE_DIALOG_WINDOW
                 );
                 if (brightness_result == BRUCE_OK && brightness_selected < brightness_count)
                     result = config_app__set_brightness_percent(brightness_percents[brightness_selected]);
@@ -550,7 +552,7 @@ static int config_app__display_gui(void) {
                     dim_choices[i] = (bruce_dialog_choice_t){.label = dim_labels[i], .value = dim_labels[i]};
                 size_t dim_selected = config_app__closest_index(dim_seconds, 5, dim_timeout);
                 bruce_result_t dim_result =
-                    dialog__choice_launcher("Dim time", NULL, dim_choices, 5, &dim_selected);
+                    dialog__choice_ex("Dim time", NULL, dim_choices, 5, &dim_selected, BRUCE_DIALOG_WINDOW);
                 if (dim_result == BRUCE_OK && dim_selected < 5)
                     result = config__set_display_dim_timeout(dim_seconds[dim_selected]);
             } else if (strcmp(action, "sleep") == 0) {
@@ -559,7 +561,7 @@ static int config_app__display_gui(void) {
                     sleep_choices[i] = (bruce_dialog_choice_t){.label = sleep_labels[i], .value = sleep_labels[i]};
                 size_t sleep_selected = config_app__closest_index(sleep_seconds, 6, sleep_timeout);
                 bruce_result_t sleep_result =
-                    dialog__choice_launcher("Sleep time", NULL, sleep_choices, 6, &sleep_selected);
+                    dialog__choice_ex("Sleep time", NULL, sleep_choices, 6, &sleep_selected, BRUCE_DIALOG_WINDOW);
                 if (sleep_result == BRUCE_OK && sleep_selected < 6)
                     result = config__set_display_sleep_timeout(sleep_seconds[sleep_selected]);
             } else if (strcmp(action, "keyboard_light") == 0) {
@@ -568,7 +570,7 @@ static int config_app__display_gui(void) {
                     light_choices[i] = (bruce_dialog_choice_t){.label = light_labels[i], .value = light_labels[i]};
                 size_t light_selected = config_app__closest_index(light_percents, 5, light);
                 bruce_result_t light_result =
-                    dialog__choice_launcher("Keyboard light", NULL, light_choices, 5, &light_selected);
+                    dialog__choice_ex("Keyboard light", NULL, light_choices, 5, &light_selected, BRUCE_DIALOG_WINDOW);
                 if (light_result == BRUCE_OK && light_selected < 5)
                     result = device__set_keyboard_light(light_percents[light_selected]);
             } else if (strcmp(action, "rotation") == 0) {
@@ -578,7 +580,7 @@ static int config_app__display_gui(void) {
                         (bruce_dialog_choice_t){.label = rotation_labels[i], .value = rotation_labels[i]};
                 size_t rotation_selected = (size_t)rotation;
                 bruce_result_t rotation_result =
-                    dialog__choice_launcher("Orientation", NULL, rotation_choices, 4, &rotation_selected);
+                    dialog__choice_ex("Orientation", NULL, rotation_choices, 4, &rotation_selected, BRUCE_DIALOG_WINDOW);
                 if (rotation_result == BRUCE_OK && rotation_selected < 4) {
                     bool live_applied = false;
                     result = config_app__set_rotation((int)rotation_selected, &live_applied);
@@ -759,7 +761,7 @@ static int config_app__audio_gui(void) {
             {.label = "Back",        .value = "back"   },
         };
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("Audio", NULL, choices, 3, &selected);
+        bruce_result_t result = dialog__choice_ex("Audio", NULL, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
         const char *action = result == BRUCE_OK && selected < 3 ? choices[selected].value : "back";
         bool back = result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && strcmp(action, "back") == 0);
         if (!back && result == BRUCE_OK) {
@@ -772,7 +774,7 @@ static int config_app__audio_gui(void) {
                         (bruce_dialog_choice_t){.label = volume_labels[i], .value = volume_labels[i]};
                 size_t volume_selected = config_app__closest_index(volume_percents, 6, volume);
                 bruce_result_t volume_result =
-                    dialog__choice_launcher("Volume", NULL, volume_choices, 6, &volume_selected);
+                    dialog__choice_ex("Volume", NULL, volume_choices, 6, &volume_selected, BRUCE_DIALOG_WINDOW);
                 if (volume_result == BRUCE_OK && volume_selected < 6)
                     result = config__set_sound_volume(volume_percents[volume_selected]);
             }
@@ -847,7 +849,7 @@ static int config_app__mobile_gui(void) {
             {.label = "Back",     .value = "back"},
         };
         size_t selected = 0;
-        result = dialog__choice_launcher("Mobile data", message, choices, 3, &selected);
+        result = dialog__choice_ex("Mobile data", message, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == 2)) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         if (selected == 0) {
@@ -932,7 +934,7 @@ static int config_app__usb_gui(void) {
         }
         choices[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("USB Mode", message, choices, count, &selected);
+        bruce_result_t result = dialog__choice_ex("USB Mode", message, choices, count, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == count - 1)) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         bruce_usb_mode_t mode = BRUCE_USB_MODE_CONSOLE;
@@ -1043,7 +1045,7 @@ config_app__startup_item_gui(const char *name, size_t index, size_t count, size_
     choices[n++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
 
     size_t selected = 0;
-    bruce_result_t result = dialog__choice_launcher(name, NULL, choices, n, &selected);
+    bruce_result_t result = dialog__choice_ex(name, NULL, choices, n, &selected, BRUCE_DIALOG_WINDOW);
     if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == back_index)) return BRUCE_OK;
     if (result != BRUCE_OK) return result;
     if (has_up && selected == up_index) {
@@ -1078,7 +1080,7 @@ static int config_app__startup_gui(void) {
 
         if (selected > back_index) selected = back_index;
         bruce_result_t result =
-            dialog__choice_launcher("Startup apps", NULL, choices, back_index + 1, &selected);
+            dialog__choice_ex("Startup apps", NULL, choices, back_index + 1, &selected, BRUCE_DIALOG_WINDOW);
         bool back = result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == back_index);
         bruce_result_t action_result = BRUCE_OK;
         if (!back && result == BRUCE_OK) {
@@ -1227,7 +1229,7 @@ static int config_app__theme_gui(void) {
         }
         choices[count] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
         count++;
-        bruce_result_t result = dialog__choice_launcher("Theme", NULL, choices, count, &selected);
+        bruce_result_t result = dialog__choice_ex("Theme", NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW);
         bool back = result == BRUCE_ERR_CANCELLED ||
                     (result == BRUCE_OK && strcmp(choices[selected].value, "back") == 0);
         if (!back && result == BRUCE_OK) {

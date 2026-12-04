@@ -28,7 +28,7 @@
 #define DIALOG__MARQUEE_END_DELAY_MS 700u
 /* How long a SELECT press must be held before dialog__gui_choice() resolves
  * it as a long press instead of an instant selection - see
- * bruce_dialog_render_params_t.long_press_enabled. */
+ * bruce_dialog_options_t.long_press. */
 #define DIALOG__LONG_PRESS_MS 500u
 /* Width of, and gap before, the scrollbar dialog__gui_choice() draws down the
  * right edge of a list that doesn't fit on one page. */
@@ -38,6 +38,19 @@
 #define DIALOG__TOUCH_ROW_H 32
 /* How long a tapped row stays highlighted before the dialog returns. */
 #define DIALOG__TAP_FLASH_MS 50
+/* Under a title bar, between it and the first row. */
+#define DIALOG__LIST_GAP 3
+/* BRUCE_DIALOG_STYLE_POPUP: the panel's distance from the screen's edges, and its rows' font size. */
+#define DIALOG__POPUP_PAD_X 12
+#define DIALOG__POPUP_PAD_Y 8
+#define DIALOG__POPUP_TEXT_SIZE 2
+/* BRUCE_DIALOG_LAYOUT_GRID: columns when not set, the list height from
+ * which it gets three rows of cells instead of two, the space between an
+ * icon and its cell's edges, and between the icon and its label. */
+#define DIALOG__GRID_COLUMNS 4
+#define DIALOG__GRID_TALL_H 190
+#define DIALOG__GRID_ICON_PAD 8
+#define DIALOG__GRID_LABEL_GAP 4
 
 /* -------------------------------------------------------------------------- */
 /* Window renderer registry                                                   */
@@ -149,10 +162,8 @@ static void dialog__gui_draw_row_label(
 
 /* Thin vertical scrollbar for a list that scrolls: a track from (x, y) down
  * `h` px, with a thumb sized to the visible fraction of `total` rows and
- * positioned at `window_start`'s fraction of the scrollable range. Mirrors
- * bruce_launcher__draw_scrollbar()'s look so a list dialog and the launcher's
- * own list layout read as the same widget. No-ops when everything already
- * fits (total <= visible). */
+ * positioned at `window_start`'s fraction of the scrollable range. No-ops
+ * when everything already fits (total <= visible). */
 static void dialog__gui_draw_scrollbar(
     int x, int y, int h, int window_start, int visible, int total, uint16_t track_color, uint16_t thumb_color
 ) {
@@ -167,24 +178,16 @@ static void dialog__gui_draw_scrollbar(
 }
 
 /* -------------------------------------------------------------------------- */
-/* Row list rendering                                                         */
+/* List and grid rendering                                                    */
 /* -------------------------------------------------------------------------- */
 
 /* Draws one page of a choice list into the viewport described by `list_y`/
  * `content_left`/`content_w`, highlighting `selected` and, for a list longer
  * than one page, a trailing scrollbar `list_h` px tall. Row `i` of the page
- * is `choices[order != NULL ? order[i] : i]` -- `order` lets a caller list a
- * filtered/reordered subset of `choices` (see dialog__gui_choice_search())
- * without copying entries around; NULL walks `choices` in order, `total`
- * then being `choices`' own count.
- *
- * Shared by dialog__gui_choice() and dialog__gui_choice_search() so a plain
- * list and a live-filtered one render as exactly the same widget -- row
- * height, selection rectangle, icon, and marquee-scrolling label included --
- * rather than two screens that are meant to look identical silently drifting
- * apart. Sets `*out_selected_overflows` when the selected row's label didn't
- * fit and had to truncate/scroll, telling the caller to keep redrawing on a
- * timer for the marquee. */
+ * is `choices[order != NULL ? order[i] : i]` -- `order` lists a filtered
+ * subset of `choices` (a search) without copying entries around. Sets
+ * `*out_selected_overflows` when the selected row's label didn't fit and
+ * scrolls, telling the caller to keep redrawing on a timer for it. */
 static void dialog__gui_choice_draw_list(
     const bruce_dialog_choice_t *choices, const int *order, int total, int selected, int first_visible,
     int items_per_page, int list_y, int content_left, int content_w, int row_h, int list_h, int text_size,
@@ -236,13 +239,8 @@ static void dialog__gui_choice_draw_list(
         }
         if (choices[index].right_text != NULL && choices[index].right_text[0] != '\0') {
             display__draw_right_string(choices[index].right_text, label_right, y + 1);
-            size_t right_columns = 0;
-            for (const unsigned char *p = (const unsigned char *)choices[index].right_text; *p != '\0';) {
-                size_t bytes = *p < 0x80 ? 1 : (*p >= 0xF0 ? 4 : *p >= 0xE0 ? 3 : 2);
-                p += bytes;
-                right_columns++;
-            }
-            label_right -= (int)right_columns * DIALOG__CHAR_W * text_size + DIALOG__MARGIN;
+            label_right -= (int)dialog__utf8_columns(choices[index].right_text) * DIALOG__CHAR_W * text_size +
+                           DIALOG__MARGIN;
         }
         dialog__gui_draw_row_label(
             choices[index].label,
@@ -265,8 +263,176 @@ static void dialog__gui_choice_draw_list(
     }
 }
 
+/* Rows of the list or the grid: `cols` choices to a row (1 in a list), `rows`
+ * of them on screen, each `row_h` tall and `cell_w` wide, `width` wide in all
+ * once a scrollbar has its strip. Shared by drawing, keys and touch. */
+typedef struct {
+    bool grid;
+    bool labels;
+    int cols, rows, total_rows;
+    int row_h, cell_w, width;
+    int icon_size;
+} dialog__choice_rows_t;
+
+static dialog__choice_rows_t dialog__choice_rows(
+    bool grid, bool labels, int columns, int total, int content_w, int list_h, int list_row_h
+) {
+    dialog__choice_rows_t r = {.grid = grid, .labels = labels, .cols = 1, .row_h = list_row_h};
+    if (grid) {
+        r.cols = columns > 0 ? columns : DIALOG__GRID_COLUMNS;
+        if (r.cols > total) r.cols = total;
+        if (r.cols < 1) r.cols = 1;
+        /* A few big cells rather than shrinking them to fit everything: more scrolls. */
+        r.rows = list_h >= DIALOG__GRID_TALL_H ? 3 : 2;
+    } else {
+        r.rows = list_h / list_row_h;
+    }
+    r.total_rows = (total + r.cols - 1) / r.cols;
+    if (grid && r.rows > r.total_rows) r.rows = r.total_rows;
+    if (r.rows < 1) r.rows = 1;
+    if (grid) r.row_h = list_h / r.rows;
+    r.width = r.total_rows > r.rows ? content_w - DIALOG__SCROLLBAR_W - DIALOG__SCROLLBAR_GAP : content_w;
+    r.cell_w = r.width / r.cols;
+    if (grid) {
+        /* As big as the cell takes beside the label, snapped to 36 or 72:
+         * one and a half or three times the icons' 24px, so their 2px
+         * lines come out an even 3px or 6px. */
+        int label_h = labels ? DIALOG__CHAR_H + DIALOG__GRID_LABEL_GAP : 0;
+        int icon_size = r.cell_w - DIALOG__GRID_ICON_PAD;
+        if (r.row_h - label_h - DIALOG__GRID_ICON_PAD < icon_size) icon_size = r.row_h - label_h - DIALOG__GRID_ICON_PAD;
+        if (icon_size >= 72) icon_size = 72;
+        else if (icon_size >= 36) icon_size = 36;
+        if (icon_size < 16) icon_size = 16;
+        r.icon_size = icon_size;
+    }
+    return r;
+}
+
+/* The choice under (x, y), or -1. */
+static int dialog__choice_hit(
+    const dialog__choice_rows_t *r, int first_row, int total, int list_y, int content_left, int x, int y
+) {
+    if (y < list_y || (r->grid && x < content_left)) return -1;
+    int row = (y - list_y) / r->row_h;
+    int col = r->grid ? (x - content_left) / r->cell_w : 0;
+    if (row >= r->rows || col >= r->cols) return -1;
+    int index = (first_row + row) * r->cols + col;
+    return index < total ? index : -1;
+}
+
+/* UP/DOWN in a grid: the same column a row up or down, wrapping around the
+ * grid; past the end of the short last row, its last choice. */
+static int dialog__grid_step(int selected, int delta, int cols, int total) {
+    int total_rows = (total + cols - 1) / cols;
+    int row = selected / cols;
+    int col = selected % cols;
+    int target_row = ((row + delta) % total_rows + total_rows) % total_rows;
+    int row_start = target_row * cols;
+    int row_len = total - row_start < cols ? total - row_start : cols;
+    return col < row_len ? row_start + col : total - 1;
+}
+
+/* A label centred in `width` px from x; one that doesn't fit is drawn like a
+ * list row's (cut with ">", scrolling while selected). */
+static void dialog__gui_draw_centered_label(
+    const char *label, int x, int y, int width, bool selected, uint64_t selected_for_ms, bool *out_overflow
+) {
+    if (label == NULL || width <= 0) return;
+    int text_w = (int)dialog__utf8_columns(label) * DIALOG__CHAR_W;
+    if (text_w <= width) {
+        display__set_cursor(x + (width - text_w) / 2, y);
+        display__print(label);
+        return;
+    }
+    dialog__gui_draw_row_label(label, x, y, width, DIALOG__TEXT_SIZE, selected, selected_for_ms, out_overflow);
+}
+
+/* One page of the grid: an icon tile per choice with its label under it, the
+ * selected tile filled. Same `order`/overflow contract as the list. */
+static void dialog__gui_choice_draw_grid(
+    const bruce_dialog_choice_t *choices, const int *order, int total, int selected, int first_row,
+    const dialog__choice_rows_t *r, int list_y, int content_left, int list_h,
+    bruce_display_color_t background_color, bruce_display_color_t text_color, uint16_t border, uint64_t now,
+    uint64_t selected_at, bool *out_selected_overflows
+) {
+    *out_selected_overflows = false;
+    display__set_text_size(DIALOG__TEXT_SIZE);
+    display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
+    int label_h = r->labels ? DIALOG__CHAR_H + DIALOG__GRID_LABEL_GAP : 0;
+    for (int row = 0; row < r->rows; ++row) {
+        for (int col = 0; col < r->cols; ++col) {
+            int i = (first_row + row) * r->cols + col;
+            if (i >= total) break;
+            int index = order != NULL ? order[i] : i;
+            int cell_x = content_left + col * r->cell_w;
+            int cell_y = list_y + row * r->row_h;
+            bool is_selected = i == selected;
+            /* The fill covers the whole cell, icon and label together. */
+            if (is_selected) {
+                display__fill_round_rect(
+                    cell_x + 2, cell_y + 2, r->cell_w - 4, r->row_h - 4, DIALOG__WINDOW_RADIUS, text_color
+                );
+            }
+            bruce_display_color_t color = is_selected ? background_color : text_color;
+            /* The icon and its label centred in the cell together. */
+            int icon_top = cell_y + (r->row_h - r->icon_size - label_h) / 2;
+            const bruce_icon_t *icon = icon__get(choices[index].icon_name);
+            if (icon != NULL) {
+                display__draw_bitmap_scaled(
+                    cell_x + (r->cell_w - r->icon_size) / 2, icon_top, icon->bits, icon->width, icon->height,
+                    r->icon_size, r->icon_size, color
+                );
+            }
+            if (r->labels) {
+                display__set_text_color(color);
+                dialog__gui_draw_centered_label(
+                    choices[index].label, cell_x + 2 * DIALOG__MARGIN,
+                    icon_top + r->icon_size + DIALOG__GRID_LABEL_GAP, r->cell_w - 4 * DIALOG__MARGIN, is_selected,
+                    now - selected_at, is_selected ? out_selected_overflows : NULL
+                );
+            }
+        }
+    }
+    if (r->total_rows > r->rows) {
+        dialog__gui_draw_scrollbar(
+            content_left + r->width + DIALOG__SCROLLBAR_GAP, list_y, list_h, first_row, r->rows, r->total_rows,
+            border, text_color
+        );
+    }
+}
+
 /* -------------------------------------------------------------------------- */
-/* Choice-list renderer                                                       */
+/* Search                                                                     */
+/* -------------------------------------------------------------------------- */
+
+static bool dialog__contains_ci(const char *haystack, const char *needle) {
+    if (needle == NULL || needle[0] == '\0') return true;
+    if (haystack == NULL) return false;
+    size_t haystack_len = strlen(haystack);
+    size_t needle_len = strlen(needle);
+    if (needle_len > haystack_len) return false;
+    for (size_t i = 0; i + needle_len <= haystack_len; ++i) {
+        size_t j = 0;
+        while (j < needle_len && tolower((unsigned char)haystack[i + j]) == tolower((unsigned char)needle[j])) j++;
+        if (j == needle_len) return true;
+    }
+    return false;
+}
+
+/* Rebuilds `order` (indices into `choices`) to the entries whose label
+ * contains `query`, ignoring case. Returns the new count. */
+static int dialog__gui_choice_filter(
+    const bruce_dialog_choice_t *choices, size_t choice_count, const char *query, int *order
+) {
+    int count = 0;
+    for (size_t i = 0; i < choice_count; ++i) {
+        if (dialog__contains_ci(choices[i].label, query)) order[count++] = (int)i;
+    }
+    return count;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Choice dialog                                                              */
 /* -------------------------------------------------------------------------- */
 
 /* A quarter-screen preview tile gets a bare list: a one-line title over small rows, no chrome. */
@@ -302,226 +468,266 @@ bruce_result_t dialog__draw_window(bruce_dialog_window_area_t *out_area) {
     return BRUCE_OK;
 }
 
+/* Keys that move or pick: with the selection hidden (touch), the first one only shows it. */
+static bool dialog__is_navigation(int32_t code) {
+    switch (code) {
+        case BRUCE_INPUT_CODE_UP:
+        case BRUCE_INPUT_CODE_DOWN:
+        case BRUCE_INPUT_CODE_LEFT:
+        case BRUCE_INPUT_CODE_RIGHT:
+        case BRUCE_INPUT_CODE_PREV:
+        case BRUCE_INPUT_CODE_NEXT:
+        case BRUCE_INPUT_CODE_SELECT:
+        case BRUCE_INPUT_CODE_BUTTON_A:
+        case '\r': return true;
+        default: return false;
+    }
+}
+
 bruce_result_t dialog__gui_choice(
     const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    size_t *out_selected, const bruce_dialog_render_params_t *render_params, const dialog__choice_poll_t *poll
+    size_t *out_selected, const bruce_dialog_options_t *options
 ) {
-    int selected = out_selected != NULL && *out_selected < choice_count ? (int)*out_selected : 0;
-    int first_visible = 0;
+    static const bruce_dialog_options_t s_no_options = {0};
+    const bruce_dialog_options_t *o = options != NULL ? options : &s_no_options;
+    const bruce_dialog_window_renderer_t *wr = &s_window_renderer;
     int w = display__width();
     int h = display__height();
     bool compact = dialog__gui_compact(w, h);
-    bool render_launcher = render_params != NULL && render_params->render_launcher && s_window_renderer_set;
-    const bruce_dialog_render_params_t *params = compact ? NULL : render_params;
-    int pad_left = params != NULL ? params->padding_left : 0;
-    int pad_top = params != NULL ? params->padding_top : 0;
-    int pad_right = params != NULL ? params->padding_right : 0;
-    int pad_bottom = params != NULL ? params->padding_bottom : 0;
-    if (render_launcher && compact) {
-        pad_top = s_window_renderer.compact_padding_top;
-    } else if (render_launcher) {
-        pad_left = s_window_renderer.padding_left;
-        pad_top = s_window_renderer.padding_top;
-        pad_right = s_window_renderer.padding_right;
-        pad_bottom = s_window_renderer.padding_bottom;
+    bool window = o->style == BRUCE_DIALOG_STYLE_WINDOW && s_window_renderer_set;
+
+    /* The viewport (inside any padding) and the content (inside a popup's panel). */
+    int pad_left = 0, pad_top = 0, pad_right = 0, pad_bottom = 0;
+    bool panel = false;
+    bool bars = false; /* A title bar on top and a footer bar below. */
+    int text_size;
+    if (window) {
+        if (compact) {
+            pad_top = wr->compact_padding_top;
+        } else {
+            pad_left = wr->padding_left;
+            pad_top = wr->padding_top;
+            pad_right = wr->padding_right;
+            pad_bottom = wr->padding_bottom;
+        }
+        text_size = !compact && wr->text_size > 0 ? wr->text_size : 1;
+    } else if (compact || o->style != BRUCE_DIALOG_STYLE_POPUP) {
+        bars = true;
+        text_size = compact ? 1 : dialog__default_list_text_size();
+    } else {
+        pad_top = pad_bottom = DIALOG__POPUP_PAD_Y;
+        pad_left = pad_right = DIALOG__POPUP_PAD_X;
+        panel = true;
+        text_size = DIALOG__POPUP_TEXT_SIZE;
     }
     int left = pad_left;
     int top = pad_top;
-    int right = w - pad_right;
     int bottom = h - pad_bottom;
-    bool render_borders =
-        !render_launcher && (compact || render_params == NULL || render_params->render_borders);
-    bool padded = pad_left > 0 || pad_top > 0 || pad_right > 0 || pad_bottom > 0;
-    bool render_window = render_borders && params != NULL && padded;
-    int viewport_w = right - left;
-    int viewport_h = bottom - top;
-    int text_size = render_params != NULL && render_params->text_size > 0 ? render_params->text_size
-                    : render_launcher && s_window_renderer.text_size > 0  ? s_window_renderer.text_size
-                    : render_launcher                                     ? 1
-                                                                          : dialog__default_list_text_size();
-    if (compact) text_size = 1;
+    int viewport_w = w - pad_left - pad_right;
+    int viewport_h = h - pad_top - pad_bottom;
+    int inset = panel ? DIALOG__WINDOW_INSET : 0;
+    int content_left = left + inset;
+    int content_top = top + inset;
+    int content_w = viewport_w - 2 * inset;
+    int content_h = viewport_h - 2 * inset;
+    if (content_w <= 0 || content_h <= 0) { return BRUCE_ERR_INVALID_ARGUMENT; }
+
+    bool search = o->query != NULL;
+    bool grid = o->layout == BRUCE_DIALOG_LAYOUT_GRID && !compact;
+    bool has_title = title != NULL && title[0] != '\0';
+    /* Touchscreens get finger-sized rows, a tap picks a choice, a drag
+     * scrolls, and the selection only shows once a navigation key is used. */
+    bool touch = input__has_touch() && !compact;
+    int list_row_h = DIALOG__CHAR_H * text_size + 2;
+    if (touch && list_row_h < DIALOG__TOUCH_ROW_H) list_row_h = DIALOG__TOUCH_ROW_H;
+    int title_h = bars || has_title ? DIALOG__CHAR_H + 4 : 0;
+    int footer_h = bars && !compact ? DIALOG__CHAR_H + 4 : 0;
+    int message_h = search                                                  ? DIALOG__CHAR_H + 4
+                    : !compact && message != NULL && message[0] != '\0' ? DIALOG__CHAR_H + 2
+                                                                            : 0;
+    /* Under a title bar, so a selected first row doesn't fuse with it. */
+    int list_gap = bars && !compact && title_h > 0 ? DIALOG__LIST_GAP : 0;
+    /* Hidden grid labels: the selected one's, once, under the grid. */
+    int name_h = grid && o->grid_hide_labels ? DIALOG__CHAR_H + 4 : 0;
+    int list_h = content_h - title_h - message_h - footer_h - list_gap - name_h;
+    if (list_h < list_row_h) { return BRUCE_ERR_INVALID_ARGUMENT; }
+    int list_y = content_top + title_h + message_h + list_gap;
 
     uint16_t pri, sec, bg, surface, text, text_muted, border, success, warning, error;
     dialog__get_colors(&pri, &sec, &bg, &surface, &text, &text_muted, &border, &success, &warning, &error);
-    (void)text_muted;
     (void)success;
     (void)warning;
     (void)error;
-    bruce_display_color_t background_color =
-        render_launcher ? bg : (render_params != NULL ? render_params->background_color : bg);
-    bruce_display_color_t text_color =
-        render_launcher ? pri : (render_params != NULL ? render_params->text_color : pri);
-    uint32_t refresh_interval_ms = render_launcher         ? s_window_renderer.status_refresh_interval_ms
-                                   : render_params != NULL ? render_params->refresh_interval_ms
-                                                           : 0u;
-    int content_left = left + (render_window ? DIALOG__WINDOW_INSET : 0);
-    int content_top = top + (render_window ? DIALOG__WINDOW_INSET : 0);
-    int content_w = viewport_w - (render_window ? 2 * DIALOG__WINDOW_INSET : 0);
-    int content_h = viewport_h - (render_window ? 2 * DIALOG__WINDOW_INSET : 0);
-    if (content_w <= 0 || content_h <= 0) { return BRUCE_ERR_INVALID_ARGUMENT; }
+    /* What body text sits on: the panel's surface, or the background. */
+    bruce_display_color_t fill = panel ? surface : bg;
+    uint32_t refresh_interval_ms = window && wr->draw_status != NULL ? wr->status_refresh_interval_ms : 0;
 
-    /* Touchscreens get finger-sized rows, a tap picks a row, a drag scrolls,
-     * and the selection only shows once a navigation key is used. */
-    bool touch = input__has_touch() && !compact;
+    size_t query_len = 0;
+    int *order = NULL;
+    if (search) {
+        o->query[o->query_size - 1] = '\0';
+        query_len = strlen(o->query);
+        order = (int *)malloc(choice_count * sizeof(int));
+        if (order == NULL) { return BRUCE_ERR_NO_MEMORY; }
+    }
+    int total = search ? dialog__gui_choice_filter(choices, choice_count, o->query, order) : (int)choice_count;
+    int selected = !search && *out_selected < choice_count ? (int)*out_selected : 0;
+    dialog__choice_rows_t rows =
+        dialog__choice_rows(grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h);
+    int first_row = 0;
+
     bool show_selection = !touch;
-    int row_h = DIALOG__CHAR_H * text_size + 2;
-    if (touch && row_h < DIALOG__TOUCH_ROW_H) row_h = DIALOG__TOUCH_ROW_H;
-    int title_h = render_window ? (title != NULL && title[0] != '\0' ? DIALOG__CHAR_H + 4 : 0)
-                  : render_borders || (title != NULL && title[0] != '\0') ? DIALOG__CHAR_H + 4
-                                                                          : 0;
-    int footer_h = render_window || compact ? 0 : (render_borders ? DIALOG__CHAR_H + 4 : 0);
-    int message_h = !compact && message != NULL && message[0] != '\0' ? (DIALOG__CHAR_H + 2) : 0;
-    int list_gap =
-        !compact && (title_h > 0 || message_h > 0) && render_params != NULL ? render_params->list_gap : 0;
-    int usable_h = content_h - title_h - message_h - footer_h - list_gap;
-    if (usable_h < row_h) { return BRUCE_ERR_INVALID_ARGUMENT; }
-    int items_per_page = usable_h / row_h;
-    int list_y = content_top + title_h + message_h + list_gap;
-    int touch_y = -1, touch_first_visible = 0, touch_index = -1;
+    int touch_y = -1, touch_first_row = 0, touch_index = -1;
     uint64_t touch_at = 0;
     bool touch_dragged = false;
     bool tap_pending = false;
     bool redraw = true;
-    bool launcher_border_drawn = false;
+    bool border_drawn = false;
     uint64_t rendered_at = 0;
     uint64_t selected_at = runtime__now();
     uint64_t next_poll_at = selected_at;
     bool selected_label_overflows = false;
-    bool wants_periodic_refresh = render_launcher
-                                      ? s_window_renderer.draw_status != NULL
-                                      : render_params != NULL && render_params->render_callback != NULL;
-    bool long_press_enabled = render_params != NULL && render_params->long_press_enabled;
-    if (long_press_enabled && render_params->out_long_press != NULL) { *render_params->out_long_press = false; }
+    if (o->long_press && o->out_long_press != NULL) { *o->out_long_press = false; }
+    bruce_result_t result = BRUCE_OK;
 
-    /* Discard whatever's still queued (typically the press that navigated
-     * into this screen) so it can't be replayed as an immediate selection on
-     * the freshly drawn list before the user has seen it - e.g. a permission
-     * prompt silently auto-confirming "Allow" on the stale press that
-     * launched the requesting app. Skipped when a caller is re-issuing this
-     * exact call after briefly losing and regaining foreground (see
-     * bruce_dialog_render_params_t.skip_initial_flush) - there nothing new
-     * has appeared for the user to be surprised by, and a key queued during
-     * the interruption (e.g. the system menu's injected Back press for its
-     * "Esc" button) needs to survive into this redraw instead. */
-    if (render_params == NULL || !render_params->skip_initial_flush) { (void)input__flush(); }
+    /* Drops whatever's still queued (typically the press that opened this
+     * screen) so it can't pick something before the user has seen it - e.g.
+     * a permission prompt auto-confirming "Allow" on the press that launched
+     * the requesting app. See bruce_dialog_options_t.keep_input. */
+    if (!o->keep_input) { (void)input__flush(); }
     for (;;) {
         uint64_t now = runtime__now();
-        if (poll != NULL && now >= next_poll_at) {
+        if (o->poll != NULL && now >= next_poll_at) {
             bool complete = false;
-            bruce_result_t poll_result = poll->callback(poll->context, &complete);
-            if (poll_result != BRUCE_OK) { return poll_result; }
-            if (complete) {
-                *poll->out_complete = true;
-                return BRUCE_OK;
+            bruce_result_t poll_result = o->poll(o->poll_context, &complete);
+            if (poll_result != BRUCE_OK) {
+                result = poll_result;
+                break;
             }
-            next_poll_at = runtime__now() + poll->interval_ms;
+            if (complete) {
+                *o->out_poll_complete = true;
+                break;
+            }
+            next_poll_at = runtime__now() + o->poll_interval_ms;
         }
-        if (wants_periodic_refresh && refresh_interval_ms > 0 && now - rendered_at >= refresh_interval_ms) {
-            redraw = true;
-        }
+        if (refresh_interval_ms > 0 && now - rendered_at >= refresh_interval_ms) redraw = true;
         if (selected_label_overflows && now - rendered_at >= DIALOG__MARQUEE_STEP_MS) redraw = true;
 
         if (redraw) {
             bruce_result_t frame_result = display__begin_frame();
-            if (frame_result == BRUCE_ERR_NOT_FOREGROUND) {
-                *out_selected = (size_t)selected;
-                return BRUCE_ERR_CANCELLED;
+            if (frame_result != BRUCE_OK) {
+                result = frame_result == BRUCE_ERR_NOT_FOREGROUND ? BRUCE_ERR_CANCELLED : frame_result;
+                break;
             }
-            if (frame_result != BRUCE_OK) { return frame_result; }
-            if (selected < first_visible) {
-                first_visible = selected;
-            } else if (selected >= first_visible + items_per_page) {
-                first_visible = selected - items_per_page + 1;
-            }
-
-            if (render_launcher && !launcher_border_drawn) {
-                if (s_window_renderer.draw_border != NULL) {
-                    s_window_renderer.draw_border(s_window_renderer_context);
-                }
-                launcher_border_drawn = true;
+            int selected_row = selected / rows.cols;
+            if (selected_row < first_row) {
+                first_row = selected_row;
+            } else if (selected_row >= first_row + rows.rows) {
+                first_row = selected_row - rows.rows + 1;
             }
 
-            if (render_window) {
-                /* A bordered window floats a raised panel over whatever the
-                 * launcher already drew as background, so it uses the
-                 * surface/border pair rather than background_color/pri -
-                 * see dialog__get_colors(). */
+            if (window && !border_drawn) {
+                if (wr->draw_border != NULL) wr->draw_border(s_window_renderer_context);
+                border_drawn = true;
+            }
+            if (panel) {
                 display__fill_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS, surface);
                 display__draw_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS, border);
             } else {
-                display__fill_rect(left, top, viewport_w, viewport_h, background_color);
+                display__fill_rect(left, top, viewport_w, viewport_h, bg);
             }
-            /* The color actually painted behind body text: the surface fill
-             * in a bordered window, background_color everywhere else. */
-            bruce_display_color_t content_fill_color = render_window ? surface : background_color;
 
             if (title_h > 0) {
-                bool title_on_pri_fill = render_borders && !render_window;
-                if (title_on_pri_fill) { display__fill_rect(left, top, viewport_w, title_h, pri); }
-                /* Full-bleed layout fills the bar itself with pri, so the
-                 * label needs the readable-over-accent `text` color there
-                 * instead of text_color (which stays pri, for list rows -
-                 * see dialog__default_render_params()); a windowed dialog's
-                 * bar sits on content_fill_color (surface) instead, where
-                 * text_color already reads fine. */
-                display__set_text_color(title_on_pri_fill ? config__high_contrast_text_on(pri) : text_color);
+                /* On a title bar filled with pri, the readable-over-accent color. */
+                if (bars) display__fill_rect(left, top, viewport_w, title_h, pri);
+                display__set_text_color(bars ? config__high_contrast_text_on(pri) : pri);
                 display__set_text_size(DIALOG__TEXT_SIZE);
-                display__set_text_bg_color(title_on_pri_fill ? pri : content_fill_color);
+                display__set_text_bg_color(bars ? pri : fill);
                 display__set_cursor(content_left + DIALOG__MARGIN, content_top + DIALOG__MARGIN);
-                display__print(title != NULL ? title : "");
+                display__print(has_title ? title : "");
             }
 
             if (message_h > 0) {
-                display__set_text_color(text_color);
+                display__set_text_color(pri);
                 display__set_text_size(DIALOG__TEXT_SIZE);
-                display__set_text_bg_color(content_fill_color);
+                display__set_text_bg_color(fill);
                 display__set_cursor(content_left + DIALOG__MARGIN, content_top + title_h + 1);
-                display__print(message);
-            }
-
-            dialog__gui_choice_draw_list(
-                choices, NULL, (int)choice_count, show_selection ? selected : -1, first_visible, items_per_page, list_y, content_left,
-                content_w, row_h, usable_h, text_size, background_color, text_color, border, now, selected_at,
-                &selected_label_overflows
-            );
-
-            if (render_borders && !render_window) {
-                display__fill_rect(left, bottom - footer_h, viewport_w, footer_h, sec);
-            }
-            if (render_launcher) {
-                if (s_window_renderer.draw_status != NULL) {
-                    s_window_renderer.draw_status(s_window_renderer_context);
+                if (search) {
+                    char query_line[96];
+                    snprintf(
+                        query_line, sizeof(query_line), "%s%s_", o->query_prompt != NULL ? o->query_prompt : "Find: ",
+                        o->query
+                    );
+                    display__print(query_line);
+                } else {
+                    display__print(message);
                 }
-            } else if (render_params != NULL && render_params->render_callback != NULL) {
-                render_params->render_callback(render_params->render_callback_context);
             }
+
+            int shown = show_selection ? selected : -1;
+            if (total == 0) {
+                display__set_text_color(text_muted);
+                display__set_text_size(DIALOG__TEXT_SIZE);
+                display__set_text_bg_color(fill);
+                const char *empty_label = "No matches";
+                int text_w = (int)strlen(empty_label) * DIALOG__CHAR_W;
+                display__set_cursor(content_left + (content_w - text_w) / 2, list_y + list_h / 2);
+                display__print(empty_label);
+                selected_label_overflows = false;
+            } else if (grid) {
+                dialog__gui_choice_draw_grid(
+                    choices, order, total, shown, first_row, &rows, list_y, content_left, list_h, bg, pri, border,
+                    now, selected_at, &selected_label_overflows
+                );
+                if (name_h > 0 && shown >= 0) {
+                    bool name_overflows = false;
+                    display__set_text_color(pri);
+                    dialog__gui_draw_centered_label(
+                        choices[order != NULL ? order[shown] : shown].label, content_left + DIALOG__MARGIN,
+                        list_y + list_h + 2, content_w - 2 * DIALOG__MARGIN, true, now - selected_at, &name_overflows
+                    );
+                    selected_label_overflows = selected_label_overflows || name_overflows;
+                }
+            } else {
+                dialog__gui_choice_draw_list(
+                    choices, order, total, shown, first_row, rows.rows, list_y, content_left, content_w, rows.row_h,
+                    list_h, text_size, bg, pri, border, now, selected_at, &selected_label_overflows
+                );
+            }
+
+            if (footer_h > 0) {
+                display__fill_rect(left, bottom - footer_h, viewport_w, footer_h, sec);
+                if (o->footer != NULL && o->footer[0] != '\0') {
+                    display__set_text_color(text);
+                    display__set_text_size(DIALOG__TEXT_SIZE);
+                    display__set_text_bg_color(sec);
+                    display__draw_right_string(o->footer, left + viewport_w - DIALOG__MARGIN, bottom - footer_h + DIALOG__MARGIN);
+                }
+            }
+            if (window && wr->draw_status != NULL) wr->draw_status(s_window_renderer_context);
             frame_result = display__present();
             if (frame_result != BRUCE_OK) {
-                if (frame_result == BRUCE_ERR_NOT_FOREGROUND) {
-                    *out_selected = (size_t)selected;
-                    return BRUCE_ERR_CANCELLED;
-                }
-                return frame_result;
+                result = frame_result == BRUCE_ERR_NOT_FOREGROUND ? BRUCE_ERR_CANCELLED : frame_result;
+                break;
             }
             rendered_at = runtime__now();
             redraw = false;
         }
         if (tap_pending) {
             (void)runtime__delay(DIALOG__TAP_FLASH_MS);
-            *out_selected = (size_t)selected;
-            return BRUCE_OK;
+            break;
         }
 
-        /* A row held still long enough is a long press, reported while still held. */
-        bool holding = long_press_enabled && touch_index >= 0 && !touch_dragged;
+        /* A choice held still long enough is a long press, reported while still held. */
+        bool holding = o->long_press && touch_index >= 0 && !touch_dragged;
         if (holding && runtime__now() - touch_at >= DIALOG__LONG_PRESS_MS) {
-            if (render_params->out_long_press != NULL) *render_params->out_long_press = true;
-            *out_selected = (size_t)touch_index;
-            return BRUCE_OK;
+            if (o->out_long_press != NULL) *o->out_long_press = true;
+            selected = touch_index;
+            break;
         }
 
         uint32_t input_timeout_ms = holding ? 20 : 100;
-        if (poll != NULL) {
+        if (o->poll != NULL) {
             now = runtime__now();
             uint64_t until_poll = next_poll_at > now ? next_poll_at - now : 0;
             if (until_poll < input_timeout_ms) { input_timeout_ms = (uint32_t)until_poll; }
@@ -529,42 +735,43 @@ bruce_result_t dialog__gui_choice(
         bruce_input_event_t ev;
         bruce_result_t input_result = input__read(&ev, input_timeout_ms);
         if (input_result == BRUCE_ERR_NOT_FOREGROUND) {
-            *out_selected = (size_t)selected;
-            return BRUCE_ERR_CANCELLED;
+            result = BRUCE_ERR_CANCELLED;
+            break;
         }
         if (input_result != BRUCE_OK) continue;
 
         if (ev.type == BRUCE_INPUT_TOUCH) {
-            if (!touch) continue;
+            if (!touch || total == 0) continue;
             if (ev.action == BRUCE_INPUT_PRESS) {
-                /* The row under the finger lights up while it is held. */
-                int row = ev.y >= list_y ? (ev.y - list_y) / row_h : -1;
-                int index = first_visible + row;
-                bool on_row = row >= 0 && row < items_per_page && index < (int)choice_count;
+                /* The choice under the finger lights up while it is held. */
+                int index = dialog__choice_hit(&rows, first_row, total, list_y, content_left, ev.x, ev.y);
                 touch_y = ev.y;
-                touch_first_visible = first_visible;
+                touch_first_row = first_row;
                 touch_dragged = false;
-                touch_index = on_row ? index : -1;
+                touch_index = index;
                 touch_at = runtime__now();
-                if (on_row) selected = index;
-                show_selection = on_row;
+                if (index >= 0) selected = index;
+                show_selection = index >= 0;
                 redraw = true;
             } else if (ev.action == BRUCE_INPUT_CHANGE && touch_y >= 0) {
-                int moved_rows = (touch_y - (int)ev.y) / row_h;
+                int moved_rows = (touch_y - (int)ev.y) / rows.row_h;
                 if (moved_rows != 0 && !touch_dragged) {
                     touch_dragged = true;
                     show_selection = false; /* Scrolling, not picking. */
                     redraw = true;
                 }
-                int max_first = (int)choice_count - items_per_page;
-                int first = touch_first_visible + moved_rows;
+                int max_first = rows.total_rows - rows.rows;
+                int first = touch_first_row + moved_rows;
                 if (first > max_first) first = max_first;
                 if (first < 0) first = 0;
-                if (first != first_visible) {
-                    first_visible = first;
+                if (first != first_row) {
+                    first_row = first;
                     /* Keep the (hidden) selection on screen, or the redraw scrolls back to it. */
-                    if (selected < first_visible) selected = first_visible;
-                    if (selected >= first_visible + items_per_page) selected = first_visible + items_per_page - 1;
+                    int lowest = first_row * rows.cols;
+                    int highest = (first_row + rows.rows) * rows.cols - 1;
+                    if (highest >= total) highest = total - 1;
+                    if (selected < lowest) selected = lowest;
+                    if (selected > highest) selected = highest;
                     redraw = true;
                 }
             } else if (ev.action == BRUCE_INPUT_RELEASE && touch_y >= 0) {
@@ -579,323 +786,102 @@ bruce_result_t dialog__gui_choice(
         }
         if (ev.action != BRUCE_INPUT_PRESS) continue;
 
-        int previous_selected = selected;
-        if (!show_selection && ev.code != BRUCE_INPUT_CODE_BACK) {
-            /* With the selection hidden, the first key press only reveals it. */
+        if (!show_selection && dialog__is_navigation(ev.code)) {
             show_selection = true;
             redraw = true;
             continue;
         }
-        switch (ev.code) {
-            case BRUCE_INPUT_CODE_UP:
-            case BRUCE_INPUT_CODE_PREV:
-                /* Wraps past the top to the last item, same as the launcher's
-                 * own lists (bruce_launcher__wrap_index()). An empty list has
-                 * nothing to wrap to, so it stays put at 0. */
-                if (choice_count > 0) { selected = selected > 0 ? selected - 1 : (int)choice_count - 1; }
-                break;
-            case BRUCE_INPUT_CODE_DOWN:
-            case BRUCE_INPUT_CODE_NEXT:
-                if (choice_count > 0) { selected = (size_t)selected + 1 < choice_count ? selected + 1 : 0; }
-                break;
-            case BRUCE_INPUT_CODE_LEFT:
-                if (selected > 0) {
-                    selected -= items_per_page;
-                    if (selected < 0) { selected = 0; }
-                }
-                break;
-            case BRUCE_INPUT_CODE_RIGHT:
-                if (selected + items_per_page < (int)choice_count) {
-                    selected += items_per_page;
-                } else {
-                    selected = (int)choice_count - 1;
-                }
-                break;
-            case BRUCE_INPUT_CODE_SELECT:
-                if (long_press_enabled) {
-                    bool is_long_press = input__wait_long_press(&ev, DIALOG__LONG_PRESS_MS);
-                    if (render_params->out_long_press != NULL) { *render_params->out_long_press = is_long_press; }
-                }
-                *out_selected = (size_t)selected;
-                return BRUCE_OK;
-            case '\r': *out_selected = (size_t)selected; return BRUCE_OK;
-            case BRUCE_INPUT_CODE_BACK:
-                *out_selected = (size_t)selected;
-                return BRUCE_ERR_CANCELLED;
-            default: break;
-        }
-        redraw = selected != previous_selected;
-        if (redraw) selected_at = runtime__now();
-    }
-}
-
-/* -------------------------------------------------------------------------- */
-/* Searchable choice-list renderer                                            */
-/* -------------------------------------------------------------------------- */
-
-static bool dialog__contains_ci(const char *haystack, const char *needle) {
-    if (needle == NULL || needle[0] == '\0') return true;
-    if (haystack == NULL) return false;
-    size_t haystack_len = strlen(haystack);
-    size_t needle_len = strlen(needle);
-    if (needle_len > haystack_len) return false;
-    for (size_t i = 0; i + needle_len <= haystack_len; ++i) {
-        size_t j = 0;
-        while (j < needle_len && tolower((unsigned char)haystack[i + j]) == tolower((unsigned char)needle[j])) j++;
-        if (j == needle_len) return true;
-    }
-    return false;
-}
-
-/* Rebuilds `order` (indices into `choices`) to only the entries whose label
- * contains `query` as a case-insensitive substring (an empty query matches
- * everything, so `order` comes back as an identity mapping). Returns the new
- * count. */
-static int dialog__gui_choice_filter(
-    const bruce_dialog_choice_t *choices, size_t choice_count, const char *query, int *order
-) {
-    int count = 0;
-    for (size_t i = 0; i < choice_count; ++i) {
-        if (dialog__contains_ci(choices[i].label, query)) order[count++] = (int)i;
-    }
-    return count;
-}
-
-/* Live-filtering choice list behind dialog__choice_search_ex()/_launcher()
- * (core_sdk/dialog.h) -- the search box, list, scrolling and marquee-scroll
- * text a caller like bruce_launcher's command palette gets by reusing
- * dialog__gui_choice_draw_list(), the same row renderer dialog__gui_choice()
- * draws a plain list with, rather than a hand-rolled lookalike. `query` is a
- * caller-owned in/out buffer: it may come in pre-seeded (e.g. with the
- * keypress that opened the search) and is left holding whatever the user
- * last typed when this returns. `out_selected` is always an index into the
- * original, unfiltered `choices`. */
-bruce_result_t dialog__gui_choice_search(
-    const char *title, const char *prompt, const bruce_dialog_choice_t *choices, size_t choice_count,
-    char *query, size_t query_capacity, size_t *out_selected, const bruce_dialog_render_params_t *render_params
-) {
-    if (choices == NULL || choice_count == 0 || query == NULL || query_capacity == 0 || out_selected == NULL) {
-        return BRUCE_ERR_INVALID_ARGUMENT;
-    }
-    query[query_capacity - 1] = '\0';
-    size_t query_len = strlen(query);
-
-    bool render_launcher = render_params != NULL && render_params->render_launcher && s_window_renderer_set;
-    int w = display__width();
-    int h = display__height();
-    int left = render_launcher ? s_window_renderer.padding_left
-                               : (render_params != NULL ? render_params->padding_left : 0);
-    int top = render_launcher ? s_window_renderer.padding_top
-                              : (render_params != NULL ? render_params->padding_top : 0);
-    int right = w - (render_launcher ? s_window_renderer.padding_right
-                                     : (render_params != NULL ? render_params->padding_right : 0));
-    int bottom = h - (render_launcher ? s_window_renderer.padding_bottom
-                                      : (render_params != NULL ? render_params->padding_bottom : 0));
-    bool render_borders = !render_launcher && (render_params == NULL || render_params->render_borders);
-    bool render_window = render_borders && render_params != NULL &&
-                         (render_params->padding_top > 0 || render_params->padding_right > 0 ||
-                          render_params->padding_bottom > 0 || render_params->padding_left > 0);
-    int viewport_w = right - left;
-    int viewport_h = bottom - top;
-    int text_size = render_params != NULL && render_params->text_size > 0 ? render_params->text_size
-                    : render_launcher && s_window_renderer.text_size > 0  ? s_window_renderer.text_size
-                    : render_launcher                                     ? 1
-                                                                          : dialog__default_list_text_size();
-
-    uint16_t pri, sec, bg, surface, text, text_muted, border, success, warning, error;
-    dialog__get_colors(&pri, &sec, &bg, &surface, &text, &text_muted, &border, &success, &warning, &error);
-    (void)success;
-    (void)warning;
-    (void)error;
-    bruce_display_color_t background_color =
-        render_launcher ? bg : (render_params != NULL ? render_params->background_color : bg);
-    bruce_display_color_t text_color =
-        render_launcher ? pri : (render_params != NULL ? render_params->text_color : pri);
-    uint32_t refresh_interval_ms = render_launcher         ? s_window_renderer.status_refresh_interval_ms
-                                   : render_params != NULL ? render_params->refresh_interval_ms
-                                                           : 0u;
-
-    int content_left = left + (render_window ? DIALOG__WINDOW_INSET : 0);
-    int content_top = top + (render_window ? DIALOG__WINDOW_INSET : 0);
-    int content_w = viewport_w - (render_window ? 2 * DIALOG__WINDOW_INSET : 0);
-    int content_h = viewport_h - (render_window ? 2 * DIALOG__WINDOW_INSET : 0);
-    if (content_w <= 0 || content_h <= 0) { return BRUCE_ERR_INVALID_ARGUMENT; }
-
-    int row_h = DIALOG__CHAR_H * text_size + 2;
-    int title_h = render_window ? (title != NULL && title[0] != '\0' ? DIALOG__CHAR_H + 4 : 0)
-                  : render_borders || (title != NULL && title[0] != '\0') ? DIALOG__CHAR_H + 4
-                                                                          : 0;
-    int footer_h = render_window ? 0 : (render_borders ? DIALOG__CHAR_H + 4 : 0);
-    /* The query line always takes a row -- it's what this screen shows in
-     * place of dialog__gui_choice()'s static, optional message. */
-    int query_h = DIALOG__CHAR_H + 4;
-    int usable_h = content_h - title_h - query_h - footer_h;
-    if (usable_h < row_h) { return BRUCE_ERR_INVALID_ARGUMENT; }
-    int items_per_page = usable_h / row_h;
-
-    int *order = (int *)malloc(choice_count * sizeof(int));
-    if (order == NULL) { return BRUCE_ERR_NO_MEMORY; }
-    int filtered_count = dialog__gui_choice_filter(choices, choice_count, query, order);
-    int selected = 0;
-    int first_visible = 0;
-    bool redraw = true;
-    bool launcher_border_drawn = false;
-    uint64_t rendered_at = 0;
-    uint64_t selected_at = runtime__now();
-    bool selected_label_overflows = false;
-    bool wants_periodic_refresh = render_launcher && s_window_renderer.draw_status != NULL;
-    bruce_result_t final_result = BRUCE_OK;
-
-    /* Discard whatever's still queued -- typically the keypress that opened
-     * this search -- so it can't replay as a stray character or an
-     * unintended selection on the freshly drawn list; a caller seeds `query`
-     * itself with that keypress instead (see
-     * bruce_launcher__run_command_palette()). */
-    (void)input__flush();
-    for (;;) {
-        uint64_t now = runtime__now();
-        if (wants_periodic_refresh && refresh_interval_ms > 0 && now - rendered_at >= refresh_interval_ms) {
-            redraw = true;
-        }
-        if (selected_label_overflows && now - rendered_at >= DIALOG__MARQUEE_STEP_MS) redraw = true;
-
-        if (redraw) {
-            bruce_result_t frame_result = display__begin_frame();
-            if (frame_result != BRUCE_OK) {
-                final_result = frame_result == BRUCE_ERR_NOT_FOREGROUND ? BRUCE_ERR_CANCELLED : frame_result;
-                break;
-            }
-
-            if (filtered_count > 0) {
-                if (selected < first_visible) {
-                    first_visible = selected;
-                } else if (selected >= first_visible + items_per_page) {
-                    first_visible = selected - items_per_page + 1;
-                }
-            } else {
-                first_visible = 0;
-            }
-
-            if (render_launcher && !launcher_border_drawn) {
-                if (s_window_renderer.draw_border != NULL) {
-                    s_window_renderer.draw_border(s_window_renderer_context);
-                }
-                launcher_border_drawn = true;
-            }
-
-            if (render_window) {
-                display__fill_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS, surface);
-                display__draw_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS, border);
-            } else {
-                display__fill_rect(left, top, viewport_w, viewport_h, background_color);
-            }
-            bruce_display_color_t content_fill_color = render_window ? surface : background_color;
-
-            if (title_h > 0) {
-                bool title_on_pri_fill = render_borders && !render_window;
-                if (title_on_pri_fill) { display__fill_rect(left, top, viewport_w, title_h, pri); }
-                display__set_text_color(title_on_pri_fill ? config__high_contrast_text_on(pri) : text_color);
-                display__set_text_size(DIALOG__TEXT_SIZE);
-                display__set_text_bg_color(title_on_pri_fill ? pri : content_fill_color);
-                display__set_cursor(content_left + DIALOG__MARGIN, content_top + DIALOG__MARGIN);
-                display__print(title != NULL ? title : "");
-            }
-
-            display__set_text_color(text_color);
-            display__set_text_size(DIALOG__TEXT_SIZE);
-            display__set_text_bg_color(content_fill_color);
-            display__set_cursor(content_left + DIALOG__MARGIN, content_top + title_h + 1);
-            char query_line[96];
-            snprintf(query_line, sizeof(query_line), "%s%s_", prompt != NULL ? prompt : "Find: ", query);
-            display__print(query_line);
-
-            int list_y = content_top + title_h + query_h;
-            if (filtered_count == 0) {
-                display__set_text_color(text_muted);
-                display__set_text_bg_color(content_fill_color);
-                const char *empty_label = "No matches";
-                int text_w = (int)strlen(empty_label) * DIALOG__CHAR_W;
-                display__set_cursor(content_left + (content_w - text_w) / 2, list_y + usable_h / 2);
-                display__print(empty_label);
-            } else {
-                dialog__gui_choice_draw_list(
-                    choices, order, filtered_count, selected, first_visible, items_per_page, list_y, content_left,
-                    content_w, row_h, usable_h, text_size, background_color, text_color, border, now, selected_at,
-                    &selected_label_overflows
-                );
-            }
-
-            if (render_borders && !render_window) {
-                display__fill_rect(left, bottom - footer_h, viewport_w, footer_h, sec);
-            }
-            if (render_launcher && s_window_renderer.draw_status != NULL) {
-                s_window_renderer.draw_status(s_window_renderer_context);
-            }
-            frame_result = display__present();
-            if (frame_result != BRUCE_OK) {
-                final_result = frame_result == BRUCE_ERR_NOT_FOREGROUND ? BRUCE_ERR_CANCELLED : frame_result;
-                break;
-            }
-            rendered_at = runtime__now();
-            redraw = false;
-        }
-
-        bruce_input_event_t ev;
-        bruce_result_t input_result = input__read(&ev, 100);
-        if (input_result == BRUCE_ERR_NOT_FOREGROUND) {
-            free(order);
-            return BRUCE_ERR_CANCELLED;
-        }
-        if (input_result != BRUCE_OK || ev.action != BRUCE_INPUT_PRESS) { continue; }
 
         int previous_selected = selected;
         bool query_changed = false;
-        switch (ev.code) {
-            case BRUCE_INPUT_CODE_UP:
-            case BRUCE_INPUT_CODE_PREV:
-                if (filtered_count > 0) { selected = selected > 0 ? selected - 1 : filtered_count - 1; }
-                break;
-            case BRUCE_INPUT_CODE_DOWN:
-            case BRUCE_INPUT_CODE_NEXT:
-                if (filtered_count > 0) { selected = selected + 1 < filtered_count ? selected + 1 : 0; }
-                break;
-            case BRUCE_INPUT_CODE_SELECT:
-            case BRUCE_INPUT_CODE_BUTTON_A:
-                if (filtered_count == 0) { continue; }
-                *out_selected = (size_t)order[selected];
-                free(order);
-                return BRUCE_OK;
-            case '\r':
-                if (filtered_count == 0) { continue; }
-                *out_selected = (size_t)order[selected];
-                free(order);
-                return BRUCE_OK;
-            case BRUCE_INPUT_CODE_BACK:
-            case BRUCE_INPUT_CODE_BUTTON_B:
-                free(order);
-                return BRUCE_ERR_CANCELLED;
-            case '\b':
-            case 0x7f:
-            case BRUCE_INPUT_CODE_DELETE:
-                if (query_len > 0) {
-                    query[--query_len] = '\0';
-                    query_changed = true;
-                }
-                break;
-            default:
-                if (ev.type == BRUCE_INPUT_KEY && ev.code >= 0x20 && ev.code <= 0x7e &&
-                    query_len + 1 < query_capacity) {
-                    query[query_len++] = (char)ev.code;
-                    query[query_len] = '\0';
-                    query_changed = true;
-                }
-                break;
+        bool done = false;
+        bool printable = ev.type == BRUCE_INPUT_KEY && ev.code >= 0x20 && ev.code <= 0x7e;
+        /* Typing into a search: every printable key but the ones that move
+         * through the list (UP/DOWN) or leave it (BACK) share codes with. */
+        bool typed = search && printable && ev.code != BRUCE_INPUT_CODE_UP && ev.code != BRUCE_INPUT_CODE_DOWN &&
+                     ev.code != BRUCE_INPUT_CODE_BACK;
+        if (typed) {
+            if (query_len + 1 < o->query_size) {
+                o->query[query_len++] = (char)ev.code;
+                o->query[query_len] = '\0';
+                query_changed = true;
+            }
+        } else {
+            switch (ev.code) {
+                case BRUCE_INPUT_CODE_UP:
+                case BRUCE_INPUT_CODE_PREV:
+                    if (total == 0) break;
+                    if (grid && ev.code == BRUCE_INPUT_CODE_UP) {
+                        selected = dialog__grid_step(selected, -1, rows.cols, total);
+                    } else {
+                        selected = selected > 0 ? selected - 1 : total - 1;
+                    }
+                    break;
+                case BRUCE_INPUT_CODE_DOWN:
+                case BRUCE_INPUT_CODE_NEXT:
+                    if (total == 0) break;
+                    if (grid && ev.code == BRUCE_INPUT_CODE_DOWN) {
+                        selected = dialog__grid_step(selected, 1, rows.cols, total);
+                    } else {
+                        selected = selected + 1 < total ? selected + 1 : 0;
+                    }
+                    break;
+                case BRUCE_INPUT_CODE_LEFT:
+                    if (total == 0) break;
+                    if (grid) {
+                        selected = selected > 0 ? selected - 1 : total - 1;
+                    } else {
+                        selected = selected > rows.rows ? selected - rows.rows : 0; /* A page up. */
+                    }
+                    break;
+                case BRUCE_INPUT_CODE_RIGHT:
+                    if (total == 0) break;
+                    if (grid) {
+                        selected = selected + 1 < total ? selected + 1 : 0;
+                    } else {
+                        selected = selected + rows.rows < total ? selected + rows.rows : total - 1; /* A page down. */
+                    }
+                    break;
+                case BRUCE_INPUT_CODE_SELECT:
+                case BRUCE_INPUT_CODE_BUTTON_A:
+                    if (total == 0) break;
+                    if (o->long_press) {
+                        bool is_long_press = input__wait_long_press(&ev, DIALOG__LONG_PRESS_MS);
+                        if (o->out_long_press != NULL) { *o->out_long_press = is_long_press; }
+                    }
+                    done = true;
+                    break;
+                case '\r': done = total > 0; break;
+                case BRUCE_INPUT_CODE_BACK:
+                case BRUCE_INPUT_CODE_BUTTON_B:
+                    result = BRUCE_ERR_CANCELLED;
+                    done = true;
+                    break;
+                case '\b':
+                case 0x7f:
+                case BRUCE_INPUT_CODE_DELETE:
+                    if (search && query_len > 0) {
+                        o->query[--query_len] = '\0';
+                        query_changed = true;
+                    }
+                    break;
+                default:
+                    if (printable && o->out_key != NULL) {
+                        *o->out_key = ev.code;
+                        done = true;
+                    }
+                    break;
+            }
         }
+        if (done) break;
 
         if (query_changed) {
-            filtered_count = dialog__gui_choice_filter(choices, choice_count, query, order);
+            total = dialog__gui_choice_filter(choices, choice_count, o->query, order);
+            rows = dialog__choice_rows(
+                grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h
+            );
             selected = 0;
-            first_visible = 0;
+            first_row = 0;
             redraw = true;
             selected_at = runtime__now();
         } else if (selected != previous_selected) {
@@ -903,6 +889,8 @@ bruce_result_t dialog__gui_choice_search(
             selected_at = runtime__now();
         }
     }
+    /* Also on a cancel: the caller can redraw with the same choice highlighted. */
+    if (total > 0) *out_selected = (size_t)(order != NULL ? order[selected] : selected);
     free(order);
-    return final_result;
+    return result;
 }

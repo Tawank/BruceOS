@@ -221,16 +221,12 @@ int apps_app_main(int argc, char **argv) {
     choices[count].label = "Back";
     choices[count].value = "back";
 
-    /* render_launcher styles this like dialog__choice_launcher() did; the
-     * only change is opting into long_press_enabled so holding SELECT on a
-     * row offers apps__handle_long_press()'s "Add to main menu" instead of
-     * launching it (see bruce_dialog_render_params_t's doc comment in
-     * core_sdk/dialog.h). */
-    bruce_dialog_render_params_t list_params = {0};
-    list_params.render_launcher = true;
-    list_params.long_press_enabled = true;
+    /* Holding SELECT on a row offers apps__handle_long_press()'s "Add to
+     * main menu" instead of launching it. */
     bool long_press = false;
-    list_params.out_long_press = &long_press;
+    const bruce_dialog_options_t list_params = {
+        .style = BRUCE_DIALOG_STYLE_WINDOW, .long_press = true, .out_long_press = &long_press
+    };
 
     for (;;) {
         size_t selected = 0;

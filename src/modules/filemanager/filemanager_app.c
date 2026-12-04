@@ -111,7 +111,7 @@ static bool filemanager__has_extension(const char *name, const char *extension) 
            strcasecmp(name + name_length - extension_length, extension) == 0;
 }
 
-/* bruce_dialog_render_params_t.icon_for_path-shaped (core_sdk/dialog.h),
+/* bruce_dialog_options_t.icon_for_path-shaped (core_sdk/dialog.h),
  * wired into dialog__pick_file_ex() below in filemanager_pathicons__icon_
  * for_path()'s place. A configured "pathicons" override for the exact path
  * still wins first; failing that, an .elf/.wasm/.js file gets the icon its
@@ -204,12 +204,12 @@ int filemanager_app_main(int argc, char **argv) {
      * empty/stale. See filemanager_network.h. */
     filemanager_network__refresh();
 
-    bruce_dialog_render_params_t action_params = dialog__default_render_params(2);
+    bruce_dialog_options_t action_params = {.style = BRUCE_DIALOG_STYLE_FULLSCREEN};
     /* Lets a long press on a folder row return it below instead of
      * descending into it; out_long_press is left NULL since which entry
      * came back (probed via storage__list() further down) is all this loop
      * needs to know. */
-    action_params.long_press_enabled = true;
+    action_params.long_press = true;
     bool parent_entry = false;
     action_params.out_parent_entry = &parent_entry;
     /* Lets a configured "/config/filemanager.conf" "pathicons" entry (e.g.

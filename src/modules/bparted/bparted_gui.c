@@ -97,7 +97,7 @@ static bool bparted_gui__confirm(const char *title, const char *message, const c
         {.label = "Back",        .value = "back"   },
     };
     size_t selected = 1;
-    bruce_result_t result = dialog__choice_launcher(title, message, choices, 2, &selected);
+    bruce_result_t result = dialog__choice_ex(title, message, choices, 2, &selected, BRUCE_DIALOG_WINDOW);
     return result == BRUCE_OK && strcmp(choices[selected].value, "confirm") == 0;
 }
 
@@ -592,7 +592,7 @@ int bparted_gui__main(int argc, char **argv) {
 
         char title[sizeof(page.summary) + sizeof("Partitions - ")];
         snprintf(title, sizeof(title), "Partitions - %s", page.summary);
-        result = dialog__choice_launcher(title, NULL, page.choices, page.row_count, &selected);
+        result = dialog__choice_ex(title, NULL, page.choices, page.row_count, &selected, BRUCE_DIALOG_WINDOW);
         if (result != BRUCE_OK && result != BRUCE_ERR_CANCELLED) {
             bparted_gui__report("Partitions", result);
             return result;

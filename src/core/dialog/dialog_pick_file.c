@@ -20,18 +20,6 @@
 #include "core_sdk/runtime.h"
 #include "core_sdk/storage.h"
 
-#define DIALOG__CHAR_W 6
-#define DIALOG__CHAR_H 10
-#define DIALOG__TEXT_SIZE 1
-#define DIALOG__MARGIN 2
-/* Vertical breathing room dialog__gui_pick_file() requests (via
- * render_params->list_gap) between its title bar and the first list row -
- * without it, a selected first row's fill paints flush against the title
- * bar above it and the two visually merge into one block. Opt-in per
- * render_params, not a default in dialog__gui_choice(), so plain
- * dialog__choice()/_ex() callers keep their existing flush layout. */
-#define DIALOG__LIST_GAP 3
-
 static bool dialog__matches_extension_filter(const char *name, const char *extension_filter) {
     if (extension_filter == NULL || extension_filter[0] == '\0') { return true; }
     size_t name_len = strlen(name);
@@ -152,35 +140,6 @@ static void dialog__pick_file_format_usage(const char *path, char *out, size_t o
     snprintf(out, out_size, "%s %s/%s", label, used_text, total_text);
 }
 
-/* render_callback for the picker's own render_params: right-aligns the
- * usage summary (context = a `const char *` built by
- * dialog__pick_file_format_usage() above) into the bottom bar
- * dialog__gui_choice() just filled. Assumes the plain full-screen bordered
- * layout (the only one any current caller uses for the picker) - silently
- * draws nothing usable outside that when the text doesn't fit, rather than
- * fail the dialog. */
-static void dialog__pick_file_draw_footer_usage(void *context) {
-    const char *text = context;
-    if (text == NULL || text[0] == '\0') return;
-    uint16_t pri, sec, bg, surface, txt, text_muted, border, success, warning, error;
-    dialog__get_colors(&pri, &sec, &bg, &surface, &txt, &text_muted, &border, &success, &warning, &error);
-    (void)pri;
-    (void)bg;
-    (void)surface;
-    (void)text_muted;
-    (void)border;
-    (void)success;
-    (void)warning;
-    (void)error;
-    int footer_h = DIALOG__CHAR_H + 4;
-    display__set_text_color(txt);
-    display__set_text_size(DIALOG__TEXT_SIZE);
-    display__set_text_bg_color(sec);
-    display__draw_right_string(
-        text, display__width() - DIALOG__MARGIN, display__height() - footer_h + DIALOG__MARGIN
-    );
-}
-
 /* Every sizable buffer dialog__gui_pick_file() needs, bundled into one
  * heap allocation instead of individual locals. The picker is invoked from
  * whichever task called dialog__pick_file[_ex]() - the file manager, an IR
@@ -206,7 +165,7 @@ typedef struct {
 
 static bruce_result_t dialog__gui_pick_file_run(
     dialog__pick_file_workspace_t *ws, const char *initial_path, const char *extension_filter, char *out_path,
-    size_t out_path_size, const char *title, bruce_dialog_render_params_t *effective_params
+    size_t out_path_size, const char *title, bruce_dialog_options_t *effective_params
 ) {
     snprintf(
         ws->current_path,
@@ -246,12 +205,6 @@ static bruce_result_t dialog__gui_pick_file_run(
             }
             qsort(entries, count, sizeof(*entries), dialog__compare_file_picker_entries);
         }
-
-        int h = display__height();
-        int usable_h = h - (DIALOG__CHAR_H + 4) - (DIALOG__CHAR_H + 4);
-        int items_per_page = usable_h / (DIALOG__CHAR_H + 2);
-        if (items_per_page < 1) { items_per_page = 1; }
-        (void)items_per_page;
 
         bruce_dialog_choice_t *choices = memory__calloc(count + 1, sizeof(bruce_dialog_choice_t));
         char (*size_texts)[16] = memory__calloc(count + 1, sizeof(*size_texts));
@@ -346,12 +299,12 @@ static bruce_result_t dialog__gui_pick_file_run(
             snprintf(ws->bar_title, sizeof(ws->bar_title), "%s", ws->current_path);
         }
         dialog__pick_file_format_usage(ws->current_path, ws->usage_text, sizeof(ws->usage_text));
-        effective_params->render_callback_context = ws->usage_text;
+        effective_params->footer = ws->usage_text;
 
         bruce_result_t choice_result = dialog__gui_choice(
-            ws->bar_title, NULL, choices, (size_t)choice_count, &out_selected, effective_params, NULL
+            ws->bar_title, NULL, choices, (size_t)choice_count, &out_selected, effective_params
         );
-        effective_params->skip_initial_flush = false; /* one-shot: only meant for the call just made */
+        effective_params->keep_input = false; /* one-shot: only meant for the call just made */
 
         const char *picked = values[out_selected];
         /* Remembered so a spurious cancel from briefly losing foreground
@@ -374,7 +327,7 @@ static bruce_result_t dialog__gui_pick_file_run(
              * injected Back press for its "Esc" button) survives into that
              * redraw instead of being silently discarded. */
             if (display__await_redraw()) {
-                effective_params->skip_initial_flush = true;
+                effective_params->keep_input = true;
                 continue;
             }
             /* Genuine Back/Esc: step up a directory rather than exiting the
@@ -390,7 +343,7 @@ static bruce_result_t dialog__gui_pick_file_run(
         }
 
         if (strcmp(picked, "..") == 0) {
-            if (effective_params->long_press_enabled && effective_params->out_long_press != NULL &&
+            if (effective_params->long_press && effective_params->out_long_press != NULL &&
                 *effective_params->out_long_press) {
                 if (effective_params->out_parent_entry != NULL) {
                     *effective_params->out_parent_entry = true;
@@ -440,7 +393,7 @@ static bruce_result_t dialog__gui_pick_file_run(
         /* A long press on a directory row returns it, the same way a plain
          * press on a file does, instead of descending into it - see
          * dialog__pick_file_ex()'s doc comment. */
-        if (effective_params->long_press_enabled && effective_params->out_long_press != NULL &&
+        if (effective_params->long_press && effective_params->out_long_press != NULL &&
             *effective_params->out_long_press) {
             snprintf(out_path, out_path_size, "%s", ws->next_path);
             memory__free(entries);
@@ -455,31 +408,28 @@ static bruce_result_t dialog__gui_pick_file_run(
 
 bruce_result_t dialog__gui_pick_file(
     const char *initial_path, const char *extension_filter, char *out_path, size_t out_path_size,
-    const char *title, const bruce_dialog_render_params_t *render_params
+    const char *title, const bruce_dialog_options_t *options
 ) {
-    /* Own the render_callback slot for the bottom-bar usage summary (see
-     * dialog__pick_file_draw_footer_usage()); everything else in
-     * `render_params` (padding, colors, text size, ...) passes through
-     * unchanged, defaulting the same way a NULL render_params would. Also
-     * own list_gap: only the picker's own listing wants breathing room
-     * below its title bar, not every dialog__choice()/_ex() caller. */
-    bruce_dialog_render_params_t effective_params =
-        render_params != NULL ? *render_params : dialog__default_render_params(0);
-    effective_params.render_callback = dialog__pick_file_draw_footer_usage;
-    effective_params.list_gap = DIALOG__LIST_GAP;
+    /* Full screen unless the caller asked for the system window; the
+     * footer shows the volume's used and total space. */
+    bruce_dialog_options_t effective_params = options != NULL ? *options : (bruce_dialog_options_t){0};
+    if (effective_params.style != BRUCE_DIALOG_STYLE_WINDOW) effective_params.style = BRUCE_DIALOG_STYLE_FULLSCREEN;
+    effective_params.layout = BRUCE_DIALOG_LAYOUT_LIST;
+    effective_params.query = NULL;
+    effective_params.poll = NULL;
+    effective_params.out_key = NULL;
 
-    /* Also own out_long_press: dialog__gui_pick_file_run() needs to read it
+    /* Own out_long_press: dialog__gui_pick_file_run() needs to read it
      * after every dialog__gui_choice() call to decide whether a long press
      * on a directory should stop the picker there instead of descending, so
      * it must always get a non-NULL slot to write into even when the
-     * original caller passed NULL (wanting long_press_enabled's folder
-     * behavior without caring which press kind produced the result). The
-     * caller's own slot, if any, is filled in from it below. */
+     * original caller passed NULL. The caller's own slot, if any, is filled
+     * in from it below. */
     bool *caller_out_long_press = effective_params.out_long_press;
     bool *caller_out_parent_entry = effective_params.out_parent_entry;
     bool picker_long_press = false;
     bool picker_parent_entry = false;
-    if (effective_params.long_press_enabled) {
+    if (effective_params.long_press) {
         effective_params.out_long_press = &picker_long_press;
         effective_params.out_parent_entry = &picker_parent_entry;
     }

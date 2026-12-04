@@ -99,7 +99,7 @@ static bruce_result_t bruce_launcher_config__pick_layout(bruce_launcher_layout_t
         choices[i] = (bruce_dialog_choice_t){.label = LAYOUT_LABELS[i], .value = LAYOUT_NAMES[i]};
     }
     size_t selected = (size_t)current;
-    bruce_result_t result = dialog__choice_launcher("Layout", NULL, choices, 3, &selected);
+    bruce_result_t result = dialog__choice_ex("Layout", NULL, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK) return BRUCE_OK;
     return bruce_launcher_config__set_layout((bruce_launcher_layout_t)selected);
 }
@@ -110,7 +110,7 @@ static bruce_result_t bruce_launcher_config__pick_carousel_labels(bruce_launcher
         choices[i] = (bruce_dialog_choice_t){.label = LABEL_MODE_LABELS[i], .value = LABEL_MODE_NAMES[i]};
     }
     size_t selected = (size_t)current;
-    bruce_result_t result = dialog__choice_launcher("Carousel Labels", NULL, choices, 3, &selected);
+    bruce_result_t result = dialog__choice_ex("Carousel Labels", NULL, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK) return BRUCE_OK;
     return bruce_launcher_config__set_carousel_labels((bruce_launcher_label_mode_t)selected);
 }
@@ -124,7 +124,7 @@ static bruce_result_t bruce_launcher_config__pick_grid_columns(int current) {
         choices[i] = (bruce_dialog_choice_t){.label = labels[i], .value = labels[i]};
         if (values[i] == current) selected = i;
     }
-    bruce_result_t result = dialog__choice_launcher("Grid Columns", NULL, choices, 6, &selected);
+    bruce_result_t result = dialog__choice_ex("Grid Columns", NULL, choices, 6, &selected, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK) return BRUCE_OK;
     return bruce_launcher_config__set_grid_columns(values[selected]);
 }
@@ -135,7 +135,7 @@ static bruce_result_t bruce_launcher_config__pick_grid_labels(bool current) {
         {.label = "Off", .value = "off"},
     };
     size_t selected = current ? 0 : 1;
-    bruce_result_t result = dialog__choice_launcher("Grid Labels", NULL, choices, 2, &selected);
+    bruce_result_t result = dialog__choice_ex("Grid Labels", NULL, choices, 2, &selected, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK) return BRUCE_OK;
     return bruce_launcher_config__set_grid_labels(selected == 0);
 }
@@ -172,7 +172,7 @@ static int bruce_launcher_config__gui(void) {
         choices[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
 
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("Launcher Layout", NULL, choices, count, &selected);
+        bruce_result_t result = dialog__choice_ex("Launcher Layout", NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW);
         bool back = result == BRUCE_ERR_CANCELLED ||
                     (result == BRUCE_OK && strcmp(choices[selected].value, "back") == 0);
         if (back) return BRUCE_OK;

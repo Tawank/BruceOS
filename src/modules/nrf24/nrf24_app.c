@@ -111,7 +111,7 @@ static int nrf24_app__gui(void) {
     };
     for (;;) {
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("NRF24", NULL, choices, 4, &selected);
+        bruce_result_t result = dialog__choice_ex("NRF24", NULL, choices, 4, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED) return 0;
         if (result != BRUCE_OK) return result;
         const char *action = choices[selected].value;

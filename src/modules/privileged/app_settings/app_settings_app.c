@@ -361,7 +361,7 @@ static bool app_settings__confirm(const char *title, const char *message, const 
     app_settings__set_choice(&choices[0], "Cancel", "cancel", NULL);
     app_settings__set_choice(&choices[1], action, "ok", NULL);
     size_t selected = 0;
-    return dialog__choice_launcher(title, message, choices, 2, &selected) == BRUCE_OK && selected == 1;
+    return dialog__choice_ex(title, message, choices, 2, &selected, BRUCE_DIALOG_WINDOW) == BRUCE_OK && selected == 1;
 }
 
 static void app_settings__show_result(bruce_result_t result, const char *done) {
@@ -403,7 +403,7 @@ static void app_settings__gui_app(const char *app) {
         app_settings__set_choice(&choices[count++], "Back", "back", NULL);
 
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher(app, NULL, choices, count, &selected);
+        bruce_result_t result = dialog__choice_ex(app, NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW);
         if (result != BRUCE_OK || strcmp(choices[selected].value, "back") == 0) return;
         const char *value = choices[selected].value;
 
@@ -455,7 +455,7 @@ static int app_settings__gui(void) {
         app_settings__set_choice(&choices[count++], "Back", "back", NULL);
 
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher(APP_SETTINGS__TITLE, NULL, choices, count, &selected);
+        bruce_result_t result = dialog__choice_ex(APP_SETTINGS__TITLE, NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED ||
             (result == BRUCE_OK && strcmp(choices[selected].value, "back") == 0)) {
             return BRUCE_OK;

@@ -24,8 +24,8 @@
  * GUI (and, automatically, terminal - see core_sdk/dialog.h's module doc
  * comment: rendering is chosen from this process's own launch context, not
  * decided here) browser for a ".zip"/".tar.gz"/".tgz" archive, in the same
- * "look of the filemanager" as filemanager_app.c: full-bleed
- * dialog__choice_ex() listings styled with dialog__default_render_params(),
+ * "look of the filemanager" as filemanager_app.c: full-screen
+ * dialog__choice_ex() listings,
  * a synthetic "[..]" row to step back out, and long-press for a directory's
  * own action menu instead of descending into it - filemanager_app.c can't
  * be reused directly for this (dialog__pick_file_ex() is storage__list()-
@@ -118,7 +118,7 @@ typedef struct {
  * the whole load on its one tick; what's actually on screen the whole time
  * is the dialog__message_show() the caller already drew before starting
  * this, unchanged from before - this only swaps the "block right after
- * showing it" mechanism for the same dialog__choice_poll_launcher() shape
+ * showing it" mechanism for the same polling dialog__choice_ex() shape
  * wifi/bluetooth scanning uses. */
 static bruce_result_t archive_app__poll_load(void *context, bool *out_complete) {
     archive_app__load_poll_t *load = context;
@@ -284,26 +284,6 @@ static void archive_app__format_usage(
     snprintf(
         out, out_size, "uncompressed %s   %s %s", uncompressed_text, zip ? "zip" : "tar.gz", archive_size_text
     );
-}
-
-/* render_callback for the browsing loop's dialog__choice_ex() below: draws
- * `context` (built by archive_app__format_usage() above) right-aligned into
- * the bottom bar dialog__gui_choice() already fills sec-colored for a
- * full-bleed listing - the same spot/size dialog__pick_file_draw_footer_usage()
- * (core/dialog/dialog.c) draws a plain filesystem browse's free/used figure
- * into, just reached through the public display__/config__ API since this is
- * a module, not core. */
-static void archive_app__draw_footer_usage(void *context) {
-    const char *text = context;
-    if (text == NULL || text[0] == '\0') return;
-    int16_t char_w = 0, char_h = 0;
-    if (display__get_font_metrics(&char_w, &char_h) != BRUCE_OK || char_h <= 0) char_h = 10;
-    (void)char_w;
-    int footer_h = char_h + 4;
-    (void)display__set_text_color(config__get_color_text());
-    (void)display__set_text_size(1);
-    (void)display__set_text_bg_color(config__get_color_secondary());
-    (void)display__draw_right_string(text, display__width() - 2, display__height() - footer_h + 2);
 }
 
 static void archive_app__show_error(const char *action, bruce_result_t result) {
@@ -582,9 +562,15 @@ int archive_app_main(int argc, char **argv) {
         };
         size_t selected = 0;
         bool complete = false;
-        result = dialog__choice_poll_launcher(
-            "Archive", NULL, choices, sizeof(choices) / sizeof(choices[0]), 1000, archive_app__poll_load, &load,
-            NULL, &selected, &complete
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW,
+            .poll = archive_app__poll_load,
+            .poll_context = &load,
+            .poll_interval_ms = 1000,
+            .out_poll_complete = &complete,
+        };
+        result = dialog__choice_ex(
+            "Archive", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected, &options
         );
         if (result == BRUCE_OK) result = load.result;
     } else {
@@ -638,15 +624,16 @@ int archive_app_main(int argc, char **argv) {
         char bar_title[BRUCE_STORAGE_PATH_MAX + ARCHIVE_APP_PATH_MAX + 4];
         snprintf(bar_title, sizeof(bar_title), "%s - /%s", basename, prefix);
 
-        bruce_dialog_render_params_t render_params = dialog__default_render_params(2);
-        render_params.long_press_enabled = true;
         bool long_press = false;
-        render_params.out_long_press = &long_press;
-        render_params.render_callback = archive_app__draw_footer_usage;
-        render_params.render_callback_context = usage_text;
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_FULLSCREEN,
+            .footer = usage_text,
+            .long_press = true,
+            .out_long_press = &long_press,
+        };
 
         size_t selected = 0;
-        result = dialog__choice_ex(bar_title, NULL, choices, row_count, &selected, &render_params);
+        result = dialog__choice_ex(bar_title, NULL, choices, row_count, &selected, &options);
         memory__free(choices);
         memory__free(right_texts);
 

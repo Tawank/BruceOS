@@ -259,17 +259,16 @@ static int wifi_app__gui_scan(wifi__network_t *networks, size_t capacity) {
     for (;;) {
         size_t selected = 0;
         bool complete = false;
-        bruce_result_t dialog_result = dialog__choice_poll_launcher(
-            "WiFi Scanning...",
-            NULL,
-            choices,
-            sizeof(choices) / sizeof(choices[0]),
-            WIFI_APP_GUI_SCAN_POLL_INTERVAL_MS,
-            wifi_app_gui__poll_scan,
-            &scan,
-            wifi_app_gui__cancel_scan,
-            &selected,
-            &complete
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW,
+            .poll = wifi_app_gui__poll_scan,
+            .poll_context = &scan,
+            .poll_interval_ms = WIFI_APP_GUI_SCAN_POLL_INTERVAL_MS,
+            .poll_cleanup = wifi_app_gui__cancel_scan,
+            .out_poll_complete = &complete,
+        };
+        bruce_result_t dialog_result = dialog__choice_ex(
+            "WiFi Scanning...", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected, &options
         );
         if (dialog_result == BRUCE_ERR_CANCELLED && scan.active && display__await_redraw()) {
             (void)input__flush();
@@ -336,7 +335,7 @@ static int wifi_app__gui(void) {
         size_t selected = 0;
         bruce_result_t result;
         do {
-            result = dialog__choice_launcher(subtitle, NULL, choices, back_index + 1, &selected);
+            result = dialog__choice_ex(subtitle, NULL, choices, back_index + 1, &selected, BRUCE_DIALOG_WINDOW);
         } while (result == BRUCE_ERR_CANCELLED && display__await_redraw());
         if (result == BRUCE_ERR_CANCELLED) return 0;
         if (result != BRUCE_OK) return -1;

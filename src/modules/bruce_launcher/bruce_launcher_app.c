@@ -31,9 +31,6 @@
 #define BRUCE_LAUNCHER_SLIDE_DURATION_MS 160
 #define BRUCE_LAUNCHER_EASING_SCALE 1000
 #define BRUCE_LAUNCHER_STATUS_REFRESH_MS 1000
-#define BRUCE_LAUNCHER_SWIPE_PX 30
-/* How long a tapped entry stays highlighted before it opens. */
-#define BRUCE_LAUNCHER_TAP_FLASH_MS 50
 #define BRUCE_LAUNCHER_STATUS_TEXT_Y 11
 #define BRUCE_LAUNCHER_STATUS_CORNER_INSET 6
 #define BRUCE_LAUNCHER_BACKGROUND_WAIT_MS 1000
@@ -228,9 +225,9 @@ static void bruce_launcher__draw_main_border(const bruce_launcher_theme_t *theme
     );
 }
 
-/* Window-chrome renderer registered with Core's dialog layer (see
- * dialog__set_window_renderer()), so any foreground GUI process can request
- * the same bordered look via dialog__choice()'s window_chrome flag. */
+/* The system window, registered with Core's dialog layer (see
+ * dialog__set_window_renderer()), so any foreground GUI process gets the
+ * same border and status bar with BRUCE_DIALOG_STYLE_WINDOW. */
 static void bruce_launcher__window_draw_border(void *context) {
     (void)context;
     bruce_launcher_theme_t theme;
@@ -342,8 +339,7 @@ static void bruce_launcher__draw_label_left(
 /* Thin vertical scrollbar: a track from (x, y) down `h` px, with a thumb
  * sized to the visible fraction of `total` rows/cells and positioned at
  * `window_start`'s fraction of the scrollable range. No-ops when everything
- * already fits (total <= visible). Shared by the grid and list layouts, the
- * two layouts that page through more entries than fit on screen at once. */
+ * already fits (total <= visible). */
 static void bruce_launcher__draw_scrollbar(
     int x, int y, int h, int window_start, int visible, int total, const bruce_launcher_theme_t *theme
 ) {
@@ -359,8 +355,7 @@ static void bruce_launcher__draw_scrollbar(
 }
 
 /* Scrolls `*window_start` by the minimum amount needed to keep `index`
- * (a row, in either the grid's row units or the list's one-row-per-entry
- * units) inside the `visible`-row window, instead of recomputing a
+ * (a row of the list) inside the `visible`-row window, instead of recomputing a
  * "recentered" window from scratch every frame. Recomputing fresh each call
  * -- window_start = index - visible/2 -- collapses to a *constant* offset
  * for every index that isn't near either end of the list (window_start
@@ -517,128 +512,6 @@ static void bruce_launcher__draw_root_menu_list(
     }
 }
 
-/* Grid page dimensions: the configured column count (clamped to the entry
- * count) if set, otherwise a default of 4 -- wide enough to use the screen
- * without cramming cells. Row count is picked from display height so each
- * cell stays a comfortable, consistent size (2 rows on a short screen, 3 on
- * a taller one) instead of shrinking to force every entry onto one screen;
- * an entry_count too big for one page scrolls instead (see
- * bruce_launcher__draw_root_menu_grid). */
-static void bruce_launcher__grid_dimensions(int entry_count, int configured, int *out_cols, int *out_rows) {
-    int cols = configured > 0 ? configured : 4;
-    if (cols > entry_count) cols = entry_count;
-    if (cols < 1) cols = 1;
-
-    int rows = display__height() >= 220 ? 3 : 2;
-    int needed_rows = (entry_count + cols - 1) / cols;
-    if (rows > needed_rows) rows = needed_rows;
-    if (rows < 1) rows = 1;
-
-    *out_cols = cols;
-    *out_rows = rows;
-}
-
-typedef struct {
-    int left, top, cols, rows, total_rows, cell_w, cell_h, content_h;
-} bruce_launcher_grid_t;
-
-/* Cell geometry, shared by drawing and touch hit-testing. */
-static bruce_launcher_grid_t bruce_launcher__grid(int count, const bruce_launcher_render_config_t *render) {
-    bruce_launcher_grid_t g = {.left = BRUCE_LAUNCHER_BORDER_PAD + 2, .top = BRUCE_LAUNCHER_STATUS_H + 4};
-    bruce_launcher__grid_dimensions(count, render->grid_columns, &g.cols, &g.rows);
-    g.total_rows = (g.cols + count - 1) / g.cols;
-    int scrollbar_w = g.total_rows > g.rows ? 10 : 0;
-    g.content_h = display__height() - BRUCE_LAUNCHER_BORDER_PAD - 2 - g.top;
-    g.cell_w = (display__width() - 2 * BRUCE_LAUNCHER_BORDER_PAD - 2 - scrollbar_w) / g.cols;
-    g.cell_h = g.content_h / (g.rows > 0 ? g.rows : 1);
-    return g;
-}
-
-/* Entry index under a tap, or -1. */
-static int bruce_launcher__grid_hit(
-    int count, const bruce_launcher_render_config_t *render, int scroll_state, int x, int y
-) {
-    bruce_launcher_grid_t g = bruce_launcher__grid(count, render);
-    if (x < g.left || y < g.top || g.cell_w <= 0 || g.cell_h <= 0) return -1;
-    int col = (x - g.left) / g.cell_w;
-    int row = (y - g.top) / g.cell_h;
-    if (col >= g.cols || row >= g.rows) return -1;
-    int index = (scroll_state + row) * g.cols + col;
-    return index < count ? index : -1;
-}
-
-/* On touch screens the grid hides its selection until a navigation key is
- * used, and hides it again on the next tap. */
-static bool s_show_selection;
-
-static void bruce_launcher__draw_root_menu_grid(
-    const bruce_launcher_menu_t *menu, int selected, const bruce_launcher_theme_t *theme,
-    const bruce_launcher_render_config_t *render, int *scroll_state
-) {
-    int w = display__width();
-    int h = display__height();
-    int count = menu->entry_count;
-    bruce_launcher_grid_t g = bruce_launcher__grid(count, render);
-    int top = g.top, cols = g.cols, rows = g.rows, total_rows = g.total_rows;
-    int cell_w = g.cell_w, cell_h = g.cell_h, content_h = g.content_h;
-    bool scrollable = total_rows > rows;
-
-    int selected_row = selected / cols;
-    bruce_launcher__scroll_follow(selected_row, rows, total_rows, scroll_state);
-    int window_start_row = *scroll_state;
-
-    int icon_size = cell_w < cell_h ? cell_w : cell_h;
-    icon_size = icon_size * 2 / 5;
-    if (icon_size > 40) icon_size = 40;
-    if (icon_size < 16) icon_size = 16;
-
-    const bruce_launcher_entry_t *entries = bruce_launcher__menu_entries(menu);
-    for (int r = 0; r < rows; ++r) {
-        int row_index = window_start_row + r;
-        for (int col = 0; col < cols; ++col) {
-            int i = row_index * cols + col;
-            if (i >= count) continue;
-            int cell_x = g.left + col * cell_w;
-            int cell_y = top + r * cell_h;
-            int cx = cell_x + cell_w / 2;
-            bool is_selected = i == selected && s_show_selection;
-
-            /* The selection card covers the whole cell -- icon and label
-             * together -- so "selected" visibly includes the text, not just
-             * a box drawn around the icon above it. */
-            if (is_selected) {
-                display__fill_round_rect(
-                    (int16_t)(cell_x + 2), (int16_t)(cell_y + 2), (int16_t)(cell_w - 4),
-                    (int16_t)(cell_h - 4), 5, theme->pri
-                );
-            }
-            uint16_t fg = is_selected ? theme->bg : theme->pri;
-            int icon_y = cell_y + (render->grid_labels ? cell_h * 2 / 5 : cell_h / 2);
-            bruce_launcher__draw_entry_icon(&entries[i], cx, icon_y, icon_size, fg);
-
-            if (render->grid_labels) {
-                bruce_launcher__draw_label_fit(
-                    bruce_launcher__entry_label(&entries[i]), cx, icon_y + icon_size / 2 + 4,
-                    BRUCE_LAUNCHER_FONT_SMALL, cell_w - 8, fg, is_selected ? theme->pri : theme->bg
-                );
-            }
-        }
-    }
-
-    if (scrollable) {
-        bruce_launcher__draw_scrollbar(
-            w - BRUCE_LAUNCHER_BORDER_PAD - 6, top, content_h, window_start_row, rows, total_rows, theme
-        );
-    }
-
-    if (!render->grid_labels && count > 0) {
-        bruce_launcher__draw_centered_text(
-            bruce_launcher__entry_label(&entries[selected]), h - BRUCE_LAUNCHER_BORDER_PAD - 14,
-            BRUCE_LAUNCHER_FONT_SMALL, theme
-        );
-    }
-}
-
 /* Compact view: the selected entry's icon sized to the space left, neighbors beside it, label below. */
 static void bruce_launcher__draw_root_menu_compact(
     const bruce_launcher_menu_t *menu, int selected, const bruce_launcher_theme_t *theme
@@ -675,10 +548,10 @@ static void bruce_launcher__draw_root_menu_compact(
     );
 }
 
-/* Root-menu entry point: dispatches to whichever layout render.layout
- * selects (see bruce_launcher_config.h). Nested submenus never call this --
- * they always use Core's plain list dialog (dialog__choice_launcher),
- * regardless of the root's layout. */
+/* Root-menu entry point for the carousel and list layouts (see
+ * bruce_launcher_config.h); the grid is Core's grid dialog (see
+ * bruce_launcher__run_root_grid()). Nested submenus never call this --
+ * they always use Core's list dialog, regardless of the root's layout. */
 static void bruce_launcher__draw_root_menu(
     const bruce_launcher_menu_t *menu, int selected, const bruce_launcher_theme_t *theme,
     const bruce_launcher_render_config_t *render, int *scroll_state
@@ -701,9 +574,6 @@ static void bruce_launcher__draw_root_menu(
     }
 
     switch (render->layout) {
-        case BRUCE_LAUNCHER_LAYOUT_GRID:
-            bruce_launcher__draw_root_menu_grid(menu, selected, theme, render, scroll_state);
-            return;
         case BRUCE_LAUNCHER_LAYOUT_CAROUSEL_V:
             bruce_launcher__draw_root_menu_list(menu, selected, theme, render, scroll_state);
             return;
@@ -827,8 +697,8 @@ static int bruce_launcher__navigation_direction(int32_t code) {
  * press. The last frame (linear == EASING_SCALE) is drawn with the plain
  * static renderer instead of the transition one, at the settled index, so
  * it comes out pixel-identical to what a plain redraw of that selection
- * would show. (Only the horizontal carousel animates; the grid redraws
- * instantly and the vertical list has no icons to slide.) */
+ * would show. (Only the horizontal carousel animates; the vertical list
+ * has no icons to slide.) */
 static bruce_result_t bruce_launcher__animate_root_menu(
     const bruce_launcher_menu_t *menu, int from, int direction, int *selected, const bruce_launcher_theme_t *theme,
     const bruce_launcher_render_config_t *render, uint32_t *icon_revision
@@ -996,9 +866,9 @@ static int bruce_launcher__flatten_menu(
 /* Opens a live-filtering search over every command the launcher knows about,
  * seeded with `first_char` (the printable keypress that triggered it -- see
  * the root menu's input loop below). The search box, list, scrolling and
- * marquee-scrolling row text are all Core's dialog__choice_search_launcher()
- * (core/dialog/dialog_choice.c) -- the same reusable searchable choice list
- * any other app can call -- so the palette is just this screen's data:
+ * marquee-scrolling row text are all Core's dialog__choice_ex() search
+ * (bruce_dialog_options_t.query) -- the same searchable choice list any
+ * other app can use -- so the palette is just this screen's data:
  * flatten the tree, hand it over, act on whatever came back. Runs until the
  * user picks a command (launched exactly as SELECT on the root menu would)
  * or backs out; either way the caller's next frame repaints the root menu,
@@ -1034,10 +904,11 @@ static void bruce_launcher__run_command_palette(const bruce_launcher_menu_t *roo
 
     size_t selected = 0;
     bruce_result_t result;
+    const bruce_dialog_options_t options = {
+        .style = BRUCE_DIALOG_STYLE_WINDOW, .query = query, .query_size = sizeof(query), .query_prompt = "Find: "
+    };
     for (;;) {
-        result = dialog__choice_search_launcher(
-            NULL, "Find: ", choices, (size_t)item_count, query, sizeof(query), &selected
-        );
+        result = dialog__choice_ex(NULL, NULL, choices, (size_t)item_count, &selected, &options);
         if (result == BRUCE_ERR_CANCELLED && display__await_redraw()) {
             /* Foreground was lost (alt-tab, system_menu, ...) and has now
              * returned: reopen the search with whatever the user had already
@@ -1081,6 +952,95 @@ static bruce_launcher_launch_t bruce_launcher__take_launch_args(void) {
     return BRUCE_LAUNCHER_LAUNCH_CONFIG;
 }
 
+/* The root menu in the grid layout: Core's grid dialog inside the system
+ * window, so it draws, scrolls and takes taps exactly like every other
+ * grid. Returns false to leave the launcher (Back), true when the layout
+ * changed away from the grid. `*selected` carries the highlighted entry
+ * across, and back from, the other layouts. */
+static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu);
+
+static bool bruce_launcher__run_root_grid(
+    const bruce_launcher_menu_t *menu, bruce_launcher_render_config_t *render, int *selected
+) {
+    bruce_dialog_choice_t *choices =
+        (bruce_dialog_choice_t *)memory__calloc((size_t)menu->entry_count, sizeof(*choices));
+    if (choices == NULL) return false;
+    const bruce_launcher_entry_t *entries = bruce_launcher__menu_entries(menu);
+    size_t picked = *selected < menu->entry_count ? (size_t)*selected : 0;
+    bool keep_input = false;
+    bool keep_running = true;
+    for (;;) {
+        if (render->layout != BRUCE_LAUNCHER_LAYOUT_GRID) break;
+        if (display__width() <= 0 || display__height() <= 0) {
+            (void)runtime__delay(20);
+            continue;
+        }
+        /* Published only across the dialog call, as for the submenus. */
+        s_live_choices.choices = choices;
+        s_live_choices.entries = entries;
+        s_live_choices.count = menu->entry_count;
+        bruce_launcher__refresh_live_choices();
+        int32_t key = 0;
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW,
+            .layout = BRUCE_DIALOG_LAYOUT_GRID,
+            .grid_columns = render->grid_columns,
+            .grid_hide_labels = !render->grid_labels,
+            .out_key = &key,
+            .keep_input = keep_input,
+        };
+        bruce_result_t result =
+            dialog__choice_ex(NULL, NULL, choices, (size_t)menu->entry_count, &picked, &options);
+        keep_input = false;
+        s_live_choices.count = 0;
+        *selected = (int)picked;
+
+        /* A start that brings this back also cancels the dialog. */
+        if (bruce_launcher__take_launch_args() != BRUCE_LAUNCHER_LAUNCH_NONE) {
+            bruce_launcher_config__load(render);
+            continue;
+        }
+        if (result == BRUCE_ERR_CANCELLED) {
+            /* Shown in a preview tile: redraw every second so the header clock keeps ticking. */
+            bool tiled = process__is_background() && display__width() > 0;
+            bool redraw = tiled ? runtime__delay(BRUCE_LAUNCHER_STATUS_REFRESH_MS) == BRUCE_OK
+                                : display__await_redraw();
+            if (redraw) {
+                keep_input = true; /* See the submenus' same branch. */
+                continue;
+            }
+            keep_running = false;
+            break;
+        }
+        if (result == BRUCE_ERR_NOT_FOREGROUND) {
+            (void)runtime__sleep(BRUCE_LAUNCHER_BACKGROUND_WAIT_MS);
+            continue;
+        }
+        if (result != BRUCE_OK) continue;
+        if (key != 0) {
+            /* Typing starts the command palette, as from the other layouts. */
+            bruce_launcher__run_command_palette(menu, (char)key);
+            continue;
+        }
+
+        const bruce_launcher_entry_t *entry = &entries[picked];
+        if (entry->kind == BRUCE_LAUNCHER_ENTRY_BACK) {
+            keep_running = false;
+            break;
+        }
+        if (entry->kind == BRUCE_LAUNCHER_ENTRY_SUBMENU) {
+            (void)bruce_launcher__run_gui_menu(bruce_launcher__entry_submenu(menu, entry));
+            /* The settings may have run from inside it. */
+            bruce_launcher_config__load(render);
+        } else {
+            (void)bruce_launcher__run_entry(entry);
+        }
+        (void)input__flush();
+    }
+    memory__free(choices);
+    return keep_running;
+}
+
 static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
     bruce_launcher_theme_t theme;
     bruce_launcher__get_theme(&theme);
@@ -1108,7 +1068,7 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
          * of snapping back to row 0 every time; reset to 0 wherever `current`
          * itself actually changes. */
         size_t selected = 0;
-        bruce_dialog_render_params_t submenu_params = {.render_launcher = true};
+        bruce_dialog_options_t submenu_params = {.style = BRUCE_DIALOG_STYLE_WINDOW};
         for (;;) {
             if (bruce_launcher__take_launch_args() == BRUCE_LAUNCHER_LAUNCH_HOME) break;
             const bruce_launcher_entry_t *entries = bruce_launcher__menu_entries(current);
@@ -1126,10 +1086,10 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             s_live_choices.entries = entries;
             s_live_choices.count = current->entry_count;
             bruce_launcher__refresh_live_choices();
-            bruce_result_t result = dialog__choice_launcher_ex(
+            bruce_result_t result = dialog__choice_ex(
                 current->title, NULL, choices, (size_t)current->entry_count, &selected, &submenu_params
             );
-            submenu_params.skip_initial_flush = false; /* one-shot: only meant for the call just made */
+            submenu_params.keep_input = false; /* one-shot: only meant for the call just made */
             s_live_choices.count = 0;
             /* A start that brings this back also cancels the dialog. */
             bruce_launcher_launch_t launch = bruce_launcher__take_launch_args();
@@ -1143,14 +1103,14 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
                 if (redraw) {
                     /* Foreground was lost (alt-tab, system_menu, ...) and has
                      * now returned: redraw the same menu with the same row
-                     * still highlighted (dialog__choice_launcher_ex() reports
+                     * still highlighted (dialog__choice_ex() reports
                      * it back in `selected` even on this cancel) instead of
                      * stepping up a level, and skip the next call's usual
                      * flush so a follow-up key already queued (e.g. the
                      * system menu's injected Back press for its "Esc"
                      * button) survives into that redraw instead of being
                      * silently discarded. */
-                    submenu_params.skip_initial_flush = true;
+                    submenu_params.keep_input = true;
                     continue;
                 }
                 /* Esc/Back steps up one level, same as selecting the "Back"
@@ -1196,24 +1156,26 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
 
     bruce_launcher_render_config_t render;
     bruce_launcher_config__load(&render);
-    s_show_selection = !input__has_touch();
 
     int selected = 0;
     int last_drawn = -1;
     int last_width = -1;
     int last_height = -1;
-    /* Scroll-window state for the grid/list layouts, kept across frames so
+    /* Scroll-window state for the list layout, kept across frames so
      * bruce_launcher__scroll_follow() can nudge it rather than recompute it
      * from scratch every draw -- see that function's comment. */
     int scroll_state = 0;
     uint32_t icon_revision = UINT32_MAX;
     uint64_t status_drawn_at = 0;
-    int touch_x = -1, touch_y = -1;
-    bool tap_pending = false;
     for (;;) {
         if (bruce_launcher__take_launch_args() != BRUCE_LAUNCHER_LAUNCH_NONE) {
             bruce_launcher_config__load(&render);
             last_drawn = -1;
+        }
+        if (render.layout == BRUCE_LAUNCHER_LAYOUT_GRID && menu->entry_count > 0) {
+            if (!bruce_launcher__run_root_grid(menu, &render, &selected)) return 0;
+            last_drawn = -1;
+            continue;
         }
         int width = display__width();
         int height = display__height();
@@ -1261,19 +1223,7 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
         }
 
         bruce_input_event_t ev = {0};
-        bool tapped = tap_pending;
-        bruce_result_t result = BRUCE_OK;
-        if (tap_pending) {
-            /* The tapped entry was just drawn highlighted: open it now. */
-            tap_pending = false;
-            (void)runtime__delay(BRUCE_LAUNCHER_TAP_FLASH_MS);
-            s_show_selection = false;
-            ev.type = BRUCE_INPUT_BUTTON;
-            ev.action = BRUCE_INPUT_PRESS;
-            ev.code = BRUCE_INPUT_CODE_SELECT;
-        } else {
-            result = input__read(&ev, 100);
-        }
+        bruce_result_t result = input__read(&ev, 100);
         if (result == BRUCE_ERR_NOT_FOREGROUND) {
             /* Visible in a preview tile: keep looping so the status bar clock stays live. */
             (void)runtime__delay(100);
@@ -1282,48 +1232,7 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
         }
         if (result != BRUCE_OK) continue;
 
-        if (ev.type == BRUCE_INPUT_TOUCH) {
-            /* Grid only: the entry under a finger lights up while it is held,
-             * a tap opens it, a vertical swipe moves a page. */
-            if (render.layout != BRUCE_LAUNCHER_LAYOUT_GRID || menu->entry_count == 0) continue;
-            if (ev.action == BRUCE_INPUT_PRESS) {
-                touch_x = ev.x;
-                touch_y = ev.y;
-                int hit = bruce_launcher__grid_hit(menu->entry_count, &render, scroll_state, touch_x, touch_y);
-                if (hit >= 0) selected = hit;
-                s_show_selection = hit >= 0;
-                last_drawn = -1;
-                continue;
-            }
-            if (touch_x < 0) continue;
-            int dy = (int)ev.y - touch_y;
-            bool swipe = abs(dy) > BRUCE_LAUNCHER_SWIPE_PX;
-            if (swipe && s_show_selection) {
-                s_show_selection = false;
-                last_drawn = -1;
-            }
-            if (ev.action != BRUCE_INPUT_RELEASE) continue;
-            if (swipe) {
-                bruce_launcher_grid_t g = bruce_launcher__grid(menu->entry_count, &render);
-                selected += (dy < 0 ? 1 : -1) * g.cols * g.rows;
-                if (selected < 0) selected = 0;
-                if (selected >= menu->entry_count) selected = menu->entry_count - 1;
-                last_drawn = -1;
-            } else if (s_show_selection) {
-                tap_pending = true; /* Already highlighted: open it. */
-            }
-            touch_x = touch_y = -1;
-            continue;
-        }
         if (ev.action != BRUCE_INPUT_PRESS) continue;
-
-        if (render.layout == BRUCE_LAUNCHER_LAYOUT_GRID && !s_show_selection && !tapped &&
-            (bruce_launcher__navigation_direction(ev.code) != 0 || ev.code == BRUCE_INPUT_CODE_SELECT)) {
-            /* With the selection hidden, the first key press only reveals it. */
-            s_show_selection = true;
-            last_drawn = -1;
-            continue;
-        }
 
         switch (ev.code) {
             case BRUCE_INPUT_CODE_LEFT:
@@ -1333,42 +1242,6 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             case BRUCE_INPUT_CODE_DOWN:
             case BRUCE_INPUT_CODE_NEXT: {
                 if (menu->entry_count == 0) break;
-
-                if (render.layout == BRUCE_LAUNCHER_LAYOUT_GRID) {
-                    /* A real 2D layout: LEFT/RIGHT (and PREV/NEXT, the
-                     * generic two-button-hardware codes) step through flat
-                     * list order, wrapping from one row into the next same
-                     * as a plain list dialog would. UP/DOWN instead stay in
-                     * the current column and step by a full row, wrapping
-                     * the row index around the whole grid -- except that
-                     * only the last row can be short (row-major fill order
-                     * never leaves a gap before it), so a step that lands
-                     * past that row's own length settles on the last real
-                     * entry instead of an empty cell. */
-                    int count = menu->entry_count;
-                    int cols, unused_rows;
-                    bruce_launcher__grid_dimensions(count, render.grid_columns, &cols, &unused_rows);
-                    (void)unused_rows;
-                    switch (ev.code) {
-                        case BRUCE_INPUT_CODE_PREV:
-                        case BRUCE_INPUT_CODE_LEFT: selected = (selected + count - 1) % count; break;
-                        case BRUCE_INPUT_CODE_NEXT:
-                        case BRUCE_INPUT_CODE_RIGHT: selected = (selected + 1) % count; break;
-                        default: { /* UP / DOWN */
-                            int total_rows = (count + cols - 1) / cols;
-                            int row = selected / cols;
-                            int col = selected % cols;
-                            int delta = ev.code == BRUCE_INPUT_CODE_UP ? -1 : 1;
-                            int target_row = ((row + delta) % total_rows + total_rows) % total_rows;
-                            int row_start = target_row * cols;
-                            int row_len = count - row_start < cols ? count - row_start : cols;
-                            selected = col < row_len ? row_start + col : count - 1;
-                            break;
-                        }
-                    }
-                    last_drawn = -1;
-                    break;
-                }
 
                 /* The vertical list and the horizontal carousel both accept
                  * all six codes -- LEFT/UP and RIGHT/DOWN alike mean
@@ -1381,8 +1254,7 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
                 selected = bruce_launcher__wrap_index(selected + direction, menu->entry_count);
 
                 /* Only the horizontal carousel has icons worth sliding; the
-                 * vertical list just scrolls its window and redraws, same as
-                 * the grid does above. */
+                 * vertical list just scrolls its window and redraws. */
                 if (menu->entry_count > 1 && render.layout == BRUCE_LAUNCHER_LAYOUT_CAROUSEL_H) {
                     result = bruce_launcher__animate_root_menu(
                         menu, previous, direction, &selected, &theme, &render, &icon_revision

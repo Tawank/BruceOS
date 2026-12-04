@@ -148,7 +148,7 @@ static int webui_app__gui(void) {
             {.label = "Stop and exit",                          .value = "stop-exit"},
         };
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_launcher("WebUI", NULL, choices, 3, &selected);
+        bruce_result_t result = dialog__choice_ex("WebUI", NULL, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         if (strcmp(choices[selected].value, "exit") == 0) return BRUCE_OK;
@@ -171,7 +171,7 @@ static int webui_app__gui(void) {
         };
         size_t network = 0;
         result =
-            dialog__choice_launcher("Start WebUI", "Choose a network mode", network_choices, 3, &network);
+            dialog__choice_ex("Start WebUI", "Choose a network mode", network_choices, 3, &network, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED ||
             (result == BRUCE_OK && strcmp(network_choices[network].value, "cancel") == 0))
             continue;

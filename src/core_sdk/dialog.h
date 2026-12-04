@@ -28,86 +28,117 @@ typedef struct {
     const char *right_text; /* Optional short GUI/terminal status text. */
 } bruce_dialog_choice_t;
 
-/** Buffer size for an icon name, e.g. bruce_dialog_render_params_t.icon_for_path's out_icon. */
+/** Buffer size for an icon name, e.g. bruce_dialog_options_t.icon_for_path's out_icon. */
 #define BRUCE_DIALOG_ICON_NAME_MAX 32
 
-typedef void (*bruce_dialog_render_callback_t)(void *context);
-
 /**
- * @brief Performs one short, non-blocking unit of work for dialog__choice_poll().
+ * @brief Performs one short, non-blocking unit of work while a choice dialog is open.
  *
  * Set @p out_complete to true when the operation has finished. Returning an
  * error closes the dialog and returns that error to the caller.
  */
 typedef bruce_result_t (*bruce_dialog_poll_callback_t)(void *context, bool *out_complete);
 
-/** @brief Releases work started for dialog__choice_poll(). */
+/** @brief Releases work started for a polling choice dialog. */
 typedef void (*bruce_dialog_cleanup_callback_t)(void *context);
 
+/** How a GUI choice dialog sits on the screen. */
+typedef enum {
+    /* A panel over the screen. What dialog__choice() shows. */
+    BRUCE_DIALOG_STYLE_POPUP,
+    /* The whole screen, with a title bar on top and a footer bar below. */
+    BRUCE_DIALOG_STYLE_FULLSCREEN,
+    /* Inside the system window: the border and status bar (clock, battery,
+     * status icons) the shell registers with dialog__set_window_renderer(),
+     * so an app's menus look like the home screen's. Without a registered
+     * window, FULLSCREEN. */
+    BRUCE_DIALOG_STYLE_WINDOW,
+} bruce_dialog_style_t;
+
+/** How a GUI choice dialog arranges its choices. */
+typedef enum {
+    BRUCE_DIALOG_LAYOUT_LIST, /* One row per choice: icon, label, right_text. */
+    BRUCE_DIALOG_LAYOUT_GRID, /* Icon tiles with the label under each icon. */
+} bruce_dialog_layout_t;
+
+/**
+ * @brief Options for dialog__choice_ex() and dialog__pick_file_ex().
+ *
+ * Zero is the default for every field, so set only what you need:
+ *
+ *     bruce_dialog_options_t options = {.style = BRUCE_DIALOG_STYLE_WINDOW, .layout = BRUCE_DIALOG_LAYOUT_GRID};
+ *     dialog__choice_ex("Apps", NULL, choices, count, &selected, &options);
+ *
+ * Everything here is GUI only; a terminal dialog ignores it.
+ */
 typedef struct {
-    int padding_top;
-    int padding_right;
-    int padding_bottom;
-    int padding_left;
-    bool render_borders;
-    int text_size;
-    uint16_t background_color;
-    uint16_t text_color;
-    uint32_t refresh_interval_ms;
-    bruce_dialog_render_callback_t render_callback;
-    void *render_callback_context;
-    bool render_launcher;
-    /* Extra vertical space between the title/message block and the first
-     * list row, e.g. so a selected first row doesn't visually fuse with the
-     * title bar above it. 0 (the default) draws the list flush against
-     * them, matching every existing caller. */
-    int list_gap;
-    /* When true, a SELECT press held for at least DIALOG__LONG_PRESS_MS
-     * before release resolves as a long press instead of an immediate
-     * selection - dialog__choice_ex()/dialog__pick_file_ex() still return
-     * BRUCE_OK with the highlighted row in *out_selected either way, but
-     * report which one happened through `out_long_press` below. False (the
-     * default) keeps every existing caller returning the instant a SELECT
-     * press arrives, exactly as before this field existed. GUI only;
-     * ignored on a terminal/non-GUI dialog. */
-    bool long_press_enabled;
-    /* Set to true/false on every long_press_enabled selection, reporting
-     * whether it was a long press. May be NULL if the caller only set
-     * long_press_enabled to change dialog__pick_file_ex()'s folder
-     * behavior below without needing to know afterward which kind of
-     * press it was. Left untouched when long_press_enabled is false. */
+    bruce_dialog_style_t style;
+    bruce_dialog_layout_t layout;
+
+    /* GRID: columns; 0 picks 4. */
+    int grid_columns;
+    /* GRID: show only the selected choice's label, once, under the grid. */
+    bool grid_hide_labels;
+
+    /* FULLSCREEN: short text right-aligned in the footer bar, e.g. free space. */
+    const char *footer;
+
+    /* Search: when `query` is set, a query line replaces `message` and the
+     * choices are filtered, as the user types, to the ones whose label
+     * contains it (ignoring case). `query` is a caller-owned buffer of
+     * `query_size` bytes: pass it pre-filled to start filtered, and it holds
+     * what the user typed when the dialog returns. `query_prompt` is shown
+     * ahead of it (NULL: "Find: "). `*out_selected` is always an index into
+     * the unfiltered `choices`. */
+    char *query;
+    size_t query_size;
+    const char *query_prompt;
+
+    /* Long press: SELECT held for half a second, or a finger held on a
+     * choice, still returns BRUCE_OK with that choice, and sets
+     * `*out_long_press` (when set) to whether it was a long press.
+     * dialog__pick_file_ex(): a long press on a folder returns the folder
+     * instead of opening it, and one on the `[..]` row returns the folder
+     * being shown and sets `*out_parent_entry`. */
+    bool long_press;
     bool *out_long_press;
-    /* Set when the returned long-press selection was the synthetic `[..]`
-     * row rather than a real file or directory. The returned path is the
-     * directory that was being displayed. */
     bool *out_parent_entry;
-    /* Optional per-entry icon override for dialog__pick_file_ex()'s GUI
-     * listing. Called with each real row's full path (never the synthetic
-     * `[..]` row) before the picker's own default icon_name logic runs;
-     * fills `out_icon` (a BRUCE_DIALOG_ICON_NAME_MAX-byte buffer) and
-     * returns true to use it, or returns false to fall through to the
-     * default (a per-extension icon for a file, "folder" for a directory).
-     * Writing into a caller-owned buffer rather than returning a pointer
-     * keeps every listed row's icon independently valid for as long as the
-     * listing stays on screen, since the picker builds every row's choice
-     * entry before any of them are drawn. Ignored by every other
-     * dialog__* call. May be NULL. */
+
+    /* Polling: `poll` runs at once and then every `poll_interval_ms` while
+     * the dialog is open, and must not block. When it reports complete, the
+     * dialog returns BRUCE_OK with `*out_poll_complete` true; a choice
+     * returns BRUCE_OK with it false. `poll_cleanup`, when set, runs once
+     * after the dialog returns, e.g. to stop a scan the user backed out of.
+     * GUI only: a terminal dialog with `poll` set returns
+     * BRUCE_ERR_INVALID_ARGUMENT. */
+    bruce_dialog_poll_callback_t poll;
+    void *poll_context;
+    uint32_t poll_interval_ms;
+    bruce_dialog_cleanup_callback_t poll_cleanup;
+    bool *out_poll_complete;
+
+    /* When set, a printable key the dialog has no use for closes it:
+     * BRUCE_OK with the key in `*out_key` (0 when a choice was picked) and
+     * the highlighted choice in `*out_selected`, e.g. to start a search. */
+    int32_t *out_key;
+
+    /* Keeps keys already queued instead of dropping them before the first
+     * frame. Set it for one call that redraws the same dialog after the
+     * process got the screen back (see display__await_redraw()), so a key
+     * pressed meanwhile (e.g. the system menu's Back) still reaches it. */
+    bool keep_input;
+
+    /* dialog__pick_file_ex(): picks a row's icon instead of the default
+     * (a per-extension icon for a file, "folder" for a folder). Called with
+     * each real row's full path; writes the icon name into `out_icon` (a
+     * BRUCE_DIALOG_ICON_NAME_MAX-byte buffer) and returns true, or returns
+     * false for the default. */
     bool (*icon_for_path)(const char *path, bool is_directory, char *out_icon, size_t out_icon_size, void *context);
     void *icon_for_path_context;
-    /* Skips the flush of already-queued input this call normally performs
-     * before its first frame (see dialog__gui_choice()'s doc comment on why
-     * that flush exists). Set this for exactly one re-issued call of the
-     * *same* list after a caller detects it lost and regained foreground
-     * mid-dialog (see e.g. display__await_redraw()) and is
-     * redrawing rather than treating that as Back/Esc - otherwise a
-     * follow-up key that arrived during the interruption (e.g. the system
-     * menu's "Esc" button injecting a Back press once it backgrounds
-     * itself) is silently discarded before this redraw ever reads it. False
-     * (the default) keeps every existing caller flushing exactly as before
-     * this field existed; clear it again after the one call it was meant
-     * for so later, unrelated redraws keep flushing normally. */
-    bool skip_initial_flush;
-} bruce_dialog_render_params_t;
+} bruce_dialog_options_t;
+
+/** Options for a dialog inside the system window, e.g. `dialog__choice_ex(..., BRUCE_DIALOG_WINDOW)`. */
+#define BRUCE_DIALOG_WINDOW (&(const bruce_dialog_options_t){.style = BRUCE_DIALOG_STYLE_WINDOW})
 
 /**
  * @brief Shows a simple modal message dialog.
@@ -160,131 +191,20 @@ bruce_result_t dialog__choice(
 );
 
 /**
- * @brief Shows a GUI choice dialog while periodically polling caller-owned work.
+ * @brief dialog__choice() with options: style, grid layout, search, long press, polling.
  *
- * The poll callback runs immediately and then no more often than
- * @p poll_interval_ms. It must not block. When it sets @p out_complete true,
- * this function returns BRUCE_OK with @p out_poll_complete set true. A user
- * choice also returns BRUCE_OK, with @p out_poll_complete set false and
- * @p out_selected set to that choice. Back returns BRUCE_ERR_CANCELLED.
- *
- * This is GUI-only, except that the dialog test choice provider may supply a
- * choice. The cleanup callback, when present, runs exactly once after every
- * return path following argument validation.
- */
-bruce_result_t dialog__choice_poll(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    uint32_t poll_interval_ms, bruce_dialog_poll_callback_t poll_callback, void *poll_context,
-    bruce_dialog_cleanup_callback_t cleanup_callback, size_t *out_selected, bool *out_poll_complete
-);
-
-/**
- * @brief Like dialog__choice_poll(), styled for use from the launcher.
- */
-bruce_result_t dialog__choice_poll_launcher(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    uint32_t poll_interval_ms, bruce_dialog_poll_callback_t poll_callback, void *poll_context,
-    bruce_dialog_cleanup_callback_t cleanup_callback, size_t *out_selected, bool *out_poll_complete
-);
-
-/**
- * @brief Like dialog__choice(), styled for use from the launcher.
+ * See bruce_dialog_options_t. NULL options is dialog__choice().
  *
  * @param title Optional short title shown at the top of the dialog.
- * @param message Optional body text shown above the choice list.
- * @param choices Choices to list.
+ * @param message Optional body text shown above the choices.
+ * @param choices Choices to show.
  * @param choice_count Number of entries in choices.
- * @param out_selected Receives the index of the selected choice.
- */
-bruce_result_t dialog__choice_launcher(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    size_t *out_selected
-);
-
-/**
- * @brief Like dialog__choice_launcher(), but with caller-supplied render
- * styling (still forced to the launcher look regardless of what
- * `render_params->render_launcher` says) - e.g. so a launcher-styled screen
- * can set `skip_initial_flush` for one redraw. NULL behaves exactly like
- * dialog__choice_launcher().
- *
- * @param title Optional short title shown at the top of the dialog.
- * @param message Optional body text shown above the choice list.
- * @param choices Choices to list.
- * @param choice_count Number of entries in choices.
- * @param out_selected Receives the index of the selected choice.
- * @param render_params Extra render styling, or NULL for the standard launcher look.
- */
-bruce_result_t dialog__choice_launcher_ex(
-    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    size_t *out_selected, const bruce_dialog_render_params_t *render_params
-);
-
-/**
- * @brief Choice dialog with GUI render styling.
- *
- * `render_params` only affects GUI rendering. NULL uses the full display
- * with the standard title and footer bars. Padding limits the choice
- * viewport, and `render_borders=false` renders a plain size-1 title without
- * those bars. `text_size` and the colors style the choices; selected rows
- * invert the two colors. When `render_callback` is set, it runs inside each
- * active dialog frame after the choice viewport is drawn.
- * `refresh_interval_ms` requests periodic frames so caller-owned pixels
- * outside the viewport can update.
- *
- * @param title Optional short title shown at the top of the dialog.
- * @param message Optional body text shown above the choice list.
- * @param choices Choices to list.
- * @param choice_count Number of entries in choices.
- * @param out_selected Receives the index of the selected choice.
- * @param render_params GUI render styling, or NULL for the standard look.
+ * @param out_selected Receives the index of the selected (or last highlighted) choice.
+ * @param options Options, or NULL.
  */
 bruce_result_t dialog__choice_ex(
     const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    size_t *out_selected, const bruce_dialog_render_params_t *render_params
-);
-
-/**
- * @brief Like dialog__choice_ex(), but with a live-filtering search box.
- *
- * Below the title (if any), an editable query line is drawn in place of a
- * static message: printable keys append to it, Backspace/Delete remove from
- * its end, and the list below is live-filtered down to the choices whose
- * label contains the current query as a case-insensitive substring (an
- * empty query matches everything), re-selecting the first match whenever it
- * changes. UP/DOWN/SELECT/BACK still drive the list itself. `out_selected`
- * is always an index into the original, unfiltered `choices` -- not into
- * whatever subset happened to be showing when the user picked one.
- *
- * `query` is a caller-owned in/out buffer of `query_capacity` bytes: pass it
- * pre-seeded (e.g. with the keypress that opened the search) to start
- * already filtered, or empty to start showing everything. It's left holding
- * whatever the user last typed when this returns, BRUCE_OK or
- * BRUCE_ERR_CANCELLED alike.
- *
- * GUI only on GUI vs. terminal dispatch is unaffected: a non-GUI process
- * falls back to the plain numbered dialog__choice() list, `query` unused.
- *
- * @param title Optional short title shown at the top of the dialog.
- * @param prompt Optional label shown ahead of the query text, e.g. "Find: " (NULL uses that default).
- * @param choices Choices to search and list.
- * @param choice_count Number of entries in choices.
- * @param query In/out buffer holding the current query text.
- * @param query_capacity Size of `query` in bytes, including the nul terminator.
- * @param out_selected Receives the index (into `choices`) of the selected choice.
- * @param render_params GUI render styling, or NULL for the standard look.
- */
-bruce_result_t dialog__choice_search_ex(
-    const char *title, const char *prompt, const bruce_dialog_choice_t *choices, size_t choice_count, char *query,
-    size_t query_capacity, size_t *out_selected, const bruce_dialog_render_params_t *render_params
-);
-
-/**
- * @brief Like dialog__choice_search_ex(), styled for use from the launcher.
- */
-bruce_result_t dialog__choice_search_launcher(
-    const char *title, const char *prompt, const bruce_dialog_choice_t *choices, size_t choice_count, char *query,
-    size_t query_capacity, size_t *out_selected
+    size_t *out_selected, const bruce_dialog_options_t *options
 );
 
 /**
@@ -292,8 +212,7 @@ bruce_result_t dialog__choice_search_launcher(
  *
  * `title`, if non-NULL/non-empty, is shown in the GUI picker's top bar
  * ahead of the current directory, e.g. "NES - /" or "Filemanager - /roms"
- * (NULL/"" shows just the directory); the browsed directory no longer gets
- * its own subtitle line underneath. Ignored on non-GUI/terminal picks.
+ * (NULL/"" shows just the directory). Ignored on non-GUI/terminal picks.
  *
  * @param initial_path Directory the picker starts browsing from.
  * @param extension_filter Optional filter limiting which file extensions are shown.
@@ -307,55 +226,41 @@ bruce_result_t dialog__pick_file(
 );
 
 /**
- * @brief Like dialog__pick_file(), but with GUI render styling.
+ * @brief dialog__pick_file() with options.
  *
- * `render_params` additionally styles the GUI listing the same way it
- * styles dialog__choice() (NULL behaves exactly like dialog__pick_file())
- * - its `render_callback`/`render_callback_context` are reserved for the
- * picker's own use (it draws the current volume's name and used/total
- * space in the bottom bar) and are overridden if set. `icon_for_path`/
- * `icon_for_path_context`, if set, are consulted for every listed entry
- * before the picker's default icon choice - see their doc comment above.
- * Ignored on non-GUI/terminal picks.
- *
- * `render_params->long_press_enabled` additionally changes what a long
- * press on a *directory* row does: instead of descending into it, the
- * picker returns immediately with that directory's own path in `out_path`
- * (still BRUCE_OK, `*render_params->out_long_press` true) - the same way a
- * short press on a file returns that file's path - so a caller can offer
- * folder-level actions (rename/delete/info, ...) the way it already can
- * for a picked file. A short press on a directory still descends into it
- * exactly as before, long_press_enabled or not. A long press on the
- * synthetic `[..]` row returns the directory currently being displayed and
- * sets `*render_params->out_parent_entry`; a short press navigates upward,
- * or returns BRUCE_ERR_CANCELLED when used at root.
+ * Uses `style`, `long_press` (with `out_long_press`/`out_parent_entry`),
+ * `keep_input` and `icon_for_path` from bruce_dialog_options_t; the footer
+ * shows the volume's used and total space. NULL options is
+ * dialog__pick_file().
  *
  * @param initial_path Directory the picker starts browsing from.
  * @param extension_filter Optional filter limiting which file extensions are shown.
  * @param out_path Receives the picked file/directory path.
  * @param out_path_size Size of out_path in bytes.
  * @param title Optional short title shown ahead of the current directory in the GUI picker.
- * @param render_params GUI render styling, or NULL for dialog__pick_file()'s look.
+ * @param options Options, or NULL.
  */
 bruce_result_t dialog__pick_file_ex(
     const char *initial_path, const char *extension_filter, char *out_path, size_t out_path_size,
-    const char *title, const bruce_dialog_render_params_t *render_params
+    const char *title, const bruce_dialog_options_t *options
 );
 
 /**
- * @brief Draws the frame around a choice dialog.
+ * @brief Draws part of the system window.
  *
- * (rounded border, live status bar, ...) drawn when render_params has
- * `window_chrome=true`. Core doesn't own that look - the launcher registers
- * it once at GUI startup via dialog__set_window_renderer(), and every
- * foreground GUI process sharing the display then gets the same window by
- * requesting window_chrome. If nothing is registered, window_chrome is
- * ignored and the normal full-screen layout is used instead.
+ * See bruce_dialog_window_renderer_t.
  */
 typedef void (*bruce_dialog_window_draw_fn_t)(void *context);
 
+/**
+ * @brief The system window: the frame BRUCE_DIALOG_STYLE_WINDOW dialogs and
+ * dialog__draw_window() draw around their content.
+ *
+ * Core doesn't own its look: the shell (bruce_launcher) registers it at GUI
+ * startup with dialog__set_window_renderer().
+ */
 typedef struct {
-    /* Space to reserve around the choice viewport for the border/status bar. */
+    /* Space to reserve around the content for the border/status bar. */
     int padding_top;
     int padding_right;
     int padding_bottom;
@@ -363,10 +268,10 @@ typedef struct {
     /* Top space to reserve instead in a quarter-screen preview tile, where the
      * frame draws its compact form; the other sides get none there. */
     int compact_padding_top;
-    /* Font size window-chrome content should use; <= 0 falls back to 1. */
+    /* Font size window content should use; <= 0 falls back to 1. */
     int text_size;
-    /* Paints the full window frame. Called once per dialog__choice() call,
-     * before the choice viewport is first drawn, inside an active frame. */
+    /* Paints the full window frame. Called once per dialog, before its
+     * content is first drawn, inside an active frame. */
     bruce_dialog_window_draw_fn_t draw_border;
     /* Repaints just the live parts (e.g. clock/battery). Called right after
      * draw_border and then again every status_refresh_interval_ms while the
@@ -376,27 +281,15 @@ typedef struct {
 } bruce_dialog_window_renderer_t;
 
 /**
- * @brief Registers the renderer dialog__choice() uses for window_chrome requests.
+ * @brief Registers the system window.
  *
  * The struct is copied, so it may be stack-allocated. Pass NULL to clear a
  * previously registered renderer.
  *
- * @param renderer Window-chrome renderer to register, or NULL to clear it.
+ * @param renderer Window renderer to register, or NULL to clear it.
  * @param context Opaque pointer passed back to the renderer's draw callbacks.
  */
 void dialog__set_window_renderer(const bruce_dialog_window_renderer_t *renderer, void *context);
-
-/**
- * @brief Returns the render_params dialog__choice() uses when `render_params` is NULL.
- *
- * (full screen, bordered title/footer bars, themed colors), with
- * `text_size` substituted (falls back to the normal default when <= 0).
- * Useful for a caller that wants that standard look at a different font
- * size.
- *
- * @param text_size Font size to substitute into the returned params.
- */
-bruce_dialog_render_params_t dialog__default_render_params(int text_size);
 
 typedef struct {
     /* The area inside the window frame, in viewport coordinates. */
@@ -406,14 +299,13 @@ typedef struct {
 } bruce_dialog_window_area_t;
 
 /**
- * @brief Draws the launcher's window frame for an app that draws its own screen.
+ * @brief Draws the system window for an app that draws its own screen.
  *
- * The same border and status bar (clock, battery, status icons) that
- * dialog__choice_launcher() shows, from the renderer registered with
- * dialog__set_window_renderer(); a preview tile gets its compact form.
- * Without a renderer it clears the viewport and the area is all of it.
- * Call it between display__begin_frame() and display__present(), then draw
- * inside the area.
+ * The same border and status bar (clock, battery, status icons) that a
+ * BRUCE_DIALOG_STYLE_WINDOW dialog shows; a preview tile gets its compact
+ * form. Without a registered window it clears the viewport and the area is
+ * all of it. Call it between display__begin_frame() and display__present(),
+ * then draw inside the area.
  *
  * @param out_area Receives the area inside the frame and the refresh interval.
  */

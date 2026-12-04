@@ -74,7 +74,7 @@ static bruce_result_t bluetooth_app__poll_scan(void *context, bool *out_complete
 static void bluetooth_app__cancel_scan(void *context) {
     bluetooth_app_gui_scan_t *scan = context;
     if (!scan->active) return;
-    /* dialog__choice_poll_launcher() reports a foreground handoff as a
+    /* A polling dialog__choice_ex() reports a foreground handoff as a
      * cancellation too. Keep the radio scan alive in that case so the same
      * picker can resume once this process is foreground again. */
     bruce_process_snapshot_t snapshot;
@@ -102,17 +102,16 @@ static int bluetooth_app__gui_scan(bluetooth__device_t *devices, size_t capacity
     for (;;) {
         size_t selected = 0;
         bool complete = false;
-        bruce_result_t dialog_result = dialog__choice_poll_launcher(
-            "BLE Scanning...",
-            NULL,
-            choices,
-            sizeof(choices) / sizeof(choices[0]),
-            BLUETOOTH_APP__SCAN_POLL_INTERVAL_MS,
-            bluetooth_app__poll_scan,
-            &scan,
-            bluetooth_app__cancel_scan,
-            &selected,
-            &complete
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW,
+            .poll = bluetooth_app__poll_scan,
+            .poll_context = &scan,
+            .poll_interval_ms = BLUETOOTH_APP__SCAN_POLL_INTERVAL_MS,
+            .poll_cleanup = bluetooth_app__cancel_scan,
+            .out_poll_complete = &complete,
+        };
+        bruce_result_t dialog_result = dialog__choice_ex(
+            "BLE Scanning...", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected, &options
         );
         if (dialog_result == BRUCE_ERR_CANCELLED && scan.active && display__await_redraw()) {
             (void)input__flush();
@@ -151,12 +150,13 @@ static int bluetooth_app__scan_gui(void) {
             size_t selected = 0;
             bruce_result_t choice_result;
             do {
-                choice_result = dialog__choice_launcher(
+                choice_result = dialog__choice_ex(
                     "BLE Scan",
                     "No advertisements found",
                     choices,
                     sizeof(choices) / sizeof(choices[0]),
-                    &selected
+                    &selected,
+                    BRUCE_DIALOG_WINDOW
                 );
             } while (choice_result == BRUCE_ERR_CANCELLED && display__await_redraw());
             if (choice_result == BRUCE_OK && selected == 0) continue;
@@ -191,8 +191,9 @@ static int bluetooth_app__scan_gui(void) {
             size_t selected = 0;
             bruce_result_t choice_result;
             do {
-                choice_result = dialog__choice_launcher(
-                    "BLE Advertisements", NULL, choices, (size_t)count + 2u, &selected
+                choice_result = dialog__choice_ex(
+                    "BLE Advertisements", NULL, choices, (size_t)count + 2u, &selected,
+                    BRUCE_DIALOG_WINDOW
                 );
             } while (choice_result == BRUCE_ERR_CANCELLED && display__await_redraw());
             if (choice_result != BRUCE_OK || selected == (size_t)count + 1u) break;

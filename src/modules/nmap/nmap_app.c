@@ -440,7 +440,7 @@ static int nmap_app__gui(void) {
         {.label = "Back",                .value = "back"                       },
     };
     size_t selected = 0;
-    bruce_result_t choice_result = dialog__choice_launcher("nmap", NULL, choices, 3, &selected);
+    bruce_result_t choice_result = dialog__choice_ex("nmap", NULL, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
     if (choice_result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
     if (choice_result != BRUCE_OK) return choice_result;
     if (strcmp(choices[selected].value, "back") == 0) return BRUCE_OK;
