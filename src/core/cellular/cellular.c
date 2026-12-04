@@ -429,6 +429,19 @@ static int cellular__sms_alphabet(int dcs) {
     return 0;
 }
 
+/* The user data header's length with its length byte, or 0 when the data
+ * doesn't start with one. The first octet says the message has one, but
+ * modems drop it in text mode (a long message's part number): then the data
+ * is the text, and skipping its first octet as a length put a UCS2 message's
+ * characters a byte off, Polish shown as CJK. A real header is information
+ * elements (id, length, data) filling exactly the length it gives. */
+static size_t cellular__sms_udh_length(const uint8_t *octets, size_t length) {
+    if (length == 0 || octets[0] < 2 || (size_t)octets[0] + 1 > length) return 0;
+    size_t end = (size_t)octets[0] + 1, i = 1;
+    while (i + 2 <= end) i += 2 + octets[i + 1];
+    return i == end ? end : 0;
+}
+
 void cellular__sms_text(const char *data, int fo, int dcs, char *out, size_t capacity) {
     if (capacity == 0) return;
     int alphabet = cellular__sms_alphabet(dcs);
@@ -446,8 +459,7 @@ void cellular__sms_text(const char *data, int fo, int dcs, char *out, size_t cap
         snprintf(out, capacity, "%s", data);
         return;
     }
-    size_t skip = header && length > 0 ? (size_t)octets[0] + 1 : 0;
-    if (skip > length) skip = length;
+    size_t skip = header ? cellular__sms_udh_length(octets, length) : 0;
     size_t written = 0;
     if (alphabet == 2) {
         for (size_t i = skip; i + 1 < length; i += 2) {

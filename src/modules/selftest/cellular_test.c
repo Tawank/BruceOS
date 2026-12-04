@@ -122,6 +122,12 @@ bool selftest__run_cellular_sms_case(void) {
     /* Part of a long message: 6-octet header, then "Hi" in GSM 7-bit after a fill bit. */
     cellular__sms_text("050003AB02019069", 0x44, 0, text, sizeof(text));
     bool long_part = strcmp(text, "Hi") == 0;
+    /* A UCS2 part with its header, and one whose header the modem dropped
+     * (the first octet says there is one): both "ze", not "\u7A00\u6500". */
+    cellular__sms_text("050003AB0201007A0065", 0x44, 8, text, sizeof(text));
+    long_part = long_part && strcmp(text, "ze") == 0;
+    cellular__sms_text("007A0065", 0x44, 8, text, sizeof(text));
+    long_part = long_part && strcmp(text, "ze") == 0;
 
     char hex[32];
     bool encode = cellular__sms_ascii("Hello, world!") && !cellular__sms_ascii("a\nb") &&
