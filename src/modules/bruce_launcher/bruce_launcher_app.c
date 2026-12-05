@@ -942,14 +942,24 @@ typedef enum {
 /* bruce_launcher is single-instance: starting it again while the menu runs
  * brings this process back with the new start's arguments instead. */
 static bruce_launcher_launch_t bruce_launcher__take_launch_args(void) {
-    char buffer[128];
-    char *argv[8];
-    int argc = runtime__take_launch_args(buffer, sizeof(buffer), argv, 8);
-    if (argc == 0) return BRUCE_LAUNCHER_LAUNCH_NONE;
-    if (argc < 2 || strcmp(argv[1], "config") != 0) return BRUCE_LAUNCHER_LAUNCH_HOME;
-    (void)bruce_launcher_config__run(argc - 1, argv + 1);
-    (void)input__flush();
-    return BRUCE_LAUNCHER_LAUNCH_CONFIG;
+    /* On the heap: the settings run below this frame, deep in the menus. */
+    typedef struct {
+        char buffer[128];
+        char *argv[8];
+    } launch_args_t;
+    launch_args_t *args = (launch_args_t *)memory__malloc(sizeof(*args));
+    if (args == NULL) return BRUCE_LAUNCHER_LAUNCH_NONE;
+    int argc = runtime__take_launch_args(args->buffer, sizeof(args->buffer), args->argv, 8);
+    bruce_launcher_launch_t launch = BRUCE_LAUNCHER_LAUNCH_HOME;
+    if (argc == 0) {
+        launch = BRUCE_LAUNCHER_LAUNCH_NONE;
+    } else if (argc >= 2 && strcmp(args->argv[1], "config") == 0) {
+        (void)bruce_launcher_config__run(argc - 1, args->argv + 1);
+        (void)input__flush();
+        launch = BRUCE_LAUNCHER_LAUNCH_CONFIG;
+    }
+    memory__free(args);
+    return launch;
 }
 
 /* The root menu in the grid layout: Core's grid dialog inside the system

@@ -205,7 +205,7 @@ int apps_app_main(int argc, char **argv) {
 
     apps__disambiguate_labels(apps, count);
     qsort(apps, count, sizeof(*apps), apps__compare);
-    /* One extra row: "Back", for devices without a back key. */
+    /* One extra tile: "Back", for devices without a back key. */
     bruce_dialog_choice_t *choices = memory__calloc(count + 1, sizeof(*choices));
     if (choices == NULL) {
         memory__free(apps);
@@ -220,12 +220,16 @@ int apps_app_main(int argc, char **argv) {
     }
     choices[count].label = "Back";
     choices[count].value = "back";
+    choices[count].icon_name = "arrow-left";
 
-    /* Holding SELECT on a row offers apps__handle_long_press()'s "Add to
-     * main menu" instead of launching it. */
+    /* A grid of app icons. Holding SELECT on one offers
+     * apps__handle_long_press()'s "Add to main menu" instead of launching it. */
     bool long_press = false;
     const bruce_dialog_options_t list_params = {
-        .style = BRUCE_DIALOG_STYLE_WINDOW, .long_press = true, .out_long_press = &long_press
+        .style = BRUCE_DIALOG_STYLE_WINDOW,
+        .layout = BRUCE_DIALOG_LAYOUT_GRID,
+        .long_press = true,
+        .out_long_press = &long_press,
     };
 
     for (;;) {

@@ -137,8 +137,12 @@ typedef struct {
     void *icon_for_path_context;
 } bruce_dialog_options_t;
 
+/** `{.style = BRUCE_DIALOG_STYLE_WINDOW}`, shared so callers don't each
+ * build a copy on their stack; use it through BRUCE_DIALOG_WINDOW. */
+extern const bruce_dialog_options_t dialog__window_options;
+
 /** Options for a dialog inside the system window, e.g. `dialog__choice_ex(..., BRUCE_DIALOG_WINDOW)`. */
-#define BRUCE_DIALOG_WINDOW (&(const bruce_dialog_options_t){.style = BRUCE_DIALOG_STYLE_WINDOW})
+#define BRUCE_DIALOG_WINDOW (&dialog__window_options)
 
 /**
  * @brief Shows a simple modal message dialog.

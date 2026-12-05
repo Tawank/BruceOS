@@ -93,103 +93,115 @@ static bruce_result_t bruce_launcher_config__set_grid_labels(bool show) {
  * BRUCE_ERR_CANCELLED out of the whole screen. Only a real storage failure
  * from the app_config setter is treated as an error worth returning. */
 
+/* This screen runs deep under bruce_launcher's 4 KB default stack (inside
+ * its menu, inside the dialog that brought it up), so the choice arrays and
+ * labels live on the heap rather than in these frames. */
+
+/* One of the pickers below: `labels` as the choices, `*selected` starting
+ * on the current one. Returns true when the user picked one. */
+static bool bruce_launcher_config__pick(
+    const char *title, const char *const *labels, size_t count, size_t *selected
+) {
+    bruce_dialog_choice_t *choices = (bruce_dialog_choice_t *)calloc(count, sizeof(*choices));
+    if (choices == NULL) return false;
+    for (size_t i = 0; i < count; ++i) choices[i] = (bruce_dialog_choice_t){.label = labels[i], .value = labels[i]};
+    bruce_result_t result = dialog__choice_ex(title, NULL, choices, count, selected, BRUCE_DIALOG_WINDOW);
+    free(choices);
+    return result == BRUCE_OK;
+}
+
 static bruce_result_t bruce_launcher_config__pick_layout(bruce_launcher_layout_t current) {
-    bruce_dialog_choice_t choices[3];
-    for (size_t i = 0; i < 3; ++i) {
-        choices[i] = (bruce_dialog_choice_t){.label = LAYOUT_LABELS[i], .value = LAYOUT_NAMES[i]};
-    }
     size_t selected = (size_t)current;
-    bruce_result_t result = dialog__choice_ex("Layout", NULL, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
-    if (result != BRUCE_OK) return BRUCE_OK;
+    if (!bruce_launcher_config__pick("Layout", LAYOUT_LABELS, 3, &selected)) return BRUCE_OK;
     return bruce_launcher_config__set_layout((bruce_launcher_layout_t)selected);
 }
 
 static bruce_result_t bruce_launcher_config__pick_carousel_labels(bruce_launcher_label_mode_t current) {
-    bruce_dialog_choice_t choices[3];
-    for (size_t i = 0; i < 3; ++i) {
-        choices[i] = (bruce_dialog_choice_t){.label = LABEL_MODE_LABELS[i], .value = LABEL_MODE_NAMES[i]};
-    }
     size_t selected = (size_t)current;
-    bruce_result_t result = dialog__choice_ex("Carousel Labels", NULL, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
-    if (result != BRUCE_OK) return BRUCE_OK;
+    if (!bruce_launcher_config__pick("Carousel Labels", LABEL_MODE_LABELS, 3, &selected)) return BRUCE_OK;
     return bruce_launcher_config__set_carousel_labels((bruce_launcher_label_mode_t)selected);
 }
 
 static bruce_result_t bruce_launcher_config__pick_grid_columns(int current) {
     static const int values[6] = {0, 2, 3, 4, 5, 6};
     static const char *const labels[6] = {"Auto", "2", "3", "4", "5", "6"};
-    bruce_dialog_choice_t choices[6];
     size_t selected = 0;
     for (size_t i = 0; i < 6; ++i) {
-        choices[i] = (bruce_dialog_choice_t){.label = labels[i], .value = labels[i]};
         if (values[i] == current) selected = i;
     }
-    bruce_result_t result = dialog__choice_ex("Grid Columns", NULL, choices, 6, &selected, BRUCE_DIALOG_WINDOW);
-    if (result != BRUCE_OK) return BRUCE_OK;
+    if (!bruce_launcher_config__pick("Grid Columns", labels, 6, &selected)) return BRUCE_OK;
     return bruce_launcher_config__set_grid_columns(values[selected]);
 }
 
 static bruce_result_t bruce_launcher_config__pick_grid_labels(bool current) {
-    bruce_dialog_choice_t choices[2] = {
-        {.label = "On", .value = "on"},
-        {.label = "Off", .value = "off"},
-    };
+    static const char *const labels[2] = {"On", "Off"};
     size_t selected = current ? 0 : 1;
-    bruce_result_t result = dialog__choice_ex("Grid Labels", NULL, choices, 2, &selected, BRUCE_DIALOG_WINDOW);
-    if (result != BRUCE_OK) return BRUCE_OK;
+    if (!bruce_launcher_config__pick("Grid Labels", labels, 2, &selected)) return BRUCE_OK;
     return bruce_launcher_config__set_grid_labels(selected == 0);
 }
 
+typedef struct {
+    bruce_launcher_render_config_t cfg;
+    char layout_label[40];
+    char labels_label[40];
+    char columns_label[24];
+    char grid_labels_label[24];
+    bruce_dialog_choice_t choices[5];
+} bruce_launcher_config__screen_t;
+
 static int bruce_launcher_config__gui(void) {
+    bruce_launcher_config__screen_t *screen = (bruce_launcher_config__screen_t *)calloc(1, sizeof(*screen));
+    if (screen == NULL) return BRUCE_ERR_NO_MEMORY;
+    bruce_result_t set_result = BRUCE_OK;
     for (;;) {
-        bruce_launcher_render_config_t cfg;
-        bruce_launcher_config__load(&cfg);
+        bruce_launcher_render_config_t *cfg = &screen->cfg;
+        bruce_launcher_config__load(cfg);
 
-        char layout_label[40];
-        char labels_label[40];
-        char columns_label[24];
-        char grid_labels_label[24];
-        snprintf(layout_label, sizeof(layout_label), "Layout: %s", LAYOUT_LABELS[cfg.layout]);
+        snprintf(screen->layout_label, sizeof(screen->layout_label), "Layout: %s", LAYOUT_LABELS[cfg->layout]);
         snprintf(
-            labels_label, sizeof(labels_label), "Carousel labels: %s", LABEL_MODE_LABELS[cfg.carousel_labels]
+            screen->labels_label, sizeof(screen->labels_label), "Carousel labels: %s",
+            LABEL_MODE_LABELS[cfg->carousel_labels]
         );
-        if (cfg.grid_columns == 0) snprintf(columns_label, sizeof(columns_label), "Grid columns: Auto");
-        else snprintf(columns_label, sizeof(columns_label), "Grid columns: %d", cfg.grid_columns);
+        if (cfg->grid_columns == 0) snprintf(screen->columns_label, sizeof(screen->columns_label), "Grid columns: Auto");
+        else snprintf(screen->columns_label, sizeof(screen->columns_label), "Grid columns: %d", cfg->grid_columns);
         snprintf(
-            grid_labels_label, sizeof(grid_labels_label), "Grid labels: %s", cfg.grid_labels ? "On" : "Off"
+            screen->grid_labels_label, sizeof(screen->grid_labels_label), "Grid labels: %s",
+            cfg->grid_labels ? "On" : "Off"
         );
 
-        bruce_dialog_choice_t choices[5];
+        bruce_dialog_choice_t *choices = screen->choices;
         size_t count = 0;
-        choices[count++] = (bruce_dialog_choice_t){.label = layout_label, .value = "layout"};
-        if (cfg.layout == BRUCE_LAUNCHER_LAYOUT_GRID) {
-            choices[count++] = (bruce_dialog_choice_t){.label = columns_label, .value = "grid_columns"};
-            choices[count++] = (bruce_dialog_choice_t){.label = grid_labels_label, .value = "grid_labels"};
+        choices[count++] = (bruce_dialog_choice_t){.label = screen->layout_label, .value = "layout"};
+        if (cfg->layout == BRUCE_LAUNCHER_LAYOUT_GRID) {
+            choices[count++] = (bruce_dialog_choice_t){.label = screen->columns_label, .value = "grid_columns"};
+            choices[count++] = (bruce_dialog_choice_t){.label = screen->grid_labels_label, .value = "grid_labels"};
         } else {
-            choices[count++] = (bruce_dialog_choice_t){.label = labels_label, .value = "carousel_labels"};
+            choices[count++] = (bruce_dialog_choice_t){.label = screen->labels_label, .value = "carousel_labels"};
         }
         choices[count++] = (bruce_dialog_choice_t){.label = "Menu entries", .value = "menu_entries"};
         choices[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
 
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_ex("Launcher Layout", NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW);
+        bruce_result_t result =
+            dialog__choice_ex("Launcher Layout", NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW);
         bool back = result == BRUCE_ERR_CANCELLED ||
                     (result == BRUCE_OK && strcmp(choices[selected].value, "back") == 0);
-        if (back) return BRUCE_OK;
+        if (back) break;
         if (result != BRUCE_OK) continue;
 
         const char *action = choices[selected].value;
-        bruce_result_t set_result = BRUCE_OK;
-        if (strcmp(action, "layout") == 0) set_result = bruce_launcher_config__pick_layout(cfg.layout);
+        if (strcmp(action, "layout") == 0) set_result = bruce_launcher_config__pick_layout(cfg->layout);
         else if (strcmp(action, "carousel_labels") == 0)
-            set_result = bruce_launcher_config__pick_carousel_labels(cfg.carousel_labels);
+            set_result = bruce_launcher_config__pick_carousel_labels(cfg->carousel_labels);
         else if (strcmp(action, "grid_columns") == 0)
-            set_result = bruce_launcher_config__pick_grid_columns(cfg.grid_columns);
+            set_result = bruce_launcher_config__pick_grid_columns(cfg->grid_columns);
         else if (strcmp(action, "grid_labels") == 0)
-            set_result = bruce_launcher_config__pick_grid_labels(cfg.grid_labels);
+            set_result = bruce_launcher_config__pick_grid_labels(cfg->grid_labels);
         else if (strcmp(action, "menu_entries") == 0) set_result = bruce_launcher_menu_editor__run();
-        if (set_result != BRUCE_OK) return set_result;
+        if (set_result != BRUCE_OK) break;
     }
+    free(screen);
+    return set_result;
 }
 
 /* -------------------------------------------------------------------------- */

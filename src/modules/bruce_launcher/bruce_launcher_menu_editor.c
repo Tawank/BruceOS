@@ -28,6 +28,17 @@ typedef struct {
     char label[BRUCE_LAUNCHER_ENTRY_LABEL_MAX];
 } bruce_launcher_menu_editor__move_t;
 
+/* Text buffers and an action sheet for the helpers below, on the heap like
+ * path/move in bruce_launcher_menu_editor__run(): these helpers run deep
+ * under bruce_launcher's 4 KB default stack and call dialogs themselves. */
+typedef struct {
+    char label[BRUCE_LAUNCHER_ENTRY_LABEL_MAX];
+    char command[BRUCE_LAUNCHER_ENTRY_COMMAND_MAX];
+    char icon_name[BRUCE_ICON_NAME_MAX];
+    char message[BRUCE_LAUNCHER_ENTRY_LABEL_MAX + 32];
+    bruce_dialog_choice_t choices[8];
+} bruce_launcher_menu_editor__scratch_t;
+
 static void bruce_launcher_menu_editor__path_ptrs(
     const bruce_launcher_menu_editor__path_t *path, const char *out[BRUCE_LAUNCHER_TREE_MAX_DEPTH]
 ) {
@@ -35,29 +46,31 @@ static void bruce_launcher_menu_editor__path_ptrs(
 }
 
 static bruce_result_t bruce_launcher_menu_editor__add_command(const char *const *path_ptrs, size_t depth) {
-    char label[BRUCE_LAUNCHER_ENTRY_LABEL_MAX] = {0};
-    if (dialog__text_input("Add entry", "Label", "", false, label, sizeof(label)) != BRUCE_OK || label[0] == '\0') {
-        return BRUCE_ERR_CANCELLED;
+    bruce_launcher_menu_editor__scratch_t *t = memory__calloc(1, sizeof(*t));
+    if (t == NULL) return BRUCE_ERR_NO_MEMORY;
+    bruce_result_t result = BRUCE_ERR_CANCELLED;
+    if (dialog__text_input("Add entry", "Label", "", false, t->label, sizeof(t->label)) == BRUCE_OK &&
+        t->label[0] != '\0' &&
+        dialog__text_input("Add entry", "Command to launch", "", false, t->command, sizeof(t->command)) == BRUCE_OK &&
+        t->command[0] != '\0') {
+        (void)icon__pick("Icon (optional)", NULL, true, t->icon_name, sizeof(t->icon_name));
+        result = launcher__tree_add_command(path_ptrs, depth, t->label, t->icon_name, t->command);
     }
-    char command[BRUCE_LAUNCHER_ENTRY_COMMAND_MAX] = {0};
-    if (dialog__text_input("Add entry", "Command to launch", "", false, command, sizeof(command)) != BRUCE_OK ||
-        command[0] == '\0') {
-        return BRUCE_ERR_CANCELLED;
-    }
-    char icon_name[BRUCE_ICON_NAME_MAX] = {0};
-    (void)icon__pick("Icon (optional)", NULL, true, icon_name, sizeof(icon_name));
-    return launcher__tree_add_command(path_ptrs, depth, label, icon_name, command);
+    memory__free(t);
+    return result;
 }
 
 static bruce_result_t bruce_launcher_menu_editor__add_submenu(const char *const *path_ptrs, size_t depth) {
-    char label[BRUCE_LAUNCHER_ENTRY_LABEL_MAX] = {0};
-    if (dialog__text_input("Add submenu", "Label", "", false, label, sizeof(label)) != BRUCE_OK ||
-        label[0] == '\0') {
-        return BRUCE_ERR_CANCELLED;
+    bruce_launcher_menu_editor__scratch_t *t = memory__calloc(1, sizeof(*t));
+    if (t == NULL) return BRUCE_ERR_NO_MEMORY;
+    bruce_result_t result = BRUCE_ERR_CANCELLED;
+    if (dialog__text_input("Add submenu", "Label", "", false, t->label, sizeof(t->label)) == BRUCE_OK &&
+        t->label[0] != '\0') {
+        (void)icon__pick("Icon (optional)", NULL, true, t->icon_name, sizeof(t->icon_name));
+        result = launcher__tree_add_submenu(path_ptrs, depth, t->label, t->icon_name);
     }
-    char icon_name[BRUCE_ICON_NAME_MAX] = {0};
-    (void)icon__pick("Icon (optional)", NULL, true, icon_name, sizeof(icon_name));
-    return launcher__tree_add_submenu(path_ptrs, depth, label, icon_name);
+    memory__free(t);
+    return result;
 }
 
 /* Per-entry action sheet: reorder/rename/edit-command/re-icon/delete it, start a "Move
@@ -68,17 +81,15 @@ static bruce_result_t bruce_launcher_menu_editor__add_submenu(const char *const 
  * browsing loop (picking a destination, or descending a level).
  * *out_next_selected reports which row should stay highlighted next time
  * this same menu is drawn -- index unless an up/down move changed it. */
-static bruce_result_t bruce_launcher_menu_editor__entry_actions(
-    const bruce_launcher_menu_editor__path_t *path, size_t index, const bruce_launcher_tree_entry_t *entry,
-    size_t entry_count, bool *out_start_move, bool *out_open, size_t *out_next_selected
+static bruce_result_t bruce_launcher_menu_editor__entry_actions_in(
+    bruce_launcher_menu_editor__scratch_t *t, const bruce_launcher_menu_editor__path_t *path, size_t index,
+    const bruce_launcher_tree_entry_t *entry, size_t entry_count, bool *out_start_move, bool *out_open,
+    size_t *out_next_selected
 ) {
-    *out_start_move = false;
-    *out_open = false;
-    *out_next_selected = index;
     const char *path_ptrs[BRUCE_LAUNCHER_TREE_MAX_DEPTH];
     bruce_launcher_menu_editor__path_ptrs(path, path_ptrs);
 
-    bruce_dialog_choice_t choices[8];
+    bruce_dialog_choice_t *choices = t->choices;
     size_t n = 0;
     size_t open_index = n;
     if (entry->is_submenu) choices[n++] = (bruce_dialog_choice_t){.label = "Open", .value = "open"};
@@ -119,8 +130,8 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions(
     }
 
     if (selected == rename_index) {
-        char new_label[BRUCE_LAUNCHER_ENTRY_LABEL_MAX] = {0};
-        if (dialog__text_input("Rename", "Entry label", entry->label, false, new_label, sizeof(new_label)) !=
+        char *new_label = t->label;
+        if (dialog__text_input("Rename", "Entry label", entry->label, false, new_label, sizeof(t->label)) !=
                 BRUCE_OK ||
             new_label[0] == '\0') {
             return BRUCE_OK;
@@ -128,8 +139,8 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions(
         return launcher__tree_rename(path_ptrs, path->depth, index, new_label);
     }
     if (!entry->is_submenu && selected == command_index) {
-        char command[BRUCE_LAUNCHER_ENTRY_COMMAND_MAX] = {0};
-        if (dialog__text_input("Edit command", "Command to launch", entry->command, false, command, sizeof(command)) !=
+        char *command = t->command;
+        if (dialog__text_input("Edit command", "Command to launch", entry->command, false, command, sizeof(t->command)) !=
                 BRUCE_OK ||
             command[0] == '\0') {
             return BRUCE_OK;
@@ -137,8 +148,8 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions(
         return launcher__tree_set_command(path_ptrs, path->depth, index, command);
     }
     if (selected == icon_index) {
-        char icon_name[BRUCE_ICON_NAME_MAX] = {0};
-        if (icon__pick("Change icon", entry->icon_name, true, icon_name, sizeof(icon_name)) != BRUCE_OK) {
+        char *icon_name = t->icon_name;
+        if (icon__pick("Change icon", entry->icon_name, true, icon_name, sizeof(t->icon_name)) != BRUCE_OK) {
             return BRUCE_OK;
         }
         return launcher__tree_set_icon(path_ptrs, path->depth, index, icon_name);
@@ -148,9 +159,9 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions(
         return BRUCE_OK;
     }
     if (selected == delete_index) {
-        char message[BRUCE_LAUNCHER_ENTRY_LABEL_MAX + 32];
-        if (entry->is_submenu) snprintf(message, sizeof(message), "Delete \"%s\" and everything in it?", entry->label);
-        else snprintf(message, sizeof(message), "Delete \"%s\"?", entry->label);
+        char *message = t->message;
+        if (entry->is_submenu) snprintf(message, sizeof(t->message), "Delete \"%s\" and everything in it?", entry->label);
+        else snprintf(message, sizeof(t->message), "Delete \"%s\"?", entry->label);
         bruce_dialog_choice_t confirm_choices[2] = {
             {.label = "Delete", .value = "delete"},
             {.label = "Cancel", .value = "cancel"},
@@ -162,6 +173,23 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions(
         return launcher__tree_delete(path_ptrs, path->depth, index);
     }
     return BRUCE_OK;
+}
+
+/* entry_actions_in() with its buffers on the heap. */
+static bruce_result_t bruce_launcher_menu_editor__entry_actions(
+    const bruce_launcher_menu_editor__path_t *path, size_t index, const bruce_launcher_tree_entry_t *entry,
+    size_t entry_count, bool *out_start_move, bool *out_open, size_t *out_next_selected
+) {
+    *out_start_move = false;
+    *out_open = false;
+    *out_next_selected = index;
+    bruce_launcher_menu_editor__scratch_t *t = memory__calloc(1, sizeof(*t));
+    if (t == NULL) return BRUCE_ERR_NO_MEMORY;
+    bruce_result_t result = bruce_launcher_menu_editor__entry_actions_in(
+        t, path, index, entry, entry_count, out_start_move, out_open, out_next_selected
+    );
+    memory__free(t);
+    return result;
 }
 
 bruce_result_t bruce_launcher_menu_editor__run(void) {

@@ -7868,7 +7868,7 @@ context, never by an app-specific renderer.
 | Name | Value |
 |---|---|
 | `BRUCE_DIALOG_ICON_NAME_MAX` | `32` |
-| `BRUCE_DIALOG_WINDOW` | `(&(const bruce_dialog_options_t){.style = BRUCE_DIALOG_STYLE_WINDOW})` |
+| `BRUCE_DIALOG_WINDOW` | `(&dialog__window_options)` |
 
 ---
 
@@ -8038,6 +8038,18 @@ Zero is the default for every field, so set only what you need:
     dialog__choice_ex("Apps", NULL, choices, count, &selected, &options);
 
 Everything here is GUI only; a terminal dialog ignores it.
+
+
+---
+
+## dialog__window_options()
+
+```c
+extern const bruce_dialog_options_t dialog__window_options;
+```
+
+`{.style = BRUCE_DIALOG_STYLE_WINDOW}`, shared so callers don't each
+build a copy on their stack; use it through BRUCE_DIALOG_WINDOW.
 
 
 ---

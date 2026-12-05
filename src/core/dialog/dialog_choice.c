@@ -60,6 +60,8 @@ static bruce_dialog_window_renderer_t s_window_renderer;
 static void *s_window_renderer_context;
 static bool s_window_renderer_set;
 
+const bruce_dialog_options_t dialog__window_options = {.style = BRUCE_DIALOG_STYLE_WINDOW};
+
 void dialog__set_window_renderer(const bruce_dialog_window_renderer_t *renderer, void *context) {
     if (renderer == NULL) {
         s_window_renderer_set = false;
@@ -134,14 +136,19 @@ static void dialog__gui_draw_row_label(
     }
     if (out_overflow != NULL) *out_overflow = true;
 
-    char rendered[256];
+    /* On the heap: this runs at the bottom of deep dialog call chains
+     * (e.g. bruce_launcher's 4 KB stack). A slice of the label plus the
+     * marker always fits in the label's own length plus the marker's. */
+    size_t capacity = strlen(label) + sizeof(DIALOG__OVERFLOW_MARKER);
+    char *rendered = (char *)malloc(capacity);
+    if (rendered == NULL) { return; }
     if (!selected) {
         size_t visible_columns = max_chars > 1 ? (size_t)max_chars - 1u : 0u;
-        dialog__copy_utf8_columns(rendered, sizeof(rendered), label, 0, visible_columns);
-        size_t length = strlen(rendered);
-        snprintf(rendered + length, sizeof(rendered) - length, "%s", DIALOG__OVERFLOW_MARKER);
+        dialog__copy_utf8_columns(rendered, capacity, label, 0, visible_columns);
+        strcat(rendered, DIALOG__OVERFLOW_MARKER);
         display__set_cursor(x, y);
         display__print(rendered);
+        free(rendered);
         return;
     }
 
@@ -155,9 +162,10 @@ static void dialog__gui_draw_row_label(
         first_column = (size_t)(scrolling_ms / DIALOG__MARQUEE_STEP_MS) + 1u;
         if (first_column > maximum_offset) first_column = maximum_offset;
     }
-    dialog__copy_utf8_columns(rendered, sizeof(rendered), label, first_column, (size_t)max_chars);
+    dialog__copy_utf8_columns(rendered, capacity, label, first_column, (size_t)max_chars);
     display__set_cursor(x, y);
     display__print(rendered);
+    free(rendered);
 }
 
 /* Thin vertical scrollbar for a list that scrolls: a track from (x, y) down
@@ -653,12 +661,9 @@ bruce_result_t dialog__gui_choice(
                 display__set_text_bg_color(fill);
                 display__set_cursor(content_left + DIALOG__MARGIN, content_top + title_h + 1);
                 if (search) {
-                    char query_line[96];
-                    snprintf(
-                        query_line, sizeof(query_line), "%s%s_", o->query_prompt != NULL ? o->query_prompt : "Find: ",
-                        o->query
-                    );
-                    display__print(query_line);
+                    display__print(o->query_prompt != NULL ? o->query_prompt : "Find: ");
+                    display__print(o->query);
+                    display__print("_");
                 } else {
                     display__print(message);
                 }
