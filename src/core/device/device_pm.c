@@ -53,7 +53,7 @@ static portMUX_TYPE s_sleep_lock = portMUX_INITIALIZER_UNLOCKED;
 static const hal_pin_t s_select = {.number = CONFIG_BRUCE_BUTTON_SELECT_GPIO, .flags = HAL_PIN_ACTIVE_LOW};
 #endif
 
-void device__pm_init(void) {
+void device__power_management_init(void) {
     for (int i = 0; i < DEVICE__WAITERS; ++i) s_wait[i] = xSemaphoreCreateBinaryStatic(&s_wait_storage[i]);
     s_woken = xSemaphoreCreateBinaryStatic(&s_woken_storage);
     hal_pin_irq_set_hook(device__irq_hook);
@@ -167,7 +167,7 @@ bruce_result_t device__wait(device__waiter_t waiter, bool busy, uint32_t busy_ms
 
 #else /* !CONFIG_FREERTOS_USE_TICKLESS_IDLE */
 
-void device__pm_init(void) {
+void device__power_management_init(void) {
     for (int i = 0; i < DEVICE__WAITERS; ++i) s_wait[i] = xSemaphoreCreateBinaryStatic(&s_wait_storage[i]);
     hal_pin_irq_set_hook(device__irq_hook);
 }

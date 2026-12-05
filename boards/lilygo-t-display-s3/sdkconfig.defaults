@@ -13,6 +13,7 @@
 # sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_BRUCE_BOARD_ID="lilygo-t-display-s3"
 
 # Display: ST7789 170x320 physical panel over an 8-bit parallel (i80) bus,
 # not SPI - this board wires TFT_D0-D7/WR/RD directly instead of
@@ -72,10 +73,8 @@ CONFIG_BRUCE_BUTTON_B_ENABLED=y
 CONFIG_BRUCE_BUTTON_B_GPIO=14
 # CONFIG_BRUCE_BUTTON_C_ENABLED is not set
 
-# Battery: GPIO15 must be driven high at boot to enable the battery-sense
-# path (legacy PIN_POWER_ON) - see BRUCE_POWER_HOLD_GPIO's help text.
-# ANALOG_BAT_PIN (GPIO4) is ESP32-S3 ADC1 channel 3.
-CONFIG_BRUCE_POWER_HOLD_GPIO=15
+# Battery: board.c's power_hold drives GPIO15 high at boot for the
+# battery-sense path. ANALOG_BAT_PIN (GPIO4) is ESP32-S3 ADC1 channel 3.
 CONFIG_BRUCE_BATTERY_ENABLED=y
 CONFIG_BRUCE_BATTERY_ADC_CHANNEL=3
 

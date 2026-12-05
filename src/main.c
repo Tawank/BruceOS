@@ -17,6 +17,7 @@
 #include "core/stdio/stdio.h"
 #include "core/storage/storage.h"
 #include "core/usb/usb_internal.h"
+#include "hal/hal.h"
 
 #include "modules/apps/apps_app.h"
 #include "modules/archive/archive_app.h"
@@ -191,6 +192,20 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"wl-paste",             "Print the clipboard to stdout",                             "Content", bnu_wl_paste_app_main,        0,     false},
     {"xxd",                  "Make a hexadecimal dump",                                   "Content", bnu_xxd_app_main,             0,     false},
 };
+
+static const bruce_loader_descriptor_t default_loaders[] = {
+    {".elf",  "elf"  },
+    {".wasm", "wasm" },
+    {".js",   "js"   },
+    {".sh",   "shell"},
+    {".jpg",  "image"},
+    {".jpeg", "image"},
+    {".png",  "image"},
+    {".gif",  "image"},
+    {".txt",  "text" },
+    {".json", "text" },
+    {".conf", "text" },
+};
 // clang-format on
 
 void app_runner__register_defaults(void) {
@@ -202,19 +217,6 @@ void app_runner__register_defaults(void) {
         );
     }
 
-    static const bruce_loader_descriptor_t default_loaders[] = {
-        {".elf",  "elf"  },
-        {".wasm", "wasm" },
-        {".js",   "js"   },
-        {".sh",   "shell"},
-        {".jpg",  "image"},
-        {".jpeg", "image"},
-        {".png",  "image"},
-        {".gif",  "image"},
-        {".txt",  "text" },
-        {".json", "text" },
-        {".conf", "text" },
-    };
     bruce_result_t loaders_registered = app_runner__register_loaders_all(
         default_loaders, sizeof(default_loaders) / sizeof(default_loaders[0])
     );
@@ -261,7 +263,8 @@ void quemu_test_mode__wait_for_serial_ready(void) {
 
 void app_main(void) {
     ESP_LOGW("boot", "reset reason: %d", (int)esp_reset_reason());
-    device__power_hold_init();
+    device__power_management_init();
+    hal__init();
     display__boot_backlight_off();
 
     bool storage_ok = init_storage();
@@ -277,7 +280,6 @@ void app_main(void) {
 
     app_runner__register_defaults();
     cellular__start();
-    /* The remembered USB mode (Drive, MTP or HID); storage is mounted by now. */
     usb__init();
 
     autostart__run(ui_ok);

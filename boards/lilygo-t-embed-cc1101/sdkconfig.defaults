@@ -11,14 +11,9 @@
 # sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_BRUCE_BOARD_ID="lilygo-t-embed-cc1101"
 
-# Power: GPIO15 must be driven high at boot to latch the board's peripheral
-# power rail on (legacy PIN_POWER_ON, set HIGH in interface.cpp before
-# anything else - "Power on CC1101 and LED", but it also feeds the
-# display/SD rail here). Left low/floating, the ESP32-S3 itself still boots
-# fine off USB but the display, SD card, and radio stay unpowered - see
-# BRUCE_POWER_HOLD_GPIO's help text.
-CONFIG_BRUCE_POWER_HOLD_GPIO=15
+# Power: board.c's power_hold drives GPIO15 high at boot.
 
 # Board I2C bus (legacy GROVE_SDA/GROVE_SCL, also aliased SYS_I2C_SDA/
 # SYS_I2C_SCL in pins_arduino.h): shared by the BQ27220 fuel gauge below.

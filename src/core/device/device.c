@@ -87,15 +87,10 @@ static void device__power_off_task(void *context) {
     gps__power_off();
     cellular__power_off();
     device__ship_mode();
-#if CONFIG_BRUCE_POWER_HOLD_GPIO >= 0
-    gpio_config_t cfg = {
-        .pin_bit_mask = 1ULL << CONFIG_BRUCE_POWER_HOLD_GPIO,
-        .mode = GPIO_MODE_OUTPUT,
-    };
-    gpio_config(&cfg);
-    gpio_set_level((gpio_num_t)CONFIG_BRUCE_POWER_HOLD_GPIO, 0);
-    vTaskDelay(pdMS_TO_TICKS(250));
-#endif
+    /* board.c's "power_hold" latches the power circuit on from boot; letting go turns it off. */
+    if (hal_pin_set(hal_device_pin(hal_device_find("power_hold"), "hold"), false) == BRUCE_OK) {
+        vTaskDelay(pdMS_TO_TICKS(250));
+    }
     esp_deep_sleep_start();
 }
 
@@ -264,20 +259,6 @@ bruce_result_t device__coredump_erase(void) {
 #else
     return BRUCE_ERR_UNSUPPORTED;
 #endif
-}
-
-void device__power_hold_init(void) {
-#if CONFIG_BRUCE_POWER_HOLD_GPIO >= 0
-    gpio_config_t cfg = {
-        .pin_bit_mask = 1ULL << CONFIG_BRUCE_POWER_HOLD_GPIO,
-        .mode = GPIO_MODE_OUTPUT,
-    };
-    gpio_config(&cfg);
-    gpio_set_level((gpio_num_t)CONFIG_BRUCE_POWER_HOLD_GPIO, 1);
-#endif
-    device__pm_init();
-    /* Power enables, resets and pins held from boot come up with the board's HAL devices. */
-    hal__init();
 }
 
 #if defined(DEVICE__BATTERY_BACKEND_I2C)

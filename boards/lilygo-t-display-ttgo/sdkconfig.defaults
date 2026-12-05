@@ -10,6 +10,7 @@
 # sdkconfig.defaults.esp32 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32"
+CONFIG_BRUCE_BOARD_ID="lilygo-t-display-ttgo"
 
 # Display: SPI2_HOST, ST7789 135x240 physical panel (same size as
 # Cardputer/StickC Plus2, so the default panel-gap table applies
@@ -28,10 +29,8 @@ CONFIG_BRUCE_DISPLAY_PIN_BL=4
 # Audio: no speaker/buzzer on this board.
 CONFIG_BRUCE_AUDIO_BACKEND_NONE=y
 
-# Battery: GPIO14 must be driven high to enable the battery-sense voltage
-# divider (legacy ADC_EN) - see BRUCE_POWER_HOLD_GPIO's help text.
-# ANALOG_BAT_PIN (GPIO34) is ESP32 ADC1 channel 6.
-CONFIG_BRUCE_POWER_HOLD_GPIO=14
+# Battery: board.c's power_hold drives GPIO14 high at boot for the
+# battery-sense divider. ANALOG_BAT_PIN (GPIO34) is ESP32 ADC1 channel 6.
 CONFIG_BRUCE_BATTERY_ENABLED=y
 CONFIG_BRUCE_BATTERY_ADC_CHANNEL=6
 

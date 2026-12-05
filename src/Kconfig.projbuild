@@ -47,18 +47,6 @@ menu "Bruce hardware configuration"
             `native_apps/tools/build_modules.py --target elf --module wasm`
             and copy wasm_<chip>.elf to /bin on the device.
 
-    config BRUCE_POWER_HOLD_GPIO
-        int "Power hold GPIO"
-        default -1
-        range -1 48
-        help
-            Some boards (e.g. LilyGO T-Display S3) need a GPIO driven high
-            at boot to latch their power circuit on / enable the battery
-            sense path; left low or floating, the board can shut itself
-            back off or read a bogus battery voltage. Driven high once,
-            very early in app_main(), before storage/display init. -1 if
-            the board doesn't need this.
-
     config BRUCE_BOARD_ID
         string "Board id (boards/<id>)"
         default ""

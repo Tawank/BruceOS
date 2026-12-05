@@ -35,11 +35,14 @@ device class at a time.
   the chip behind it keeps running, and its driver takes it from there.
 - **Hogs** (`hal_hog.h`): pins held active or inactive from boot, for chips
   with no driver yet or that must stay quiet until theirs runs (Linux's
-  GPIO hogs), such as chip selects on a shared SPI bus.
+  GPIO hogs), such as chip selects on a shared SPI bus. A board whose
+  power circuit or battery sense needs a pin held from boot (the LilyGO
+  T-Display and T-Embed boards) names that hog `power_hold`, pin `hold`;
+  powering off lets go of it.
 
 ## Startup
 
-`hal__init()` (from `device__power_hold_init()`, early in boot) probes the
+`hal__init()` (first thing in `app_main()`) probes the
 board's devices in passes until nothing changes. A device is probed only
 once its bus, the controllers of its pins and its rails are ready; until
 then it waits (deferred probe), so the board may list devices in any

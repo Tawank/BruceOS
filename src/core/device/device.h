@@ -8,12 +8,6 @@
 
 /* Device state is initialized lazily by the public getters. */
 
-/* Drives BRUCE_POWER_HOLD_GPIO high, if configured (-1 = no-op), then
- * brings up the board's HAL devices (src/hal). Call once, as early as
- * possible in app_main() - before storage/display init - on boards that
- * need a GPIO held high to latch their power circuit on or enable the
- * battery-sense path (see Kconfig help text). */
-void device__power_hold_init(void);
 /* The keyboard backlight at its setting (on) or off, without saving. */
 void device__keyboard_light_apply(bool on);
 /* Whether a process called device__prevent_sleep(true): no suspend, but the chip may light-sleep. */
@@ -34,7 +28,7 @@ typedef enum {
 } device__waiter_t;
 
 /* Before hal__init(): sets up waking on HAL interrupt pins and light sleep. */
-void device__pm_init(void);
+void device__power_management_init(void);
 /* Holds the chip awake (no light sleep) or lets it sleep. */
 void device__pm_hold(bool awake);
 bool device__pm_awake(void);

@@ -20,6 +20,7 @@
 # sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_BRUCE_BOARD_ID="lilygo-t-embed"
 
 # PSRAM: this board's ESP32-S3 module has 8MB of in-package Octal PSRAM
 # (legacy board_build.arduino.memory_type = qio_opi - "opi" is Octal PSRAM,
@@ -36,13 +37,7 @@ CONFIG_SPIRAM_SPEED_80M=y
 
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 
-# Power: GPIO46 must be driven high at boot to latch the board's peripheral
-# power rail on (legacy PIN_POWER_ON, set HIGH in interface.cpp before
-# anything else, unconditionally for this board too - only the pin number
-# differs from the CC1101 variant's GPIO15). Left low/floating, the
-# ESP32-S3 itself still boots fine off USB but the display and SD card stay
-# unpowered - see BRUCE_POWER_HOLD_GPIO's help text.
-CONFIG_BRUCE_POWER_HOLD_GPIO=46
+# Power: board.c's power_hold drives GPIO46 high at boot.
 
 # Board I2C bus (legacy GROVE_SDA/GROVE_SCL, aka SYS_I2C_SDA/SYS_I2C_SCL):
 # left disabled here because these same two GPIOs (43/44) are also the
@@ -96,14 +91,10 @@ CONFIG_BRUCE_BATTERY_ENABLED=y
 CONFIG_BRUCE_BATTERY_BACKEND_ADC=y
 CONFIG_BRUCE_BATTERY_ADC_CHANNEL=3
 
-# SD card: own SPI3_HOST bus, shared with nothing else on this variant
-# (legacy SPI_MOSI_PIN/MISO_PIN/SCK_PIN/SDCARD_CS).
+# SD card: board.c's "sd" device on its own spi3 bus (legacy
+# SPI_MOSI_PIN/MISO_PIN/SCK_PIN/SDCARD_CS).
 CONFIG_BRUCE_SD_ENABLED=y
-CONFIG_BRUCE_SD_SPI_HOST=2
-CONFIG_BRUCE_SD_PIN_MOSI=41
-CONFIG_BRUCE_SD_PIN_MISO=38
-CONFIG_BRUCE_SD_PIN_SCK=40
-CONFIG_BRUCE_SD_PIN_CS=39
+CONFIG_BRUCE_SD_HAL=y
 
 # Buttons: this board's only physical input besides the encoder's own turn
 # motion is the encoder's center press (legacy ENCODER_KEY/SEL_BTN), mapped
