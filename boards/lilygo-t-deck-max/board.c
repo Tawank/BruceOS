@@ -3,6 +3,7 @@
 
 #include "hal/drivers/battery/bq27220.h"
 #include "hal/drivers/charger/sy6970.h"
+#include "hal/drivers/display/uc8253.h"
 #include "hal/drivers/gpio/xl9555.h"
 #include "hal/drivers/haptic/drv2605.h"
 #include "hal/drivers/imu/bhi260ap.h"
@@ -40,15 +41,31 @@ static const hal_spi_master_config_t spi2_config = {
 };
 HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
 
-/* No drivers yet: core/storage and core/display set them up on spi2. */
+/* No driver yet: core/storage sets it up on spi2. */
 HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(48)}));
-/* GDEQ031T10 (UC8253). BUSY is low while the panel works; 41 is the front light. */
+
+/* GDEQ031T10 (UC8253), 240x320. BUSY is low while the panel works. */
+static const uc8253_config_t display_config = {.width = 240, .height = 320};
 HAL_DEVICE(
-    display, .bus = &spi2,
+    display, .driver = &uc8253_driver, .bus = &spi2, .config = &display_config,
     HAL_PINS(
         {"cs", HAL_SOC_PIN_LOW(34)}, {"dc", HAL_SOC_PIN(35)}, {"reset", HAL_SOC_PIN_LOW(9)},
-        {"busy", HAL_SOC_PIN_LOW(37)}, {"backlight", HAL_SOC_PIN(41)}
+        {"busy", HAL_SOC_PIN_LOW(37)}
     )
+);
+
+/* The front light. LilyGO runs it at 50/255: full power can brown out the
+ * board, so 255 is 64 here. */
+static const pwm_led_config_t backlight_config = {
+    .timer = LEDC_TIMER_0,
+    .channel = LEDC_CHANNEL_7,
+    .freq_hz = 256,
+    .resolution_bits = 13,
+    .max = 64,
+    .fade = true
+};
+HAL_DEVICE(
+    backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(41)})
 );
 
 /* Outputs at boot: 4 internal LoRa antenna, 6 speaker amplifier on,
@@ -122,7 +139,7 @@ HAL_DEVICE(
 );
 
 HAL_BOARD(
-    "LilyGO T-Deck MAX", &spi2_quiet, &i2c0, &spi2, &sd, &display, &xl9555, &battery, &charger, &touch, &keyboard,
-    &keyboard_light, &modem_power, &gps_power, &imu_power, &imu, &motor_power, &motor, &lora_power, &lora, &gps,
-    &modem
+    "LilyGO T-Deck MAX", &spi2_quiet, &i2c0, &spi2, &sd, &display, &backlight, &xl9555, &battery, &charger,
+    &touch, &keyboard, &keyboard_light, &modem_power, &gps_power, &imu_power, &imu, &motor_power, &motor,
+    &lora_power, &lora, &gps, &modem
 );

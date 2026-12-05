@@ -12,19 +12,11 @@
 CONFIG_IDF_TARGET="esp32"
 CONFIG_BRUCE_BOARD_ID="lilygo-t-display-ttgo"
 
-# Display: SPI2_HOST, ST7789 135x240 physical panel (same size as
-# Cardputer/StickC Plus2, so the default panel-gap table applies
-# unchanged), portrait (rotation 3).
+# Display: board.c's "display", an ST7789 135x240 on SPI2, and
+# "backlight". Portrait wiring, rotation 3.
 CONFIG_BRUCE_DISPLAY_WIDTH=135
 CONFIG_BRUCE_DISPLAY_HEIGHT=240
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=19
-CONFIG_BRUCE_DISPLAY_PIN_SCK=18
-CONFIG_BRUCE_DISPLAY_PIN_CS=5
-CONFIG_BRUCE_DISPLAY_PIN_DC=16
-CONFIG_BRUCE_DISPLAY_PIN_RST=23
-CONFIG_BRUCE_DISPLAY_PIN_BL=4
 
 # Audio: no speaker/buzzer on this board.
 CONFIG_BRUCE_AUDIO_BACKEND_NONE=y

@@ -12,32 +12,14 @@
 # sdkconfig.defaults.esp32 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32"
+CONFIG_BRUCE_BOARD_ID="m5stack-core"
 
-# Display: SPI2_HOST, ILI9341 240x320 physical panel, landscape (rotation
-# 1, matching legacy). No panel-gap offset needed - the ILI9341's
-# addressable RAM matches this panel's resolution exactly (see
-# m5stack-cores3's sdkconfig.defaults for the same reasoning), so all eight
-# gap options are 0. Unlike CoreS3/Core2, this board has a plain GPIO
-# backlight and reset line - no PMIC/expander involved at all.
-CONFIG_BRUCE_DISPLAY_PANEL_ILI9341=y
+# Display: board.c's "display", an ILI9341 240x320 on the SPI2 bus it shares
+# with the SD card, and a plain GPIO "backlight". Landscape, rotation 1
+# (matching legacy).
 CONFIG_BRUCE_DISPLAY_WIDTH=240
 CONFIG_BRUCE_DISPLAY_HEIGHT=320
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=1
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=23
-CONFIG_BRUCE_DISPLAY_PIN_SCK=18
-CONFIG_BRUCE_DISPLAY_PIN_CS=14
-CONFIG_BRUCE_DISPLAY_PIN_DC=27
-CONFIG_BRUCE_DISPLAY_PIN_RST=33
-CONFIG_BRUCE_DISPLAY_PIN_BL=32
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION0=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION0=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION1=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION1=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION2=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION2=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION3=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION3=0
 
 # Audio: LEDC PWM buzzer.
 CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER=y
@@ -50,13 +32,9 @@ CONFIG_BRUCE_AUDIO_BUZZER_GPIO=25
 # matches that rather than inventing an unsupported reading.
 # CONFIG_BRUCE_BATTERY_ENABLED is not set
 
-# SD card: shares the display's SPI host/pins.
+# SD card: board.c's "sd", on the display's SPI2 bus (the same wires).
 CONFIG_BRUCE_SD_ENABLED=y
-CONFIG_BRUCE_SD_SPI_HOST=1
-CONFIG_BRUCE_SD_PIN_MOSI=23
-CONFIG_BRUCE_SD_PIN_MISO=19
-CONFIG_BRUCE_SD_PIN_SCK=18
-CONFIG_BRUCE_SD_PIN_CS=4
+CONFIG_BRUCE_SD_HAL=y
 
 # Buttons: BtnA/B/C, the classic M5Stack Basic 3-button row (this exact
 # GPIO39/38/37 pinout is standard across the whole M5Stack Basic/Gray/Go

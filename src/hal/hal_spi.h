@@ -22,7 +22,7 @@ typedef struct {
     int8_t sck;
     int8_t mosi;
     int8_t miso; /* -1: none. */
-    uint16_t max_transfer; /* Bytes in one transaction. */
+    uint32_t max_transfer; /* Bytes in one transaction (an LCD sends a whole frame in one). */
 } hal_spi_master_config_t;
 
 extern const hal_driver_t hal_spi_master_driver;

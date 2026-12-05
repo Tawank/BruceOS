@@ -22,33 +22,12 @@ CONFIG_BRUCE_BOARD_I2C_ENABLED=y
 CONFIG_BRUCE_BOARD_I2C_SDA_GPIO=8
 CONFIG_BRUCE_BOARD_I2C_SCL_GPIO=18
 
-# Display: SPI2_HOST, ST7789 170x320 physical panel, portrait (rotation 3).
-# The 170-wide panel needs a different addressable-RAM offset table than the
-# 135-wide Cardputer/StickC panels (see src/Kconfig.projbuild's help text),
-# taken from TFT_eSPI's own ST7789_Rotation.h table for TFT_WIDTH==170.
+# Display: board.c's "display", an ST7789 170x320 on the SPI2 bus it shares
+# with the SD card, and "backlight" (capped at 254 for its boost converter).
+# Portrait wiring, rotation 3.
 CONFIG_BRUCE_DISPLAY_WIDTH=170
 CONFIG_BRUCE_DISPLAY_HEIGHT=320
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=9
-CONFIG_BRUCE_DISPLAY_PIN_SCK=11
-CONFIG_BRUCE_DISPLAY_PIN_CS=41
-CONFIG_BRUCE_DISPLAY_PIN_DC=16
-CONFIG_BRUCE_DISPLAY_PIN_RST=40
-CONFIG_BRUCE_DISPLAY_PIN_BL=21
-# This board's backlight boost converter flickers at a literal 100% PWM
-# duty cycle - the legacy Arduino driver's analogWrite(TFT_BL, ...) always
-# capped out at 254, never 255, for exactly this reason (see
-# BRUCE_DISPLAY_BACKLIGHT_MAX_LEVEL's help text).
-CONFIG_BRUCE_DISPLAY_BACKLIGHT_MAX_LEVEL=254
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION0=35
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION0=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION1=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION1=35
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION2=35
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION2=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION3=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION3=35
 
 # Audio: I2S DAC (NS4168 amp). LRCLK/WS shares GPIO40 with the display reset
 # line above; this matches the legacy pins_arduino.h exactly (display reset
@@ -64,13 +43,9 @@ CONFIG_BRUCE_BATTERY_ENABLED=y
 CONFIG_BRUCE_BATTERY_BACKEND_BQ27220=y
 CONFIG_BRUCE_BATTERY_BQ27220_I2C_ADDR=0x55
 
-# SD card: shares the SPI3_HOST radio bus (same pins as NRF24 below).
+# SD card: board.c's "sd", on the display's SPI2 bus (the same wires).
 CONFIG_BRUCE_SD_ENABLED=y
-CONFIG_BRUCE_SD_SPI_HOST=2
-CONFIG_BRUCE_SD_PIN_MOSI=9
-CONFIG_BRUCE_SD_PIN_MISO=10
-CONFIG_BRUCE_SD_PIN_SCK=11
-CONFIG_BRUCE_SD_PIN_CS=13
+CONFIG_BRUCE_SD_HAL=y
 
 # Buttons: this board's primary input is a rotary encoder (turn + press,
 # legacy ENCODER_INA/INB/KEY) plus a back button (legacy BK_BTN). The
@@ -110,7 +85,8 @@ CONFIG_BRUCE_INPUT_POLL_PERIOD_MS=5
 CONFIG_BRUCE_IR_TX_GPIO=2
 CONFIG_BRUCE_IR_RX_GPIO=1
 
-# NRF24: shares the SPI3_HOST radio bus (same pins as the SD card above).
+# NRF24: on the SPI3_HOST radio bus, over the same wires as the display and
+# SD card's SPI2 bus (core/spi/spi.c fixes the radios to SPI3).
 CONFIG_BRUCE_NRF24_SCK_GPIO=11
 CONFIG_BRUCE_NRF24_MISO_GPIO=10
 CONFIG_BRUCE_NRF24_MOSI_GPIO=9

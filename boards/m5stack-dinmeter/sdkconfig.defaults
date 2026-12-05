@@ -15,25 +15,15 @@
 # sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_BRUCE_BOARD_ID="m5stack-dinmeter"
 
-# Display: SPI2_HOST, ST7789 135x240 physical panel - same size as
-# Cardputer/StickC Plus2/StickS3, so the default panel-gap table applies
-# unchanged (M5GFX's own offset_x=52/offset_y=40 for this exact panel size
-# matches those defaults too, just expressed through M5GFX's differently-
-# shaped per-rotation offset model rather than TFT_eSPI's 4-tuple one - see
-# src/Kconfig.projbuild's gap option help text). Portrait, rotation 3.
-# Backlight is a plain GPIO (M5GFX drives it as a normal PWM channel, no
-# PMIC/expander involved).
+# Display: board.c's "display", an ST7789 135x240 on SPI2, and a plain GPIO
+# "backlight" (M5GFX drives it as a normal PWM channel). The gaps are the
+# usual 135x240 ones, which match M5GFX's offset_x=52/offset_y=40 for this
+# panel. Portrait, rotation 3.
 CONFIG_BRUCE_DISPLAY_WIDTH=135
 CONFIG_BRUCE_DISPLAY_HEIGHT=240
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=5
-CONFIG_BRUCE_DISPLAY_PIN_SCK=6
-CONFIG_BRUCE_DISPLAY_PIN_CS=7
-CONFIG_BRUCE_DISPLAY_PIN_DC=4
-CONFIG_BRUCE_DISPLAY_PIN_RST=8
-CONFIG_BRUCE_DISPLAY_PIN_BL=9
 
 # Audio: LEDC PWM buzzer.
 CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER=y

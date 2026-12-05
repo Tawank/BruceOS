@@ -12,21 +12,14 @@
 # sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_BRUCE_BOARD_ID="m5stack-sticks3"
 
-# Display: SPI2_HOST, ST7789 135x240 physical panel (same size as
-# Cardputer/StickC Plus2/DinMeter, so the default panel-gap table applies
-# unchanged), portrait (rotation 3). Unlike the StickC Plus/CoreS3/Core2
-# family, this board's backlight is a plain GPIO, not PMIC/expander-driven.
+# Display: board.c's "display", an ST7789 135x240 on SPI2, and a plain GPIO
+# "backlight" (unlike the StickC Plus/CoreS3/Core2 family). Portrait,
+# rotation 3.
 CONFIG_BRUCE_DISPLAY_WIDTH=135
 CONFIG_BRUCE_DISPLAY_HEIGHT=240
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=39
-CONFIG_BRUCE_DISPLAY_PIN_SCK=40
-CONFIG_BRUCE_DISPLAY_PIN_CS=41
-CONFIG_BRUCE_DISPLAY_PIN_DC=45
-CONFIG_BRUCE_DISPLAY_PIN_RST=21
-CONFIG_BRUCE_DISPLAY_PIN_BL=38
 
 # Audio: this board has an ES8311 I2C audio codec (not a plain I2S DAC/amp
 # like NS4168 elsewhere in this tree) - it needs its own I2C register

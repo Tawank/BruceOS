@@ -22,8 +22,8 @@ dependencies:
     version: e4f50a5943108097c3835f70eca30f7b705ce2b4
   wolfssl/wolfssl: ^5.7.4
   wolfssl/wolfssh: ^1.4.20
-  # ILI9341 isn't built into esp_lcd's core (unlike ST7789); needed for
-  # boards with BRUCE_DISPLAY_PANEL_ILI9341 selected (e.g. m5stack-cores3).
+  # ILI9341 isn't built into esp_lcd's core (unlike ST7789); needed by
+  # src/hal/drivers/display/lcd.c's ili9341_driver (e.g. m5stack-cores3).
   espressif/esp_lcd_ili9341: ^2.0.2
   # Touch controller driver for boards with BRUCE_TOUCH_ENABLED (e.g.
   # m5stack-cores3's FT6336U, which is FT5x06-register-compatible).

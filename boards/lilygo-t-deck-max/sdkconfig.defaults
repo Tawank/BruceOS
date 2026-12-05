@@ -33,15 +33,12 @@ CONFIG_BRUCE_BOARD_I2C_HAL=y
 
 # ---- Display ----
 
-# E-paper on spi2, shared with the SD card; its pins are board.c's
-# "display". LilyGO runs the front light at 50/255, full power can brown
-# out the board.
-CONFIG_BRUCE_DISPLAY_PANEL_UC8253=y
+# E-paper on spi2, shared with the SD card: board.c's "display" and its
+# front light, "backlight".
+CONFIG_BRUCE_DISPLAY_EPAPER=y
 CONFIG_BRUCE_DISPLAY_WIDTH=240
 CONFIG_BRUCE_DISPLAY_HEIGHT=320
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=0
-CONFIG_BRUCE_DISPLAY_HAL=y
-CONFIG_BRUCE_DISPLAY_BACKLIGHT_MAX_LEVEL=64
 
 # ---- Audio ----
 

@@ -11,31 +11,15 @@
 # sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_BRUCE_BOARD_ID="xk404"
 
-# Display: SPI2_HOST, ST7789 240x280 physical panel, portrait (rotation 3).
-# No panel-gap offset: the legacy pinout doesn't define CGRAM_OFFSET, which
-# is what gates TFT_eSPI's whole per-panel offset table (see
-# TFT_Drivers/ST7789_Rotation.h in the legacy tree) - without it TFT_eSPI
-# leaves colstart/rowstart at 0 for every rotation, same as this board's
-# all-zero gap options below.
+# Display: board.c's "display", an ST7789 240x280 on the SPI2 bus it shares
+# with the SD card, and "backlight". No panel gaps: the legacy pinout doesn't
+# define CGRAM_OFFSET, which gates TFT_eSPI's whole per-panel offset table.
+# Portrait, rotation 3.
 CONFIG_BRUCE_DISPLAY_WIDTH=240
 CONFIG_BRUCE_DISPLAY_HEIGHT=280
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=18
-CONFIG_BRUCE_DISPLAY_PIN_SCK=17
-CONFIG_BRUCE_DISPLAY_PIN_CS=7
-CONFIG_BRUCE_DISPLAY_PIN_DC=15
-CONFIG_BRUCE_DISPLAY_PIN_RST=16
-CONFIG_BRUCE_DISPLAY_PIN_BL=6
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION0=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION0=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION1=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION1=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION2=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION2=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION3=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION3=0
 
 # Audio: LEDC PWM buzzer.
 CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER=y
@@ -47,16 +31,9 @@ CONFIG_BRUCE_AUDIO_BUZZER_GPIO=40
 # it would need its own driver. Left disabled rather than reading garbage.
 # CONFIG_BRUCE_BATTERY_ENABLED is not set
 
-# SD card: shares the display's SPI host/pins (same physical bus as TFT
-# MOSI/SCK/MISO above) - see BRUCE_SD_SPI_HOST's help text for why this is
-# safe (the SD driver attaches as a second device on an already-initialized
-# host rather than erroring).
+# SD card: board.c's "sd", on the display's SPI2 bus (the same wires).
 CONFIG_BRUCE_SD_ENABLED=y
-CONFIG_BRUCE_SD_SPI_HOST=1
-CONFIG_BRUCE_SD_PIN_MOSI=18
-CONFIG_BRUCE_SD_PIN_MISO=8
-CONFIG_BRUCE_SD_PIN_SCK=17
-CONFIG_BRUCE_SD_PIN_CS=3
+CONFIG_BRUCE_SD_HAL=y
 
 # Buttons: 5 physical buttons (legacy "HAS_5_BUTTONS") - SEL is the
 # select/OK button; A/B are UP/DW; C/D are the R/L side buttons (button D

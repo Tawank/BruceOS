@@ -12,22 +12,14 @@
 # sdkconfig.defaults.esp32 (classic-BT / IRAM tuning) since this target is
 # plain esp32, per ESP-IDF's target-dependent sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32"
+CONFIG_BRUCE_BOARD_ID="m5stack-cplus1_1"
 
-# Display: SPI2_HOST, ST7789V2 135x240 physical panel (same size as
-# Cardputer/StickC Plus2, so the default panel-gap table applies unchanged),
-# portrait (rotation 3). No backlight GPIO - TFT_BL is not wired on this
-# board (backlight is always on once the display is powered), so BL is left
-# at -1 and the driver skips backlight PWM setup for it.
+# Display: board.c's "display", an ST7789V2 135x240 on SPI2. No backlight
+# pin: TFT_BL is not wired (the light is on whenever the display is
+# powered), so it can't dim. Portrait, rotation 3.
 CONFIG_BRUCE_DISPLAY_WIDTH=135
 CONFIG_BRUCE_DISPLAY_HEIGHT=240
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=15
-CONFIG_BRUCE_DISPLAY_PIN_SCK=13
-CONFIG_BRUCE_DISPLAY_PIN_CS=5
-CONFIG_BRUCE_DISPLAY_PIN_DC=23
-CONFIG_BRUCE_DISPLAY_PIN_RST=18
-CONFIG_BRUCE_DISPLAY_PIN_BL=-1
 
 # Audio: LEDC PWM buzzer.
 CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER=y

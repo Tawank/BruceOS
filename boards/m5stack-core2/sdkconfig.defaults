@@ -19,41 +19,21 @@
 # sdkconfig.defaults.esp32 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32"
+CONFIG_BRUCE_BOARD_ID="m5stack-core2"
 
 # Board I2C bus (SYS_I2C in the legacy pinout, NOT the separate external
-# GROVE_SDA/GROVE_SCL port pins): shared by the AXP192 PMIC (battery,
-# backlight) and the FT6336 touch controller below.
+# GROVE_SDA/GROVE_SCL port pins), board.c's i2c0 (SDA 21, SCL 22): shared
+# by the AXP192 PMIC (battery, LDO2) and the FT6336 touch controller below.
 CONFIG_BRUCE_BOARD_I2C_ENABLED=y
-CONFIG_BRUCE_BOARD_I2C_SDA_GPIO=21
-CONFIG_BRUCE_BOARD_I2C_SCL_GPIO=22
+CONFIG_BRUCE_BOARD_I2C_HAL=y
 
-# Display: ILI9341 240x320 physical panel over SPI, landscape (rotation 1).
-# No RAM-offset gap, same reasoning as m5stack-cores3/m5stack-core. RST is
-# -1 (not wired, same as CoreS3 - software reset fallback).
-CONFIG_BRUCE_DISPLAY_PANEL_ILI9341=y
+# Display: board.c's "display", an ILI9341 240x320 on the SPI2 bus it shares
+# with the SD card. Its backlight and the LCD/SD logic run off the AXP192's
+# LDO2, which board.c turns on at boot (on/off only, no dimming).
+# Landscape, rotation 1.
 CONFIG_BRUCE_DISPLAY_WIDTH=240
 CONFIG_BRUCE_DISPLAY_HEIGHT=320
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=1
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=23
-CONFIG_BRUCE_DISPLAY_PIN_SCK=18
-CONFIG_BRUCE_DISPLAY_PIN_CS=5
-CONFIG_BRUCE_DISPLAY_PIN_DC=15
-CONFIG_BRUCE_DISPLAY_PIN_RST=-1
-CONFIG_BRUCE_DISPLAY_PIN_BL=-1
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION0=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION0=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION1=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION1=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION2=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION2=0
-CONFIG_BRUCE_DISPLAY_GAP_X_ROTATION3=0
-CONFIG_BRUCE_DISPLAY_GAP_Y_ROTATION3=0
-
-# Backlight: powered from AXP192 LDO2 (which also feeds the LCD/SD logic
-# rail itself on this board) - on/off only, no dimming.
-CONFIG_BRUCE_DISPLAY_BACKLIGHT_AXP192_LDO2_ENABLED=y
-CONFIG_BRUCE_DISPLAY_BACKLIGHT_AXP192_I2C_ADDR=0x34
 
 # Touch: FT6336 over the board I2C bus above. x_max/y_max reuse the
 # panel's native width/height from the Display section; swap_xy/mirror_x
@@ -78,13 +58,9 @@ CONFIG_BRUCE_BATTERY_ENABLED=y
 CONFIG_BRUCE_BATTERY_BACKEND_AXP192=y
 CONFIG_BRUCE_BATTERY_AXP192_I2C_ADDR=0x34
 
-# SD card: shares the display's SPI host/pins.
+# SD card: board.c's "sd", on the display's SPI2 bus (the same wires).
 CONFIG_BRUCE_SD_ENABLED=y
-CONFIG_BRUCE_SD_SPI_HOST=1
-CONFIG_BRUCE_SD_PIN_MOSI=23
-CONFIG_BRUCE_SD_PIN_MISO=38
-CONFIG_BRUCE_SD_PIN_SCK=18
-CONFIG_BRUCE_SD_PIN_CS=4
+CONFIG_BRUCE_SD_HAL=y
 
 # No physical buttons on this board (legacy BTN_PIN=-1) - touch above is
 # the only input.

@@ -445,15 +445,16 @@ first, deferring any whose bus, pin controller or rail isn't ready. Core
 code finds a device by role name (`hal_device_find("modem")`), asks for its
 pins by role and switches its power, without knowing whether a pin is an
 ESP GPIO or an expander pin; all of that is in the board file. A board
-without `board.c` has no HAL devices and those calls do nothing. Only the
-T-Deck MAX's buses (I2C, and the SPI host the SD card and e-paper share),
-its XL9555 and what that powers (GPS, modem power, PWRKEY, audio routing)
-its BQ27220 battery gauge (`BRUCE_BATTERY_BACKEND_HAL`), CST3530 touch
-(`BRUCE_TOUCH_HAL`) and TCA8418 keyboard controller
-(`BRUCE_KEYBOARD_TCA8418_HAL`) have moved so far. There `BRUCE_BOARD_I2C_HAL` makes `board_i2c__acquire()`,
+without `board.c` has no HAL devices and those calls do nothing. Every
+board's display, backlight and power-hold pin have moved (each board has a
+`board.c`), and on the T-Deck MAX its buses (I2C, and the SPI host the SD
+card and e-paper share), its XL9555 and what that powers (GPS, modem power,
+PWRKEY, audio routing), its BQ27220 battery gauge
+(`BRUCE_BATTERY_BACKEND_HAL`), CST3530 touch (`BRUCE_TOUCH_HAL`) and TCA8418
+keyboard controller (`BRUCE_KEYBOARD_TCA8418_HAL`). There `BRUCE_BOARD_I2C_HAL` makes `board_i2c__acquire()`,
 `board_i2c__pins()` and `board_i2c__speed_hz()` answer from the HAL's I2C
-bus, so its pins live only in `board.c`; `BRUCE_SD_HAL` and `BRUCE_DISPLAY_HAL`
-do the same for the SD card and the e-paper (`sd` and `display` on `spi2`),
+bus, so its pins live only in `board.c`; `BRUCE_SD_HAL` does the same for
+the SD card (`sd` on `spi2`, next to the e-paper `display`),
 and a hog (`spi2_quiet`) keeps the bus's chip selects off from boot; the BHI260AP
 (`imu`) loads Bosch's firmware from `/lib/firmware` on its first
 `hal_device_get()`. The XL9555 keeps its outputs through an ESP restart

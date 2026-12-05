@@ -6,25 +6,18 @@
 # sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
 # sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
+CONFIG_BRUCE_BOARD_ID="m5stack-cardputer"
 
 # ---- Chip, flash and memory ----
 
 # QIO flash. No PSRAM, so sdkconfig.defaults.no-psram applies.
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 
-# Display: SPI2_HOST, ST7789V2 135x240 physical panel, landscape (rotation 1).
+# Display: board.c's "display", an ST7789V2 135x240 on SPI2 at 80 MHz, and
+# "backlight". Landscape, rotation 1.
 CONFIG_BRUCE_DISPLAY_WIDTH=135
 CONFIG_BRUCE_DISPLAY_HEIGHT=240
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=1
-CONFIG_BRUCE_DISPLAY_SPI_HOST=1
-CONFIG_BRUCE_DISPLAY_PIN_MOSI=35
-CONFIG_BRUCE_DISPLAY_PIN_SCK=36
-# The Cardputer ST7789V2 panel supports the ESP32-S3's 80 MHz SPI clock.
-CONFIG_BRUCE_DISPLAY_SPI_PCLK_HZ=80000000
-CONFIG_BRUCE_DISPLAY_PIN_CS=37
-CONFIG_BRUCE_DISPLAY_PIN_DC=34
-CONFIG_BRUCE_DISPLAY_PIN_RST=33
-CONFIG_BRUCE_DISPLAY_PIN_BL=38
 
 # Audio: I2S DAC.
 CONFIG_BRUCE_AUDIO_BACKEND_I2S=y

@@ -98,12 +98,16 @@ menu "Bruce hardware configuration"
     endmenu
 
     menu "Display"
+        # The panel, its bus, pins and backlight are board.c's "display"
+        # and "backlight" devices (src/hal/drivers/display). What stays here
+        # sizes Core's framebuffer and picks its e-paper behavior at build
+        # time, so it must match board.c's panel.
         config BRUCE_DISPLAY_WIDTH
             int "Panel native width (px)"
             default 135
             help
                 Native panel width before rotation, i.e. the shorter side on
-                every board shipped so far (both use a 135x240 ST7789V2).
+                every board shipped so far.
 
         config BRUCE_DISPLAY_HEIGHT
             int "Panel native height (px)"
@@ -114,301 +118,17 @@ menu "Bruce hardware configuration"
             default 1
             range 0 3
             help
-                0-3, passed to display_driver__configure_rotation(). Rotation
-                1/3 swap X/Y (landscape); 0/2 do not (portrait).
+                0-3 quarter turns. Rotation 1/3 swap X/Y (landscape); 0/2 do
+                not (portrait).
 
-        choice BRUCE_DISPLAY_PANEL_CONTROLLER
-            prompt "LCD panel controller"
-            default BRUCE_DISPLAY_PANEL_ST7789
-            help
-                Which display controller chip the panel uses. Both are driven
-                over an interface (see BRUCE_DISPLAY_BUS below); their init
-                sequences and addressable-RAM layout differ.
-
-            config BRUCE_DISPLAY_PANEL_ST7789
-                bool "ST7789 / ST7789V2"
-
-            config BRUCE_DISPLAY_PANEL_ILI9341
-                bool "ILI9341"
-
-            config BRUCE_DISPLAY_PANEL_UC8253
-                bool "UC8253 black-and-white e-paper (e.g. GDEQ031T10)"
-                help
-                    SPI only. Drawing goes into a 1-bit buffer (dithered)
-                    and the panel refreshes in the background shortly
-                    after drawing stops.
-        endchoice
-
-        choice BRUCE_DISPLAY_BUS
-            prompt "LCD bus"
-            default BRUCE_DISPLAY_BUS_SPI
-            help
-                Most boards wire the panel over SPI; some (e.g. the LilyGO
-                T-Display S3) use an 8-bit parallel (Intel 8080/i80) bus
-                instead. This changes which of the pin options below apply.
-
-            config BRUCE_DISPLAY_BUS_SPI
-                bool "SPI"
-
-            config BRUCE_DISPLAY_BUS_I80
-                bool "8-bit parallel (i80)"
-                depends on !BRUCE_DISPLAY_PANEL_UC8253
-        endchoice
-
-        config BRUCE_DISPLAY_HAL
-            bool "Pins from the board file (board.c)"
-            depends on BRUCE_DISPLAY_PANEL_UC8253
+        config BRUCE_DISPLAY_EPAPER
+            bool "E-paper panel"
             default n
             help
-                board.c's "display" device: pins "cs", "dc", "reset",
-                "busy" and "backlight", on its SPI bus's host and pins,
-                instead of the pin options below.
-
-        config BRUCE_DISPLAY_SPI_HOST
-            int "LCD SPI host"
-            depends on BRUCE_DISPLAY_BUS_SPI && !BRUCE_DISPLAY_HAL
-            default 1
-            range 0 2
-            help
-                Numeric spi_host_device_t value (SPI1_HOST=0, SPI2_HOST=1,
-                SPI3_HOST=2) the LCD panel is wired to.
-
-        config BRUCE_DISPLAY_PIN_MOSI
-            int "LCD MOSI GPIO"
-            depends on BRUCE_DISPLAY_BUS_SPI && !BRUCE_DISPLAY_HAL
-            default 35
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_SCK
-            int "LCD SCK GPIO"
-            depends on BRUCE_DISPLAY_BUS_SPI && !BRUCE_DISPLAY_HAL
-            default 36
-            range 0 48
-
-        config BRUCE_DISPLAY_SPI_PCLK_HZ
-            int "LCD SPI clock (Hz)"
-            depends on BRUCE_DISPLAY_BUS_SPI
-            default 40000000
-            range 1000000 80000000
-            help
-                40 MHz is a conservative default that works on short,
-                PCB-routed traces. Many ST7789/ILI9341 panels are rated for
-                60-80 MHz and raising this shortens every frame transfer;
-                lower it instead on jumper-wired prototypes or long/noisy
-                SPI runs if the panel shows tearing or garbage pixels.
-
-        config BRUCE_DISPLAY_PIN_D0
-            int "LCD i80 data GPIO 0"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 39
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_D1
-            int "LCD i80 data GPIO 1"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 40
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_D2
-            int "LCD i80 data GPIO 2"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 41
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_D3
-            int "LCD i80 data GPIO 3"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 42
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_D4
-            int "LCD i80 data GPIO 4"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 45
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_D5
-            int "LCD i80 data GPIO 5"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 46
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_D6
-            int "LCD i80 data GPIO 6"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 47
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_D7
-            int "LCD i80 data GPIO 7"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 48
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_WR
-            int "LCD i80 WR (write strobe) GPIO"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 8
-            range 0 48
-
-        config BRUCE_DISPLAY_I80_PCLK_HZ
-            int "LCD i80 pixel clock (Hz)"
-            depends on BRUCE_DISPLAY_BUS_I80
-            default 10000000
-            range 1000000 20000000
-            help
-                Parallel-bus timing is stricter than SPI's; 10 MHz is a
-                conservative default that works on jumper-wired prototypes
-                as well as PCB-routed boards. Raise it if the panel supports
-                a faster write cycle and the wiring is short/clean.
-
-        config BRUCE_DISPLAY_PIN_CS
-            int "LCD CS GPIO"
-            depends on !BRUCE_DISPLAY_HAL
-            default 37
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_DC
-            int "LCD DC GPIO"
-            depends on !BRUCE_DISPLAY_HAL
-            default 34
-            range 0 48
-
-        config BRUCE_DISPLAY_PIN_RST
-            int "LCD RST GPIO"
-            depends on !BRUCE_DISPLAY_HAL
-            default 33
-            range -1 48
-            help
-                -1 if the panel has no reset line wired to a GPIO (the
-                driver falls back to a software reset command in that case).
-
-        config BRUCE_DISPLAY_PIN_BL
-            int "LCD backlight GPIO"
-            depends on !BRUCE_DISPLAY_HAL
-            default 38
-            range -1 48
-            help
-                -1 if the panel's backlight is not switched through a GPIO
-                Bruce can drive directly - e.g. tied to a PMIC rail that is
-                always on once powered, or gated through an I2C GPIO
-                expander (see BRUCE_DISPLAY_BACKLIGHT_I2C_EXPANDER_ENABLED
-                below). Either way the driver skips backlight PWM setup.
-
-        config BRUCE_DISPLAY_PIN_BUSY
-            int "E-paper BUSY GPIO"
-            depends on BRUCE_DISPLAY_PANEL_UC8253 && !BRUCE_DISPLAY_HAL
-            default -1
-            range -1 48
-
-        config BRUCE_DISPLAY_BACKLIGHT_I2C_EXPANDER_ENABLED
-            bool "Backlight enabled via I2C GPIO expander (AW9523)"
-            depends on BRUCE_BOARD_I2C_ENABLED
-            default n
-            help
-                Some boards (e.g. M5Stack CoreS3) gate their backlight boost
-                converter through a pin on an AW9523 I2C GPIO expander
-                rather than a GPIO Bruce can drive directly - leave
-                BRUCE_DISPLAY_PIN_BL at -1 in that case. This performs a
-                single one-time enable write at display init; the backlight
-                is not dimmable through this path.
-
-        config BRUCE_DISPLAY_BACKLIGHT_I2C_ADDR
-            hex "Backlight I2C GPIO expander address"
-            depends on BRUCE_DISPLAY_BACKLIGHT_I2C_EXPANDER_ENABLED
-            default 0x58
-
-        config BRUCE_DISPLAY_BACKLIGHT_I2C_BIT
-            int "Backlight enable bit (AW9523 P1.x)"
-            depends on BRUCE_DISPLAY_BACKLIGHT_I2C_EXPANDER_ENABLED
-            default 7
-            range 0 7
-            help
-                Which bit of the AW9523's P1 output register (register
-                0x03) to set. Only P1 (not P0) is supported, since that is
-                what every known board wires the backlight boost-enable
-                pin to.
-
-        config BRUCE_DISPLAY_BACKLIGHT_AXP192_LDO2_ENABLED
-            bool "Backlight powered from AXP192 LDO2 (M5Stack Core2 and similar)"
-            depends on BRUCE_BOARD_I2C_ENABLED
-            default n
-            help
-                Some boards (e.g. M5Stack Core2) power their backlight
-                (and often the LCD/SD logic rail too) from the AXP192
-                PMIC's LDO2 output rather than a GPIO - leave
-                BRUCE_DISPLAY_PIN_BL at -1 in that case. This sets LDO2 to
-                3.3V and enables it once at display init; not dimmable
-                through this path.
-
-        config BRUCE_DISPLAY_BACKLIGHT_AXP192_I2C_ADDR
-            hex "AXP192 I2C address (backlight)"
-            depends on BRUCE_DISPLAY_BACKLIGHT_AXP192_LDO2_ENABLED
-            default 0x34
-
-        config BRUCE_DISPLAY_BACKLIGHT_MAX_LEVEL
-            int "Maximum backlight PWM level (0-255)"
-            default 255
-            range 1 255
-            help
-                Caps the brightness value display_driver__set_backlight()
-                ever turns into an LEDC duty cycle, so 100% brightness in
-                the UI still leaves a sliver of PWM off-time rather than
-                driving the backlight pin to a literal, unswitched DC high.
-                Most boards are fine at the default (255 = no cap).
-
-                Some boards' backlight boost converter needs that off-time
-                to stay in regulation, and visibly flickers without it -
-                the LilyGO T-Embed family (both variants) is a known case:
-                the legacy Arduino driver's analogWrite(TFT_BL, ...) always
-                capped out at 254, never the full 255, for exactly this
-                reason.
-
-        # ST7789's addressable RAM is a fixed 240x320; a physically smaller
-        # panel is offset within it, and the offset swaps per rotation. These
-        # four (x, y) pairs are the same per-panel constants TFT_eSPI ships in
-        # TFT_Drivers/ST7789_Rotation.h for each known panel size - e.g. the
-        # 135x240 panel (Cardputer/StickC Plus2, defaults below) needs a
-        # different table than the 170x320 panel some other boards use.
-        config BRUCE_DISPLAY_GAP_X_ROTATION0
-            int "Panel gap X, rotation 0 (portrait)"
-            default 52
-            range 0 200
-
-        config BRUCE_DISPLAY_GAP_Y_ROTATION0
-            int "Panel gap Y, rotation 0 (portrait)"
-            default 40
-            range 0 200
-
-        config BRUCE_DISPLAY_GAP_X_ROTATION1
-            int "Panel gap X, rotation 1 (landscape)"
-            default 40
-            range 0 200
-
-        config BRUCE_DISPLAY_GAP_Y_ROTATION1
-            int "Panel gap Y, rotation 1 (landscape)"
-            default 53
-            range 0 200
-
-        config BRUCE_DISPLAY_GAP_X_ROTATION2
-            int "Panel gap X, rotation 2 (portrait, inverted)"
-            default 53
-            range 0 200
-
-        config BRUCE_DISPLAY_GAP_Y_ROTATION2
-            int "Panel gap Y, rotation 2 (portrait, inverted)"
-            default 40
-            range 0 200
-
-        config BRUCE_DISPLAY_GAP_X_ROTATION3
-            int "Panel gap X, rotation 3 (landscape, inverted)"
-            default 40
-            range 0 200
-
-        config BRUCE_DISPLAY_GAP_Y_ROTATION3
-            int "Panel gap Y, rotation 3 (landscape, inverted)"
-            default 52
-            range 0 200
+                board.c's display is black-and-white e-paper (e.g. the
+                UC8253). Presents only collect the changed area for the
+                panel's own refresh task, transfer buffers may live in
+                PSRAM, and the theme defaults to the E-paper preset.
     endmenu
 
     menu "Audio"

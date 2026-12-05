@@ -9,7 +9,6 @@
 #include "core_sdk/process.h"
 #include "core_sdk/runtime.h"
 #include "display_driver.h"
-#include "display_epd.h"
 #include "display_internal.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -20,7 +19,7 @@
 #include "freertos/semphr.h"
 #include "sdkconfig.h"
 
-#if CONFIG_BRUCE_DISPLAY_PANEL_UC8253 && CONFIG_SPIRAM
+#if CONFIG_BRUCE_DISPLAY_EPAPER && CONFIG_SPIRAM
 /* The e-paper driver converts transfers on the CPU; nothing DMAs these buffers. */
 #define DISPLAY__TRANSFER_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
 #else
@@ -162,8 +161,6 @@ static void display__ensure_lock(void) {
     if (s_registry_mutex == NULL) s_registry_mutex = xSemaphoreCreateRecursiveMutex();
     if (s_transfer_mutex == NULL) s_transfer_mutex = xSemaphoreCreateMutex();
 }
-
-void display__boot_backlight_off(void) { display_driver__boot_backlight_off(); }
 
 static void display__fade_in(void) {
 #if !CONFIG_BRUCE_QEMU_TEST_MODE
@@ -588,7 +585,7 @@ static bruce_result_t display__transfer_now_locked(bruce_display_rect_t rect, bo
 #endif
 }
 
-#if CONFIG_BRUCE_DISPLAY_PANEL_UC8253 && !CONFIG_BRUCE_QEMU_TEST_MODE
+#if CONFIG_BRUCE_DISPLAY_EPAPER && !CONFIG_BRUCE_QEMU_TEST_MODE
 /* E-paper shows about one frame a second, so converting every presented
  * frame would only slow the app down. Presents just collect the changed
  * area; the panel task pulls it (display_internal__epd_pull()) right before
@@ -598,7 +595,7 @@ static bruce_display_rect_t s_epd_dirty;
 static bruce_result_t display__transfer_locked(bruce_display_rect_t rect, bool fullscreen) {
     (void)fullscreen;
     s_epd_dirty = display_internal__rect_union(s_epd_dirty, rect);
-    display_epd__frame_ready();
+    display_driver__frame_ready();
     return BRUCE_OK;
 }
 
@@ -927,7 +924,7 @@ void display__deinit(void) {
 }
 
 bool display__is_epaper(void) {
-#if CONFIG_BRUCE_DISPLAY_PANEL_UC8253
+#if CONFIG_BRUCE_DISPLAY_EPAPER
     return true;
 #else
     return false;
@@ -935,14 +932,14 @@ bool display__is_epaper(void) {
 }
 
 void display__full_refresh(void) {
-#if CONFIG_BRUCE_DISPLAY_PANEL_UC8253
-    display_epd__request_full_refresh();
+#if !CONFIG_BRUCE_QEMU_TEST_MODE
+    display_driver__full_refresh();
 #endif
 }
 
 bruce_result_t display__wait_shown(uint32_t timeout_ms) {
-#if CONFIG_BRUCE_DISPLAY_PANEL_UC8253 && !CONFIG_BRUCE_QEMU_TEST_MODE
-    return display_epd__wait_shown(timeout_ms);
+#if !CONFIG_BRUCE_QEMU_TEST_MODE
+    return display_driver__wait_shown(timeout_ms);
 #else
     (void)timeout_ms;
     return BRUCE_OK;
@@ -950,8 +947,8 @@ bruce_result_t display__wait_shown(uint32_t timeout_ms) {
 }
 
 void display__freeze(bool frozen) {
-#if CONFIG_BRUCE_DISPLAY_PANEL_UC8253 && !CONFIG_BRUCE_QEMU_TEST_MODE
-    display_epd__freeze(frozen);
+#if !CONFIG_BRUCE_QEMU_TEST_MODE
+    display_driver__freeze(frozen);
 #else
     (void)frozen;
 #endif

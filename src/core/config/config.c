@@ -104,7 +104,7 @@ static void config__set_defaults(config__t *cfg) {
     config__free_config(cfg);
     memset(cfg, 0, sizeof(*cfg));
 
-#if CONFIG_BRUCE_DISPLAY_PANEL_UC8253
+#if CONFIG_BRUCE_DISPLAY_EPAPER
     /* The "E-paper" theme preset: black ink on white paper. */
     cfg->colorPrimary = cfg->colorSecondary = 0x0000;
     cfg->colorBackground = cfg->colorSurface = 0xFFFF;

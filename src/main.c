@@ -265,7 +265,6 @@ void app_main(void) {
     ESP_LOGW("boot", "reset reason: %d", (int)esp_reset_reason());
     device__power_management_init();
     hal__init();
-    display__boot_backlight_off();
 
     bool storage_ok = init_storage();
     if (storage_ok && !config__init()) printf("Configuration is unavailable; using in-memory defaults\n");

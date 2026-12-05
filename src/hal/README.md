@@ -23,8 +23,8 @@ device class at a time.
   `HAL_CLASS_KEYPAD` (`hal_keypad.h`), `HAL_CLASS_IMU` (`hal_imu.h`),
   `HAL_CLASS_HAPTIC` (`hal_haptic.h`), `HAL_CLASS_CHARGER` (`hal_charger.h`),
   `HAL_CLASS_GPIO` (`hal_gpio.h`), `HAL_CLASS_RF` (`hal_rf.h`),
-  `HAL_CLASS_RAIL` (`hal_rail.h`). More come with the drivers that need
-  them (display, audio codec...).
+  `HAL_CLASS_DISPLAY` (`hal_display.h`), `HAL_CLASS_RAIL` (`hal_rail.h`).
+  More come with the drivers that need them (audio codec...).
 - **Pins** (`hal_pin_t`): a controller and a pin number. The controller is
   NULL for the SoC's GPIO, or any GPIO-class device: an I2C expander pin
   works exactly like an ESP pin. Levels are logical; `HAL_PIN_ACTIVE_LOW`
@@ -86,12 +86,35 @@ bus pin. Code in `src/core` that still sets up its own chips uses the same
 buses: with `CONFIG_BRUCE_BOARD_I2C_HAL`, `board_i2c__acquire()`,
 `board_i2c__pins()` and `board_i2c__speed_hz()` give the first HAL I2C bus
 and its `hal_i2c_master_config_t` instead of the Kconfig pins. With
-`CONFIG_BRUCE_SD_HAL` and `CONFIG_BRUCE_DISPLAY_HAL` (e-paper so far), the
-SD card and display take their chip's pins from board.c's driverless `sd`
-and `display` devices and the host and bus pins from their bus
-(`hal_spi_bus_config()`). The SD
-card and display drivers find the SPI host already set up and only add
-their chip to it.
+`CONFIG_BRUCE_SD_HAL`, the SD card takes its chip select from board.c's
+driverless `sd` device and the host and bus pins from its bus
+(`hal_spi_bus_config()`); it finds the SPI host already set up and only
+adds its chip to it. A display on the same bus shares it the same way.
+
+## Display
+
+A display-class driver (`drivers/display/`) takes RGB565 rectangles from
+Core's display (`src/core/display`) and puts them on its panel
+(`hal_display.h`): `lcd.c`'s `st7789_driver` and `ili9341_driver` through
+ESP-IDF's esp_lcd, on an SPI bus or, with pins `wr` and `d0`..`d7` and no
+bus, the 8-bit parallel i80 bus; `uc8253.c` for the T-Deck MAX's e-paper,
+which keeps a 1-bit frame and refreshes it from its own task. The panel
+comes up on the first `hal_device_get()`, when Core's display starts, and
+its rails (CoreS3's backlight enable) after it. Core gives the driver its
+callbacks first (`hal_display_set_callbacks()`): a transfer finished, and
+for e-paper, pull what changed before a refresh and the dither and full
+refresh settings. Rotation gaps, the bus and the clock are the board's
+(`lcd_config_t`); the panel's size and whether it is e-paper stay in Kconfig
+(`BRUCE_DISPLAY_WIDTH`/`HEIGHT`/`EPAPER`), since they size Core's
+framebuffer at build time.
+
+The backlight is board.c's `backlight`, any LED-class device: Core sets it
+with `hal_led_set()` and fades it with `hal_led_fade()`. Most boards use
+`pwm_led_driver` with 13 bits, fading and, where the boost converter
+flickers at full duty, a `max` below 255. A light that is only switched
+(Core2's AXP192 LDO2, a hog; CoreS3's AW9523 pin, a rail on the display)
+has no `backlight` and doesn't dim. `drivers/gpio/aw9523.c` and
+`drivers/pmic/axp192.c` (its supplies as GPIO-class pins) switch those.
 
 ## Battery
 
