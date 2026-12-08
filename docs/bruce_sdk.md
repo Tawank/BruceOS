@@ -13718,7 +13718,7 @@ bindings.
 bool input__has_touch(void);
 ```
 
-True if the device has a touchscreen (BRUCE_INPUT_TOUCH events).
+True if the device has a touchscreen, or a mouse is attached (BRUCE_INPUT_TOUCH events).
 
 ### Returns
 

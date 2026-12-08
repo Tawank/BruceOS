@@ -187,7 +187,7 @@ bool input__wait_long_press(const bruce_input_event_t *press, uint32_t long_ms);
  */
 bool input__check(int32_t code, bool consume);
 
-/** @brief True if the device has a touchscreen (BRUCE_INPUT_TOUCH events). */
+/** @brief True if the device has a touchscreen, or a mouse is attached (BRUCE_INPUT_TOUCH events). */
 bool input__has_touch(void);
 
 /** @brief True if the device has a keyboard (letter and arrow keys), not just a few buttons. */

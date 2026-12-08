@@ -12,6 +12,9 @@
 #include "core_sdk/dialog.h"
 #include "core_sdk/ext_mem_loader.h"
 #include "core_sdk/process.h"
+#include "core/device/device.h"
+
+#include "freertos/FreeRTOS.h" // IWYU pragma: keep
 
 #include "esp_log.h"
 
@@ -239,4 +242,27 @@ void input_hotkey__run_action(const char *action) {
         ext_mem_loader__format_error_message(action, result, message, sizeof(message));
         (void)dialog__message(BRUCE_DIALOG_ERROR, "Launch failed", message);
     }
+}
+
+static portMUX_TYPE s_queued_lock = portMUX_INITIALIZER_UNLOCKED;
+static char s_queued_action[BRUCE_CONFIG_HOTKEY_ACTION_MAX_LEN + 1];
+
+bool input_hotkey__queue_chord(const char *chord) {
+    char action[BRUCE_CONFIG_HOTKEY_ACTION_MAX_LEN + 1];
+    uint32_t hold_ms = 0;
+    if (!input_hotkey__find(chord, &hold_ms, action, sizeof(action), NULL) || hold_ms != 0) return false;
+    taskENTER_CRITICAL(&s_queued_lock);
+    memcpy(s_queued_action, action, sizeof(s_queued_action));
+    taskEXIT_CRITICAL(&s_queued_lock);
+    device__wake_waiter(DEVICE__WAITER_INPUT);
+    return true;
+}
+
+void input_hotkey__run_queued(void) {
+    char action[BRUCE_CONFIG_HOTKEY_ACTION_MAX_LEN + 1];
+    taskENTER_CRITICAL(&s_queued_lock);
+    memcpy(action, s_queued_action, sizeof(action));
+    s_queued_action[0] = '\0';
+    taskEXIT_CRITICAL(&s_queued_lock);
+    input_hotkey__run_action(action);
 }

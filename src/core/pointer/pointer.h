@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* A mouse as a finger: a pointer on screen, and the left button touching
@@ -14,3 +15,7 @@ void pointer__report(uint8_t buttons, int dx, int dy, int wheel);
 void pointer__poll(void);
 /* The device is gone: lets go of a touch and removes the pointer. */
 void pointer__end(void);
+/* A mouse has reported since it was attached: input__has_touch() is then
+ * true, so screens that take taps take its clicks on boards without a
+ * touchscreen too. */
+bool pointer__attached(void);

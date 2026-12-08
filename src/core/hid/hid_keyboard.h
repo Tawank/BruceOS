@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,3 +18,9 @@ bruce_result_t hid_keyboard__report(hid_keyboard_t *keyboard, const uint8_t *dat
 
 /* Releases every key still down and forgets them. */
 void hid_keyboard__release_all(hid_keyboard_t *keyboard);
+
+/* Offered each key press as a hotkey chord, in the built-in keyboard's form
+ * ("ctrl + tab", "alt + shift + a", "f"); true when it took the press, which
+ * then never reaches the app. Called on the keyboard's own task. */
+typedef bool (*hid_keyboard__chord_handler_t)(const char *chord);
+void hid_keyboard__set_chord_handler(hid_keyboard__chord_handler_t handler);

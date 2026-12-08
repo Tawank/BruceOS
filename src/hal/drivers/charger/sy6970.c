@@ -5,25 +5,31 @@
 #include "hal/hal_charger.h"
 #include "hal/hal_i2c.h"
 
-/* Registers from Silergy's AN_SY6970 (Rev 0.1). */
+/* Registers from Silergy's AN_SY6970 (Rev 0.1); TI's BQ25896 datasheet
+ * (SLUSBX4) has the same map. */
 #define SY6970_REG_ADC 0x02    /* Bit 7 CONV_START: one measurement, done within 1 s. */
 #define SY6970_REG_CONTROL 0x03 /* Bit 6 WD_RST, bit 5 OTG_CONFIG (boost, with the OTG pin high). */
 #define SY6970_REG_BATFET 0x09  /* Bit 5 BATFET_DIS, bit 3 BATFET_DLY. */
 #define SY6970_REG_STATUS 0x0B /* 7:5 BUS_STAT, 4:3 CHRG_STAT, 2 PG_STAT. */
 #define SY6970_REG_VBUS 0x11   /* 6:0 BUSV: 2.6 V + 100 mV steps. */
 #define SY6970_REG_ICHG 0x12   /* 6:0 ICHGR: 50 mA steps. */
-#define SY6970_REG_PART 0x14   /* 5:3 PN, 001. */
+#define SY6970_REG_PART 0x14   /* 5:3 PN: 001 SY6970, 000 BQ25896. */
 #define SY6970_CONV_START 0x80
 #define SY6970_WD_RST 0x40
 #define SY6970_OTG_CONFIG 0x20
 #define SY6970_BATFET_DIS 0x20
 #define SY6970_BATFET_DLY 0x08
-#define SY6970_PN 1
 #define SY6970_SPEED_HZ 400000
 #define SY6970_TIMEOUT_MS 100
 
 typedef struct {
+    uint8_t part;                        /* PN in REG14. */
+    const bruce_power_input_t *inputs; /* By VBUS_STAT. */
+} sy6970_variant_t;
+
+typedef struct {
     i2c_master_dev_handle_t i2c;
+    const bruce_power_input_t *inputs;
     bool measuring; /* A measurement was started while something was plugged in. */
     bool otg;
     int32_t input_mv;
@@ -41,22 +47,39 @@ static bool sy6970__write(i2c_master_dev_handle_t i2c, uint8_t reg, uint8_t valu
     return i2c_master_transmit(i2c, data, sizeof(data), SY6970_TIMEOUT_MS) == ESP_OK;
 }
 
-static bruce_result_t sy6970__probe(const hal_device_t *device) {
+static const sy6970_variant_t s_sy6970 = {
+    .part = 1,
+    .inputs = (const bruce_power_input_t[8]){
+        BRUCE_POWER_INPUT_NONE,         BRUCE_POWER_INPUT_USB_HOST,     BRUCE_POWER_INPUT_USB_CHARGING_HOST,
+        BRUCE_POWER_INPUT_USB_CHARGER,  BRUCE_POWER_INPUT_FAST_CHARGER, BRUCE_POWER_INPUT_ADAPTER,
+        BRUCE_POWER_INPUT_ADAPTER,      BRUCE_POWER_INPUT_OTG,
+    },
+};
+
+/* VBUS_STAT 011-110 are reserved on the BQ25896. */
+static const sy6970_variant_t s_bq25896 = {
+    .part = 0,
+    .inputs = (const bruce_power_input_t[8]){
+        BRUCE_POWER_INPUT_NONE,    BRUCE_POWER_INPUT_USB_HOST, BRUCE_POWER_INPUT_ADAPTER,
+        BRUCE_POWER_INPUT_UNKNOWN, BRUCE_POWER_INPUT_UNKNOWN,  BRUCE_POWER_INPUT_UNKNOWN,
+        BRUCE_POWER_INPUT_UNKNOWN, BRUCE_POWER_INPUT_OTG,
+    },
+};
+
+static bruce_result_t sy6970__probe_variant(const hal_device_t *device, const sy6970_variant_t *variant) {
     i2c_master_dev_handle_t i2c = NULL;
     bruce_result_t result = hal_i2c_open(device, SY6970_SPEED_HZ, &i2c);
     if (result != BRUCE_OK) return result;
     uint8_t part = 0;
-    if (!sy6970__read(i2c, SY6970_REG_PART, &part) || (part >> 3 & 0x07) != SY6970_PN) return BRUCE_ERR_NOT_FOUND;
-    s_chip = (sy6970_t){.i2c = i2c, .input_mv = -1, .charge_ma = -1};
+    if (!sy6970__read(i2c, SY6970_REG_PART, &part) || (part >> 3 & 0x07) != variant->part) return BRUCE_ERR_NOT_FOUND;
+    s_chip = (sy6970_t){.i2c = i2c, .inputs = variant->inputs, .input_mv = -1, .charge_ma = -1};
     device->state->data = &s_chip;
     return BRUCE_OK;
 }
 
-static const bruce_power_input_t s_inputs[8] = {
-    BRUCE_POWER_INPUT_NONE,         BRUCE_POWER_INPUT_USB_HOST,     BRUCE_POWER_INPUT_USB_CHARGING_HOST,
-    BRUCE_POWER_INPUT_USB_CHARGER,  BRUCE_POWER_INPUT_FAST_CHARGER, BRUCE_POWER_INPUT_ADAPTER,
-    BRUCE_POWER_INPUT_ADAPTER,      BRUCE_POWER_INPUT_OTG,
-};
+static bruce_result_t sy6970__probe(const hal_device_t *device) { return sy6970__probe_variant(device, &s_sy6970); }
+
+static bruce_result_t bq25896__probe(const hal_device_t *device) { return sy6970__probe_variant(device, &s_bq25896); }
 
 static const bruce_charge_state_t s_charges[4] = {
     BRUCE_CHARGE_NOT_CHARGING, BRUCE_CHARGE_PRECHARGE, BRUCE_CHARGE_CHARGING, BRUCE_CHARGE_FULL,
@@ -74,7 +97,7 @@ static bruce_result_t sy6970__read_power(const hal_device_t *device, bool measur
     sy6970_t *chip = device->state->data;
     uint8_t status = 0;
     if (!sy6970__read(chip->i2c, SY6970_REG_STATUS, &status)) return BRUCE_ERR_IO;
-    out->input = s_inputs[status >> 5 & 0x07];
+    out->input = chip->inputs[status >> 5 & 0x07];
     out->charge = s_charges[status >> 3 & 0x03];
     out->power_good = (status & 0x04) != 0;
     if (out->input == BRUCE_POWER_INPUT_NONE) {
@@ -98,7 +121,7 @@ static bruce_result_t sy6970__read_power(const hal_device_t *device, bool measur
     return BRUCE_OK;
 }
 
-/* The board ties the OTG pin high (LilyGO T-Deck MAX), so OTG_CONFIG alone
+/* The board ties the OTG pin high (LilyGO T-Deck MAX, T-Embed CC1101), so OTG_CONFIG alone
  * switches the boost. The chip drops it itself on a fault (overload, a
  * low battery, overheating) or above 6 V on the port. */
 static bruce_result_t sy6970__set_otg(const hal_device_t *device, bool on) {
@@ -142,6 +165,14 @@ const hal_driver_t sy6970_driver = {
     .name = "sy6970",
     .class_id = HAL_CLASS_CHARGER,
     .probe = sy6970__probe,
+    .describe = sy6970__describe,
+    .api = &sy6970__api,
+};
+
+const hal_driver_t bq25896_driver = {
+    .name = "bq25896",
+    .class_id = HAL_CLASS_CHARGER,
+    .probe = bq25896__probe,
     .describe = sy6970__describe,
     .api = &sy6970__api,
 };

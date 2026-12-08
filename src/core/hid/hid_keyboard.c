@@ -1,5 +1,6 @@
 #include "hid_keyboard.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "core_sdk/input.h"
@@ -8,6 +9,15 @@ static bruce_result_t hid_keyboard__inject(bruce_input_type_t type, bruce_input_
     bruce_input_event_t event = {.type = type, .action = action, .code = code, .value = value};
     return input__inject(&event);
 }
+
+/* Boot report modifier bits, left and right. */
+#define HID_KEYBOARD__CTRL 0x11
+#define HID_KEYBOARD__SHIFT 0x22
+#define HID_KEYBOARD__ALT 0x44
+
+static hid_keyboard__chord_handler_t s_chord_handler;
+
+void hid_keyboard__set_chord_handler(hid_keyboard__chord_handler_t handler) { s_chord_handler = handler; }
 
 static int32_t hid_keyboard__code(uint8_t usage, bool shift) {
     if (usage >= 0x04 && usage <= 0x1d) { return (shift ? 'A' : 'a') + usage - 0x04; }
@@ -33,6 +43,9 @@ static int32_t hid_keyboard__code(uint8_t usage, bool shift) {
         case 0x36: return shift ? '<' : ',';
         case 0x37: return shift ? '>' : '.';
         case 0x38: return shift ? '?' : '/';
+        case 0x4b: return BRUCE_INPUT_CODE_PAGE_UP;
+        case 0x4c: return BRUCE_INPUT_CODE_DELETE;
+        case 0x4e: return BRUCE_INPUT_CODE_PAGE_DOWN;
         case 0x4f: return BRUCE_INPUT_CODE_RIGHT;
         case 0x50: return BRUCE_INPUT_CODE_LEFT;
         case 0x51: return BRUCE_INPUT_CODE_DOWN;
@@ -41,12 +54,50 @@ static int32_t hid_keyboard__code(uint8_t usage, bool shift) {
     }
 }
 
+/* Navigation and action keys whose codes are also printable characters
+ * (BRUCE_INPUT_CODE_UP is ';', BACK is '`'): value -1 tells them apart from
+ * typing, as the built-in keyboard does. */
+static bool hid_keyboard__is_action(uint8_t usage) {
+    return usage == 0x29 || usage == 0x4b || usage == 0x4c || (usage >= 0x4e && usage <= 0x52);
+}
+
+/* The key's name in a hotkey chord, as the built-in keyboard labels it:
+ * the unshifted character, or a word. NULL for keys chords don't use. */
+static bool hid_keyboard__key_name(uint8_t usage, char *out, size_t size) {
+    const char *word = NULL;
+    switch (usage) {
+        case 0x28: word = "enter"; break;
+        case 0x29: word = "esc"; break;
+        case 0x2a: word = "backspace"; break;
+        case 0x2b: word = "tab"; break;
+        case 0x2c: word = "space"; break;
+        default: break;
+    }
+    if (word != NULL) return snprintf(out, size, "%s", word) < (int)size;
+    if (hid_keyboard__is_action(usage)) return false;
+    int32_t code = hid_keyboard__code(usage, false);
+    if (code <= ' ' || code > '~') return false;
+    return snprintf(out, size, "%c", (char)code) < (int)size;
+}
+
+/* Offers a press to the chord handler: "ctrl + alt + shift + key". */
+static bool hid_keyboard__chord(uint8_t usage, uint8_t modifiers) {
+    if (s_chord_handler == NULL) return false;
+    char key[12];
+    if (!hid_keyboard__key_name(usage, key, sizeof(key))) return false;
+    char chord[48];
+    snprintf(chord, sizeof(chord), "%s%s%s%s", (modifiers & HID_KEYBOARD__CTRL) ? "ctrl + " : "",
+             (modifiers & HID_KEYBOARD__ALT) ? "alt + " : "", (modifiers & HID_KEYBOARD__SHIFT) ? "shift + " : "", key);
+    return s_chord_handler(chord);
+}
+
 bruce_result_t hid_keyboard__report(hid_keyboard_t *keyboard, const uint8_t *data, size_t length) {
     if (data == NULL || length < 8) return BRUCE_ERR_INVALID_ARGUMENT;
     for (size_t i = 2; i < 8; ++i) {
         if (data[i] == 1) return BRUCE_OK;
     }
-    bool shift = (data[0] & 0x22) != 0;
+    bool shift = (data[0] & HID_KEYBOARD__SHIFT) != 0;
+    bool ctrl = (data[0] & HID_KEYBOARD__CTRL) != 0;
     bruce_result_t result = BRUCE_OK;
 
     for (size_t old = 0; old < 6; ++old) {
@@ -77,11 +128,14 @@ bruce_result_t hid_keyboard__report(hid_keyboard_t *keyboard, const uint8_t *dat
             }
         }
         if (!retained) {
-            next_codes[current] = hid_keyboard__code(usage, shift);
-            if (next_codes[current] != 0) {
-                bruce_result_t injected = hid_keyboard__inject(
-                    BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, next_codes[current], next_codes[current]
-                );
+            /* A chord the handler takes is neither pressed nor released. */
+            if (hid_keyboard__chord(usage, data[0])) continue;
+            int32_t code = hid_keyboard__code(usage, shift);
+            int32_t value = hid_keyboard__is_action(usage) ? -1 : code;
+            if (ctrl && ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z'))) value = code = code & 0x1f;
+            next_codes[current] = code;
+            if (code != 0) {
+                bruce_result_t injected = hid_keyboard__inject(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, code, value);
                 if (result == BRUCE_OK && injected != BRUCE_OK) result = injected;
             }
         }

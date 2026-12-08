@@ -1,5 +1,6 @@
 #include "event_loop.h"
 
+#include "core/pointer/pointer.h"
 #include "core/process/process.h"
 #include "core_sdk/input.h"
 #include "core_sdk/permission.h"
@@ -206,11 +207,12 @@ bool input__has_keyboard(void) {
 #endif
 }
 
+/* A mouse counts: its left button touches where it points (core/pointer). */
 bool input__has_touch(void) {
 #if CONFIG_BRUCE_TOUCH_ENABLED
     return true;
 #else
-    return false;
+    return pointer__attached();
 #endif
 }
 

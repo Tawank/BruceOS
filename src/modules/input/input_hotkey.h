@@ -80,3 +80,9 @@ bool input_hotkey__resolve_bind(const char *action, int32_t *out_code);
 /* Runs a matched hotkey action: a bind fires a press+release pulse of its
  * target, anything else launches as an AppRunner command. No-op for NULL/empty. */
 void input_hotkey__run_action(const char *action);
+
+/* An external keyboard's chord (core/hid/hid_keyboard.c's handler, on its
+ * own task): true when an instant hotkey matches, whose action then runs on
+ * the input task at its next input_hotkey__run_queued(). */
+bool input_hotkey__queue_chord(const char *chord);
+void input_hotkey__run_queued(void);

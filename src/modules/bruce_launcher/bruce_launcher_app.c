@@ -451,6 +451,23 @@ static void bruce_launcher__draw_root_menu_carousel(
  * exist than fit on screen, the window scrolls to keep the selection
  * visible and a scrollbar on the right edge shows where in the list that
  * window sits. */
+/* The list layout's rows: how many show, their height, and where the first
+ * one starts. Shared by the draw and by taps, so a tap hits the row drawn. */
+static int bruce_launcher__list_rows(int count, int *out_row_h, int *out_list_top) {
+    int h = display__height();
+    int top = BRUCE_LAUNCHER_STATUS_H + 4;
+    int content_h = h - BRUCE_LAUNCHER_BORDER_PAD - 2 - top;
+    int icon_size = display__width() < 180 ? 24 : 32;
+    int row_h = icon_size + 14;
+    if (row_h > content_h) row_h = content_h;
+    int visible = row_h > 0 ? content_h / row_h : 1;
+    if (visible < 1) visible = 1;
+    if (visible > count) visible = count;
+    *out_row_h = row_h;
+    *out_list_top = top + (content_h - visible * row_h) / 2;
+    return visible;
+}
+
 static void bruce_launcher__draw_root_menu_list(
     const bruce_launcher_menu_t *menu, int selected, const bruce_launcher_theme_t *theme,
     const bruce_launcher_render_config_t *render, int *scroll_state
@@ -462,18 +479,12 @@ static void bruce_launcher__draw_root_menu_list(
     int count = menu->entry_count;
 
     int icon_size = display__width() < 180 ? 24 : 32;
-    int row_h = icon_size + 14;
-    if (row_h > content_h) row_h = content_h;
-    int visible = row_h > 0 ? content_h / row_h : 1;
-    if (visible < 1) visible = 1;
-    if (visible > count) visible = count;
+    int row_h, list_top;
+    int visible = bruce_launcher__list_rows(count, &row_h, &list_top);
     bool scrollable = count > visible;
 
     bruce_launcher__scroll_follow(selected, visible, count, scroll_state);
     int window_start = *scroll_state;
-
-    int list_h = visible * row_h;
-    int list_top = top + (content_h - list_h) / 2;
     int scrollbar_w = scrollable ? 10 : 0;
 
     int icon_x = BRUCE_LAUNCHER_BORDER_PAD + 8 + icon_size / 2;
@@ -579,6 +590,38 @@ static void bruce_launcher__draw_root_menu(
             return;
         default: bruce_launcher__draw_root_menu_carousel(menu, selected, theme, render); return;
     }
+}
+
+/* What a tap (a touch, or a mouse click) at x, y does to the root menu, as
+ * the key it stands for: in the carousels a side icon steps to it and the
+ * middle one opens; in the list a row opens, after selecting it. 0 for
+ * nothing there. */
+static int32_t bruce_launcher__tap_code(
+    const bruce_launcher_menu_t *menu, const bruce_launcher_render_config_t *render, int *selected,
+    int scroll_state, int x, int y
+) {
+    if (menu->entry_count == 0) return 0;
+    int w = display__width();
+    if (bruce_launcher__compact()) {
+        return x < w / 3 ? BRUCE_INPUT_CODE_LEFT : x >= w - w / 3 ? BRUCE_INPUT_CODE_RIGHT : BRUCE_INPUT_CODE_SELECT;
+    }
+    if (y < BRUCE_LAUNCHER_STATUS_H) return 0;
+    if (render->layout == BRUCE_LAUNCHER_LAYOUT_CAROUSEL_V) {
+        int row_h, list_top;
+        int visible = bruce_launcher__list_rows(menu->entry_count, &row_h, &list_top);
+        if (row_h <= 0 || y < list_top || y >= list_top + visible * row_h) return 0;
+        int index = scroll_state + (y - list_top) / row_h;
+        if (index >= menu->entry_count) return 0;
+        *selected = index;
+        return BRUCE_INPUT_CODE_SELECT;
+    }
+    int large, small;
+    bruce_launcher__carousel_icon_sizes(&large, &small);
+    int cx, cy, spacing_x, label_y;
+    bruce_launcher__carousel_geometry_h(large, &cx, &cy, &spacing_x, &label_y);
+    if (x < cx - large / 2) return menu->entry_count > 1 ? BRUCE_INPUT_CODE_LEFT : 0;
+    if (x >= cx + large / 2) return menu->entry_count > 1 ? BRUCE_INPUT_CODE_RIGHT : 0;
+    return BRUCE_INPUT_CODE_SELECT;
 }
 
 static uint16_t bruce_launcher__blend_color(uint16_t from, uint16_t to, int amount) {
@@ -1175,6 +1218,8 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
      * bruce_launcher__scroll_follow() can nudge it rather than recompute it
      * from scratch every draw -- see that function's comment. */
     int scroll_state = 0;
+    /* Where the current touch went down; a release near it is a tap. */
+    bruce_input_touch_t touch = {0};
     uint32_t icon_revision = UINT32_MAX;
     uint64_t status_drawn_at = 0;
     for (;;) {
@@ -1241,6 +1286,21 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             continue;
         }
         if (result != BRUCE_OK) continue;
+
+        if (ev.type == BRUCE_INPUT_TOUCH) {
+            /* A tap (or a slow click) acts on what's under it; a swipe steps. */
+            bruce_input_gesture_t gesture = input__touch_gesture(&touch, &ev);
+            int32_t code = 0;
+            if (gesture == BRUCE_INPUT_GESTURE_TAP || gesture == BRUCE_INPUT_GESTURE_HOLD) {
+                code = bruce_launcher__tap_code(menu, &render, &selected, scroll_state, touch.x, touch.y);
+            } else if (gesture == BRUCE_INPUT_GESTURE_SWIPE_LEFT || gesture == BRUCE_INPUT_GESTURE_SWIPE_UP) {
+                code = BRUCE_INPUT_CODE_NEXT;
+            } else if (gesture == BRUCE_INPUT_GESTURE_SWIPE_RIGHT || gesture == BRUCE_INPUT_GESTURE_SWIPE_DOWN) {
+                code = BRUCE_INPUT_CODE_PREV;
+            }
+            if (code == 0) continue;
+            ev = (bruce_input_event_t){.type = BRUCE_INPUT_BUTTON, .action = BRUCE_INPUT_PRESS, .code = code};
+        }
 
         if (ev.action != BRUCE_INPUT_PRESS) continue;
 

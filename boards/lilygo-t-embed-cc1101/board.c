@@ -3,6 +3,7 @@
  * drivers join the HAL. Everything else still comes from sdkconfig.defaults. */
 
 #include "hal/drivers/battery/bq27220.h"
+#include "hal/drivers/charger/sy6970.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/drivers/rf/cc1101.h"
@@ -27,6 +28,11 @@ static const hal_i2c_master_config_t i2c0_config = {
 HAL_DEVICE(i2c0, .driver = &hal_i2c_master_driver, .config = &i2c0_config);
 
 HAL_DEVICE(battery, .driver = &bq27220_driver, .bus = &i2c0, .address = 0x55);
+
+/* BQ25896 charger. Its OTG pin is pulled up to VSYS, so 5 V out of the USB
+ * port (USB host) is a register write; /QON is the PWR key, which brings the
+ * board back from ship mode (power off). */
+HAL_DEVICE(charger, .driver = &bq25896_driver, .bus = &i2c0, .address = 0x6B);
 
 /* The display, the SD card and the CC1101 share these wires (legacy TFT_*,
  * SD and CC1101 pins), so one host drives them all. A frame goes in one
@@ -92,4 +98,6 @@ HAL_DEVICE(
     backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(21)})
 );
 
-HAL_BOARD("LilyGO T-Embed CC1101", &power_hold, &i2c0, &battery, &spi2, &cc1101, &sd, &display, &backlight);
+HAL_BOARD(
+    "LilyGO T-Embed CC1101", &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd, &display, &backlight
+);

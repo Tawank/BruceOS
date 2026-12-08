@@ -30,6 +30,7 @@ static uint64_t s_drawn_at;
 static uint64_t s_moved_at;
 static bruce_display_overlay_id_t s_overlay = BRUCE_DISPLAY_OVERLAY_ID_INVALID;
 static bool s_shown;
+static volatile bool s_attached;
 
 static void pointer__inject(bruce_input_type_t type, bruce_input_action_t action, int32_t code, int32_t value) {
     bruce_input_event_t event = {.type = type, .action = action, .code = code, .value = value};
@@ -46,7 +47,10 @@ static void pointer__button(bool down, int32_t code) {
 
 static int pointer__clamp(int value, int limit) { return value < 0 ? 0 : value >= limit ? limit - 1 : value; }
 
+bool pointer__attached(void) { return s_attached; }
+
 void pointer__report(uint8_t buttons, int dx, int dy, int wheel) {
+    s_attached = true;
     int width = display__screen_width(), height = display__screen_height();
     if (width <= 0 || height <= 0) return;
     if (s_x < 0) {
@@ -129,4 +133,5 @@ void pointer__end(void) {
     s_shown = false;
     s_buttons = 0;
     s_moved = false;
+    s_attached = false;
 }
