@@ -2,8 +2,8 @@
 #
 # Translated from the legacy PlatformIO env (boards/lilygo-t-embed-cc1101/
 # lilygo-t-embed-cc1101.ini + pins_arduino.h's T_EMBED_1101 branch in
-# BrucePIO_legacy). Peripherals with no equivalent in this HAL yet (CC1101,
-# W5500 ethernet, PN532, mic, RGB LED, BadUSB) are not ported.
+# BrucePIO_legacy). Peripherals with no equivalent in this HAL yet (W5500
+# ethernet, PN532, mic, RGB LED, BadUSB) are not ported.
 #
 # Selected via `python tools/board.py lilygo-t-embed-cc1101 build` (see
 # tools/board.py), which passes this file through SDKCONFIG_DEFAULTS after
@@ -15,12 +15,9 @@ CONFIG_BRUCE_BOARD_ID="lilygo-t-embed-cc1101"
 
 # Power: board.c's power_hold drives GPIO15 high at boot.
 
-# Board I2C bus (legacy GROVE_SDA/GROVE_SCL, also aliased SYS_I2C_SDA/
-# SYS_I2C_SCL in pins_arduino.h): shared by the BQ27220 fuel gauge below.
-# Not used by the display/SD/NRF24 SPI buses, so no pin conflicts.
+# Board I2C: board.c's i2c0 (Grove port, BQ27220).
 CONFIG_BRUCE_BOARD_I2C_ENABLED=y
-CONFIG_BRUCE_BOARD_I2C_SDA_GPIO=8
-CONFIG_BRUCE_BOARD_I2C_SCL_GPIO=18
+CONFIG_BRUCE_BOARD_I2C_HAL=y
 
 # Display: board.c's "display", an ST7789 170x320 on the SPI2 bus it shares
 # with the SD card, and "backlight" (capped at 254 for its boost converter).
@@ -37,11 +34,9 @@ CONFIG_BRUCE_AUDIO_I2S_BCLK_GPIO=46
 CONFIG_BRUCE_AUDIO_I2S_DATA_GPIO=7
 CONFIG_BRUCE_AUDIO_I2S_LRCLK_GPIO=40
 
-# Battery: BQ27220 fuel gauge, read over the board I2C bus above (legacy
-# BQ27220_I2C_ADDRESS 0x55).
+# Battery: BQ27220 fuel gauge, board.c's "battery".
 CONFIG_BRUCE_BATTERY_ENABLED=y
-CONFIG_BRUCE_BATTERY_BACKEND_BQ27220=y
-CONFIG_BRUCE_BATTERY_BQ27220_I2C_ADDR=0x55
+CONFIG_BRUCE_BATTERY_BACKEND_HAL=y
 
 # SD card: board.c's "sd", on the display's SPI2 bus (the same wires).
 CONFIG_BRUCE_SD_ENABLED=y

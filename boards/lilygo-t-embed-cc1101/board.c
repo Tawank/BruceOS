@@ -2,10 +2,13 @@
  * pins_arduino.h (its T_EMBED_1101 branch); more devices move here as their
  * drivers join the HAL. Everything else still comes from sdkconfig.defaults. */
 
+#include "hal/drivers/battery/bq27220.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
+#include "hal/drivers/rf/cc1101.h"
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
+#include "hal/hal_i2c.h"
 #include "hal/hal_spi.h"
 
 /* GPIO 15 high latches the peripheral power rail on (legacy PIN_POWER_ON,
@@ -17,8 +20,17 @@ HAL_DEVICE(
     power_hold, .driver = &hal_hog_driver, .config = &power_hold_config, HAL_PINS({"hold", HAL_SOC_PIN(15)})
 );
 
-/* The display and the SD card share these wires (legacy TFT_* and SD pins),
- * so one host drives both. A frame goes in one transfer. */
+/* Grove port and the BQ27220 (legacy GROVE_SDA/GROVE_SCL). */
+static const hal_i2c_master_config_t i2c0_config = {
+    .port = 0, .sda = 8, .scl = 18, .pullup = true, .speed_hz = 400000
+};
+HAL_DEVICE(i2c0, .driver = &hal_i2c_master_driver, .config = &i2c0_config);
+
+HAL_DEVICE(battery, .driver = &bq27220_driver, .bus = &i2c0, .address = 0x55);
+
+/* The display, the SD card and the CC1101 share these wires (legacy TFT_*,
+ * SD and CC1101 pins), so one host drives them all. A frame goes in one
+ * transfer. */
 static const hal_spi_master_config_t spi2_config = {
     .host = SPI2_HOST, .sck = 11, .mosi = 9, .miso = 10, .max_transfer = 170 * 320 * 2 + 8
 };
@@ -26,6 +38,18 @@ HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
 
 /* No driver yet: core/storage sets it up on spi2. */
 HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(13)}));
+
+/* Powered by power_hold. Its probe also parks CS high, so the radio stays
+ * off MISO while the SD card and display use the bus. SW0 (48) and SW1 (47)
+ * pick the antenna filter, from LilyGO's examples: SW1 alone 315 MHz, both
+ * 433 MHz, SW0 alone 868/915 MHz. */
+static const cc1101_config_t cc1101_config = {
+    .band_select = {[CC1101_BAND_315] = 0x2, [CC1101_BAND_433] = 0x3, [CC1101_BAND_868] = 0x1}
+};
+HAL_DEVICE(
+    cc1101, .driver = &cc1101_driver, .bus = &spi2, .config = &cc1101_config,
+    HAL_PINS({"cs", HAL_SOC_PIN_LOW(12)}, {"band0", HAL_SOC_PIN(48)}, {"band1", HAL_SOC_PIN(47)})
+);
 
 /* ST7789, 170x320. Reset (40) is also I2S LRCLK: it only pulses
  * when the panel starts, before audio drives the pin. */
@@ -52,4 +76,4 @@ HAL_DEVICE(
     backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(21)})
 );
 
-HAL_BOARD("LilyGO T-Embed CC1101", &power_hold, &spi2, &sd, &display, &backlight);
+HAL_BOARD("LilyGO T-Embed CC1101", &power_hold, &i2c0, &battery, &spi2, &cc1101, &sd, &display, &backlight);

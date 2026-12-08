@@ -10,8 +10,8 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "hal/hal_spi.h"
 
-#define SPI__HOST SPI3_HOST
 #define SPI__MAX_DEVICES 8
 
 typedef struct {
@@ -28,6 +28,8 @@ static bruce_spi_id_t s_next_id = 1;
 static int s_sck = -1;
 static int s_miso = -1;
 static int s_mosi = -1;
+static spi_host_device_t s_host;
+static bool s_host_shared; /* board.c's bus: set up by the HAL, never freed here. */
 static size_t s_device_count;
 static StaticSemaphore_t s_mutex_storage;
 static SemaphoreHandle_t s_mutex;
@@ -66,9 +68,65 @@ static void spi__release_locked(spi__slot_t *slot) {
     (void)spi_bus_remove_device(slot->handle);
     memset(slot, 0, sizeof(*slot));
     if (--s_device_count == 0) {
-        (void)spi_bus_free(SPI__HOST);
+        if (!s_host_shared) (void)spi_bus_free(s_host);
         s_sck = s_miso = s_mosi = -1;
     }
+}
+
+typedef struct {
+    const bruce_spi_device_config_t *want;
+    const hal_spi_master_config_t *match; /* A board bus on exactly these pins. */
+    bool overlap;                         /* A board bus on some of them only. */
+    uint32_t hosts;                       /* Hosts board.c's buses use. */
+} spi__scan_t;
+
+static void spi__scan_bus(const hal_device_t *device, void *context) {
+    spi__scan_t *scan = context;
+    if (device->driver != &hal_spi_master_driver || !hal_device_ready(device)) return;
+    const hal_spi_master_config_t *bus = device->config;
+    const bruce_spi_device_config_t *want = scan->want;
+    scan->hosts |= 1u << bus->host;
+    if (bus->sck == want->sck && bus->mosi == want->mosi && bus->miso == want->miso) {
+        scan->match = bus;
+        return;
+    }
+    const int pins[] = {want->sck, want->mosi, want->miso};
+    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); ++i) {
+        if (pins[i] == bus->sck || pins[i] == bus->mosi || (bus->miso >= 0 && pins[i] == bus->miso)) {
+            scan->overlap = true;
+        }
+    }
+}
+
+/* A device on the same wires as one of board.c's SPI buses joins that bus
+ * (two hosts can't drive the same pins); otherwise it gets a host of its
+ * own that board.c doesn't use, SPI3 first. */
+static bruce_result_t spi__bus_init_locked(const bruce_spi_device_config_t *config) {
+    spi__scan_t scan = {.want = config};
+    hal__for_each(spi__scan_bus, &scan);
+    if (scan.match != NULL) {
+        s_host = (spi_host_device_t)scan.match->host;
+        s_host_shared = true;
+        return BRUCE_OK;
+    }
+    if (scan.overlap) return BRUCE_ERR_BUSY;
+    if ((scan.hosts & (1u << SPI3_HOST)) == 0) {
+        s_host = SPI3_HOST;
+    } else if ((scan.hosts & (1u << SPI2_HOST)) == 0) {
+        s_host = SPI2_HOST;
+    } else {
+        return BRUCE_ERR_BUSY;
+    }
+    s_host_shared = false;
+    spi_bus_config_t bus_config = {
+        .sclk_io_num = config->sck,
+        .miso_io_num = config->miso,
+        .mosi_io_num = config->mosi,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = BRUCE_SPI_MAX_TRANSFER_SIZE,
+    };
+    return spi__esp_result(spi_bus_initialize(s_host, &bus_config, SPI_DMA_DISABLED));
 }
 
 static void spi__cleanup(void *context) {
@@ -106,15 +164,7 @@ spi__open_internal(const bruce_spi_device_config_t *config, bool process_owned, 
         return BRUCE_ERR_BUSY;
     }
     if (s_device_count == 0) {
-        spi_bus_config_t bus_config = {
-            .sclk_io_num = config->sck,
-            .miso_io_num = config->miso,
-            .mosi_io_num = config->mosi,
-            .quadwp_io_num = -1,
-            .quadhd_io_num = -1,
-            .max_transfer_sz = BRUCE_SPI_MAX_TRANSFER_SIZE,
-        };
-        bruce_result_t result = spi__esp_result(spi_bus_initialize(SPI__HOST, &bus_config, SPI_DMA_DISABLED));
+        bruce_result_t result = spi__bus_init_locked(config);
         if (result != BRUCE_OK) {
             spi__unlock();
             return result;
@@ -131,10 +181,10 @@ spi__open_internal(const bruce_spi_device_config_t *config, bool process_owned, 
         .queue_size = 1,
     };
     spi_device_handle_t handle = NULL;
-    bruce_result_t result = spi__esp_result(spi_bus_add_device(SPI__HOST, &device_config, &handle));
+    bruce_result_t result = spi__esp_result(spi_bus_add_device(s_host, &device_config, &handle));
     if (result != BRUCE_OK) {
         if (s_device_count == 0) {
-            (void)spi_bus_free(SPI__HOST);
+            if (!s_host_shared) (void)spi_bus_free(s_host);
             s_sck = s_miso = s_mosi = -1;
         }
         spi__unlock();
