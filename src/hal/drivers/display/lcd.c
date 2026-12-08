@@ -157,11 +157,12 @@ static bruce_result_t lcd__start(const hal_device_t *device) {
     if (result == BRUCE_OK && esp_lcd_panel_io_register_event_callbacks(lcd->io, &callbacks, lcd) != ESP_OK) {
         result = BRUCE_ERR_IO;
     }
+    const lcd_config_t *config = device->config;
     if (result == BRUCE_OK) {
         const hal_pin_t *reset = hal_device_pin(device, "reset");
         esp_lcd_panel_dev_config_t panel_config = {
             .reset_gpio_num = hal_pin_soc_gpio(reset),
-            .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+            .rgb_ele_order = config->bgr ? LCD_RGB_ELEMENT_ORDER_BGR : LCD_RGB_ELEMENT_ORDER_RGB,
             .data_endian = LCD_RGB_DATA_ENDIAN_LITTLE,
             .bits_per_pixel = 16,
             .flags.reset_active_high = reset != NULL && (reset->flags & HAL_PIN_ACTIVE_LOW) == 0,
@@ -178,6 +179,12 @@ static bruce_result_t lcd__start(const hal_device_t *device) {
     }
     esp_lcd_panel_reset(lcd->panel);
     esp_lcd_panel_init(lcd->panel);
+    for (size_t i = 0; i < config->init_count; ++i) {
+        const lcd_init_cmd_t *command = &config->init[i];
+        esp_lcd_panel_io_tx_param(
+            lcd->io, command->cmd, command->len > 0 ? command->data : NULL, command->len
+        );
+    }
     lcd__apply_rotation(device, lcd);
     esp_lcd_panel_invert_color(lcd->panel, true);
     esp_lcd_panel_disp_on_off(lcd->panel, true);

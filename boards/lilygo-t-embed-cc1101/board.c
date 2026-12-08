@@ -57,9 +57,19 @@ HAL_DEVICE(
 
 /* ST7789, 170x320. Reset (40) is also I2S LRCLK: it only pulses
  * when the panel starts, before audio drives the pin. */
+/* Colors as the legacy TFT_eSPI firmware set them: LCMCTRL 0x0C clears
+ * XBGR, which would otherwise invert MADCTL's BGR bit, and MADCTL then says
+ * BGR. Some of these panels power up with XBGR set and others don't, so
+ * neither can be left to the default: red and blue came out swapped. */
+static const lcd_init_cmd_t display_init[] = {
+    {0xC0, 1, {0x0C}}, /* LCMCTRL */
+};
 static const lcd_config_t display_config = {
     .pclk_hz = 40000000,
     .gap = {{35, 0}, {0, 35}, {35, 0}, {0, 35}},
+    .bgr = true,
+    .init = display_init,
+    .init_count = sizeof(display_init) / sizeof(display_init[0]),
 };
 HAL_DEVICE(
     display, .driver = &st7789_driver, .bus = &spi2, .config = &display_config,
