@@ -47,10 +47,14 @@ static bruce_result_t pwm_led__probe(const hal_device_t *device) {
     return BRUCE_OK;
 }
 
-/* 2^bits is always on; the cap below 255 is scaled, not clamped, so every step still differs. */
+/* The cap below 255 is scaled, not clamped, so every step still differs.
+ * A plain LED's 255 is 2^bits, always on. A fading one (a backlight) tops
+ * out one step short, at 2^bits - 1, as Core's backlight code always did:
+ * driven to 2^bits its light flashed at full brightness. */
 static uint32_t pwm_led__duty(const pwm_led_config_t *config, uint8_t brightness) {
     if (config->max != 0 && config->max < 255) brightness = (uint8_t)((brightness * config->max + 254) / 255);
     uint32_t top = 1u << pwm_led__bits(config);
+    if (config->fade) return (uint32_t)brightness * (top - 1) / 255;
     return brightness == 255 ? top : (uint32_t)brightness * top / 256;
 }
 

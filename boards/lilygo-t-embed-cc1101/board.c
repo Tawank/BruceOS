@@ -66,13 +66,15 @@ HAL_DEVICE(
     HAL_PINS({"cs", HAL_SOC_PIN_LOW(41)}, {"dc", HAL_SOC_PIN(16)}, {"reset", HAL_SOC_PIN_LOW(40)})
 );
 
-/* Its boost converter flickers at a literal 100% duty cycle; the legacy
- * analogWrite() always capped out at 254 for exactly this reason. */
+/* Its boost converter flickers at a literal 100% duty cycle, and flashes
+ * on the 256 Hz, 13-bit PWM the other boards use. Driven as the legacy
+ * firmware's analogWrite() did, which worked: 1 kHz, 8 bits, capped at 254.
+ * (LilyGO's own firmware only switches it on and off.) */
 static const pwm_led_config_t backlight_config = {
     .timer = LEDC_TIMER_0,
     .channel = LEDC_CHANNEL_7,
-    .freq_hz = 256,
-    .resolution_bits = 13,
+    .freq_hz = 1000,
+    .resolution_bits = 8,
     .max = 254,
     .fade = true
 };
