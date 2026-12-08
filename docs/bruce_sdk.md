@@ -232,6 +232,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `rf__open` (rf.h)
 - `rf__rssi` (rf.h)
 - `rf__capture` (rf.h)
+- `rf__transmit` (rf.h)
 - `rf__listen` (rf.h)
 
 ### `ssh`
@@ -17524,6 +17525,9 @@ rf__open() and rf__close() (or its exit) to use it.
 | `BRUCE_RF_BANDS_MAX` | `3` |
 | `BRUCE_RF_CAPTURE_MAX` | `8192u` |
 | `BRUCE_RF_CAPTURE_PERIOD_MIN_US` | `10u` |
+| `BRUCE_RF_TRANSMIT_REPEAT_MAX` | `20u` |
+| `BRUCE_RF_TRANSMIT_PULSE_MAX_US` | `100000u   /* One on or off time. */` |
+| `BRUCE_RF_TRANSMIT_TOTAL_MAX_US` | `10000000u /* All of it, repeats included. */` |
 | `BRUCE_RF_BURST_PULSES_MAX` | `512u` |
 | `BRUCE_RF_SWEEP_MAX` | `16u` |
 | `BRUCE_RF_SAMPLE_US` | `50u /* How finely bursts are timed. */` |
@@ -17696,6 +17700,42 @@ repeat the next reading. Only for the process that opened the module.
 | `period_us` | `uint32_t` | At least BRUCE_RF_CAPTURE_PERIOD_MIN_US. |
 | `out_dbm` | `int8_t *` |  |
 | `count` | `size_t` | 1 to BRUCE_RF_CAPTURE_MAX. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `rf`
+
+
+---
+
+## rf__transmit()
+
+```c
+bruce_result_t
+rf__transmit(size_t index, uint32_t frequency_khz, const int32_t *pulses, size_t count, uint8_t repeat);
+```
+
+Sends `pulses` on `frequency_khz` as OOK (a remote's on/off keying), `repeat` times back to back; returns once they're sent.
+
+`pulses` are in us, on positive and off negative, as a burst's: a
+captured bruce_rf_burst_t replays as it is. For the process that opened
+the module, or one listening to it (listening pauses meanwhile).
+BRUCE_ERR_UNSUPPORTED on a module that can't send (an SX1262, or a
+CC1101 without its GDO0 wired).
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `size_t` |  |
+| `frequency_khz` | `uint32_t` |  |
+| `pulses` | `const int32_t *` |  |
+| `count` | `size_t` | 1 to BRUCE_RF_BURST_PULSES_MAX. |
+| `repeat` | `uint8_t` | 1 to BRUCE_RF_TRANSMIT_REPEAT_MAX. |
 
 ### Returns
 

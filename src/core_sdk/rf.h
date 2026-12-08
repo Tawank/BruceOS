@@ -74,6 +74,26 @@ bruce_result_t rf__rssi(size_t index, uint32_t frequency_khz, int16_t *out_dbm);
  */
 bruce_result_t rf__capture(size_t index, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count);
 
+#define BRUCE_RF_TRANSMIT_REPEAT_MAX 20u
+#define BRUCE_RF_TRANSMIT_PULSE_MAX_US 100000u   /* One on or off time. */
+#define BRUCE_RF_TRANSMIT_TOTAL_MAX_US 10000000u /* All of it, repeats included. */
+
+/**
+ * @brief Sends `pulses` on `frequency_khz` as OOK (a remote's on/off
+ * keying), `repeat` times back to back; returns once they're sent.
+ *
+ * `pulses` are in us, on positive and off negative, as a burst's: a
+ * captured bruce_rf_burst_t replays as it is. For the process that opened
+ * the module, or one listening to it (listening pauses meanwhile).
+ * BRUCE_ERR_UNSUPPORTED on a module that can't send (an SX1262, or a
+ * CC1101 without its GDO0 wired).
+ * @param count 1 to BRUCE_RF_BURST_PULSES_MAX.
+ * @param repeat 1 to BRUCE_RF_TRANSMIT_REPEAT_MAX.
+ * @permission rf
+ */
+bruce_result_t
+rf__transmit(size_t index, uint32_t frequency_khz, const int32_t *pulses, size_t count, uint8_t repeat);
+
 /*
  * Listening: the core receives on one frequency in the background, cuts
  * what it hears into bursts and decodes them. Several processes can listen

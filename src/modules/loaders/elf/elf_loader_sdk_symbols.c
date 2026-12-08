@@ -2422,6 +2422,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(rf__close),
     ESP_ELFSYM_EXPORT(rf__rssi),
     ESP_ELFSYM_EXPORT(rf__capture),
+    ESP_ELFSYM_EXPORT(rf__transmit),
     ESP_ELFSYM_EXPORT(rf__listen),
     ESP_ELFSYM_EXPORT(rf__listen_stop),
     ESP_ELFSYM_EXPORT(rf__burst_read),

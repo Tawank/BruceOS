@@ -52,6 +52,36 @@ static void rf_gui__save(rf_gui_t *gui) {
     rf_gui__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, text);
 }
 
+#define RF_GUI_REPLAY_REPEAT 3 /* A captured burst may hold one press's frames, or only a few. */
+
+static const char *rf_gui__replay_error(bruce_result_t result) {
+    if (result == BRUCE_ERR_UNSUPPORTED) return "This RF module can't transmit";
+    if (result == BRUCE_ERR_INVALID_ARGUMENT) return "This signal can't be sent as it is";
+    return NULL;
+}
+
+static void rf_gui__replay(rf_gui_t *gui) {
+    const rf_capture_t *capture = rf_model__selected(&gui->model);
+    if (capture == NULL) {
+        rf_gui__message(BRUCE_DIALOG_INFO, "No signal to replay yet");
+        return;
+    }
+    const bruce_rf_burst_t *burst = &capture->burst;
+    bruce_result_t result =
+        rf__transmit(gui->model.module, burst->frequency_khz, burst->pulses, burst->count, RF_GUI_REPLAY_REPEAT);
+    if (result == BRUCE_OK) {
+        (void)notification__post(
+            &(bruce_notification_t){.icon = "radio-handheld", .title = "Signal sent", .duration_ms = 1500}
+        );
+        return;
+    }
+    char text[96];
+    const char *reason = rf_gui__replay_error(result);
+    if (reason != NULL) snprintf(text, sizeof(text), "%s", reason);
+    else snprintf(text, sizeof(text), "Sending failed: %s", result__to_string(result));
+    rf_gui__message(BRUCE_DIALOG_ERROR, text);
+}
+
 static void rf_gui__tab(rf_gui_t *gui, size_t tab) {
     gui->views.tab = tab % gui->views.tab_count;
 }
@@ -81,11 +111,12 @@ static void rf_gui__set_waterfall(rf_gui_t *gui, bool waterfall) {
 
 /* Select's menu: everything, for devices with three buttons. */
 static void rf_gui__menu(rf_gui_t *gui) {
-    enum { NEXT_TAB, FOLLOW, VIEW, SAVE, ZOOM_IN, ZOOM_OUT, WHOLE, EXIT, BACK };
+    enum { NEXT_TAB, FOLLOW, VIEW, REPLAY, SAVE, ZOOM_IN, ZOOM_OUT, WHOLE, EXIT, BACK };
     const bruce_dialog_choice_t choices[] = {
         [NEXT_TAB] = {.label = "Next tab", .value = "tab"},
         [FOLLOW] = {.label = gui->model.follow ? "Stop following" : "Follow strongest", .value = "follow"},
         [VIEW] = {.label = gui->views.waterfall ? "Show bars" : "Show waterfall", .value = "view"},
+        [REPLAY] = {.label = "Replay signal", .value = "replay"},
         [SAVE] = {.label = "Save .sub", .value = "save"},
         [ZOOM_IN] = {.label = "Zoom in", .value = "in"},
         [ZOOM_OUT] = {.label = "Zoom out", .value = "out"},
@@ -102,6 +133,7 @@ static void rf_gui__menu(rf_gui_t *gui) {
     case NEXT_TAB: rf_gui__tab(gui, gui->views.tab + 1); break;
     case FOLLOW: rf_gui__set_follow(gui, !gui->model.follow); break;
     case VIEW: rf_gui__set_waterfall(gui, !gui->views.waterfall); break;
+    case REPLAY: rf_gui__replay(gui); break;
     case SAVE: rf_gui__save(gui); break;
     case ZOOM_IN: rf_views__zoom(&gui->views, true); break;
     case ZOOM_OUT: rf_views__zoom(&gui->views, false); break;
@@ -158,6 +190,7 @@ static void rf_gui__key(rf_gui_t *gui, const bruce_input_event_t *event) {
     else if (!key && code == 'f') rf_gui__set_follow(gui, !gui->model.follow);
     else if (!key && code == 'w') rf_gui__set_waterfall(gui, !gui->views.waterfall);
     else if (!key && code == 's') rf_gui__save(gui);
+    else if (!key && code == 'r') rf_gui__replay(gui);
     else if (code == BRUCE_INPUT_CODE_SELECT || code == BRUCE_INPUT_CODE_BUTTON_A || code == '\r') rf_gui__menu(gui);
 }
 

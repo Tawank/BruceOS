@@ -1729,7 +1729,10 @@ describes. Any app lists them with `rf__count()`/`rf__info()`; one process at
 a time holds a module between `rf__open()` and `rf__close()`, or its exit,
 which powers it up and down through `hal_device_get()`/`put()`. A module
 measures the signal on a frequency (`rf__rssi()`), or many times at a fixed
-interval (`rf__capture()`), which traces a remote's on/off pulses.
+interval (`rf__capture()`), which traces a remote's on/off pulses, and
+sends pulses back as OOK (`rf__transmit()`, on modules that can: a CC1101
+with its GDO0 wired). A listener may transmit too: the listen task and the
+transmit take turns on the module's radio lock.
 
 Listening (`rf__listen()`) hands the module to a Core task instead
 (`src/core/rf/rf_listen.c`), which runs only while someone listens. It

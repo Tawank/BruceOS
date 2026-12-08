@@ -37,3 +37,14 @@ bruce_result_t hal_rf_capture(const hal_device_t *device, uint32_t frequency_khz
     if (!hal_rf_tunes(device, frequency_khz)) return BRUCE_ERR_INVALID_ARGUMENT;
     return api->capture(device, frequency_khz, period_us, out_dbm, count);
 }
+
+bruce_result_t hal_rf_transmit(
+    const hal_device_t *device, uint32_t frequency_khz, const int32_t *pulses, size_t count, uint8_t repeat
+) {
+    const hal_rf_api_t *api = hal_rf__api(device);
+    if (api == NULL) return BRUCE_ERR_NOT_FOUND;
+    if (api->transmit == NULL) return BRUCE_ERR_UNSUPPORTED;
+    if (pulses == NULL || count == 0 || repeat == 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (!hal_rf_tunes(device, frequency_khz)) return BRUCE_ERR_INVALID_ARGUMENT;
+    return api->transmit(device, frequency_khz, pulses, count, repeat);
+}

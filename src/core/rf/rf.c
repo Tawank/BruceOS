@@ -24,7 +24,9 @@ static void rf__add(const hal_device_t *device, void *context) {
     (void)context;
     if (s_count < RF__MODULES_MAX && hal_device_ready(device) && device->driver != NULL &&
         device->driver->class_id == HAL_CLASS_RF) {
-        s_modules[s_count++] = (rf__module_t){.device = device, .owner = BRUCE_PROCESS_ID_INVALID};
+        rf__module_t *module = &s_modules[s_count++];
+        *module = (rf__module_t){.device = device, .owner = BRUCE_PROCESS_ID_INVALID};
+        module->radio = xSemaphoreCreateMutexStatic(&module->radio_storage);
     }
 }
 
@@ -43,12 +45,18 @@ void rf__lock(void) {
 
 void rf__unlock(void) { xSemaphoreGive(s_lock); }
 
+void rf__radio_take(rf__module_t *module) { xSemaphoreTake(module->radio, portMAX_DELAY); }
+
+void rf__radio_give(rf__module_t *module) { xSemaphoreGive(module->radio); }
+
 rf__module_t *rf__module(size_t index) { return index < s_count ? &s_modules[index] : NULL; }
 
 static void rf__release_locked(rf__module_t *module) {
     module->owner = BRUCE_PROCESS_ID_INVALID;
     module->resource = BRUCE_RESOURCE_ID_INVALID;
+    rf__radio_take(module);
     hal_device_put(module->device);
+    rf__radio_give(module);
 }
 
 /* The holder exited without rf__close(). */
@@ -146,7 +154,9 @@ bruce_result_t rf__rssi(size_t index, uint32_t frequency_khz, int16_t *out_dbm) 
         rf__unlock();
         return BRUCE_ERR_NOT_FOUND;
     }
+    rf__radio_take(&s_modules[index]);
     result = hal_rf_rssi(s_modules[index].device, frequency_khz, out_dbm);
+    rf__radio_give(&s_modules[index]);
     rf__unlock();
     return result;
 }
@@ -166,9 +176,45 @@ bruce_result_t rf__capture(size_t index, uint32_t frequency_khz, uint32_t period
      * e-paper), below Wi-Fi and lwIP; the other core runs them meanwhile. */
     UBaseType_t priority = uxTaskPriorityGet(NULL);
     if (priority < RF__CAPTURE_PRIORITY) vTaskPrioritySet(NULL, RF__CAPTURE_PRIORITY);
+    rf__radio_take(&s_modules[index]);
     result = hal_rf_capture(s_modules[index].device, frequency_khz, period_us, out_dbm, count);
+    rf__radio_give(&s_modules[index]);
     /* Unless the process moved to or from the foreground meanwhile. */
     if (priority < RF__CAPTURE_PRIORITY && uxTaskPriorityGet(NULL) == RF__CAPTURE_PRIORITY) vTaskPrioritySet(NULL, priority);
     rf__unlock();
+    return result;
+}
+
+static bool rf__pulses_ok(const int32_t *pulses, size_t count, uint8_t repeat) {
+    if (pulses == NULL || count == 0 || count > BRUCE_RF_BURST_PULSES_MAX || repeat == 0 ||
+        repeat > BRUCE_RF_TRANSMIT_REPEAT_MAX) {
+        return false;
+    }
+    uint64_t total_us = 0;
+    for (size_t i = 0; i < count; ++i) {
+        int32_t us = pulses[i] < 0 ? -pulses[i] : pulses[i];
+        if (us == 0 || us > (int32_t)BRUCE_RF_TRANSMIT_PULSE_MAX_US) return false;
+        total_us += (uint32_t)us;
+    }
+    return total_us * repeat <= BRUCE_RF_TRANSMIT_TOTAL_MAX_US;
+}
+
+bruce_result_t rf__transmit(size_t index, uint32_t frequency_khz, const int32_t *pulses, size_t count, uint8_t repeat) {
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_RF);
+    if (result != BRUCE_OK) return result;
+    if (!rf__pulses_ok(pulses, count, repeat)) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_process_id_t caller = process__current_id();
+    rf__lock();
+    rf__module_t *module = rf__module(index);
+    /* The holder, or a listener: listening pauses meanwhile. */
+    if (module == NULL || (module->owner != caller && !rf_listen__includes(module->listen, caller))) {
+        rf__unlock();
+        return BRUCE_ERR_NOT_FOUND;
+    }
+    /* The radio lock keeps the chip powered: letting it go takes that lock too. */
+    rf__radio_take(module);
+    rf__unlock();
+    result = hal_rf_transmit(module->device, frequency_khz, pulses, count, repeat);
+    rf__radio_give(module);
     return result;
 }

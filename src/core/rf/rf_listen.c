@@ -52,6 +52,14 @@ static void *rf_listen__alloc(size_t size) {
     return heap_caps_calloc_prefer(1, size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
 }
 
+bool rf_listen__includes(const rf_listen_t *listen, bruce_process_id_t process) {
+    if (listen == NULL || process == BRUCE_PROCESS_ID_INVALID) return false;
+    for (size_t i = 0; i < RF_LISTEN_LISTENERS_MAX; ++i) {
+        if (listen->listeners[i].process == process) return true;
+    }
+    return false;
+}
+
 bool rf_listen__others(const rf_listen_t *listen, bruce_process_id_t process) {
     if (listen == NULL) return false;
     for (size_t i = 0; i < RF_LISTEN_LISTENERS_MAX; ++i) {
@@ -138,7 +146,9 @@ static void rf_listen__sweep(rf__module_t *module, rf_listen_t *listen) {
         int8_t dbm[BRUCE_RF_SWEEP_MAX];
         for (size_t f = 0; f < config.sweep_count; ++f) {
             int16_t reading = RF_LISTEN_NO_SIGNAL_DBM;
+            rf__radio_take(module);
             if (hal_rf_rssi(module->device, config.sweep_khz[f], &reading) != BRUCE_OK) reading = RF_LISTEN_NO_SIGNAL_DBM;
+            rf__radio_give(module);
             if (config.sweep_khz[f] == config.frequency_khz && listen->peak_dbm > reading) reading = listen->peak_dbm;
             dbm[f] = (int8_t)(reading < RF_LISTEN_NO_SIGNAL_DBM ? RF_LISTEN_NO_SIGNAL_DBM : reading);
         }
@@ -174,7 +184,9 @@ static void rf_listen__task(void *context) {
         rf__lock();
         if (listen->stop) {
             module->listen = NULL;
+            rf__radio_take(module);
             hal_device_put(module->device);
+            rf__radio_give(module);
             rf__unlock();
             heap_caps_free(listen);
             vTaskDelete(NULL);
@@ -198,8 +210,11 @@ static void rf_listen__task(void *context) {
         if (last_us != 0 && rf_detect__hold(&listen->detect, (uint32_t)(now - last_us))) {
             rf_listen__deliver(listen, frequency_khz);
         }
-        if (hal_rf_capture(module->device, frequency_khz, BRUCE_RF_SAMPLE_US, listen->readings, RF_LISTEN_CHUNK) !=
-            BRUCE_OK) {
+        rf__radio_take(module);
+        bruce_result_t captured =
+            hal_rf_capture(module->device, frequency_khz, BRUCE_RF_SAMPLE_US, listen->readings, RF_LISTEN_CHUNK);
+        rf__radio_give(module);
+        if (captured != BRUCE_OK) {
             vTaskDelay(pdMS_TO_TICKS(RF_LISTEN_RETRY_MS));
             last_us = 0;
             continue;

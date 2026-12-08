@@ -40,7 +40,8 @@ HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
 HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(13)}));
 
 /* Powered by power_hold. Its probe also parks CS high, so the radio stays
- * off MISO while the SD card and display use the bus. SW0 (48) and SW1 (47)
+ * off MISO while the SD card and display use the bus. GDO0 (3) carries
+ * the OOK data both ways; GDO2 (38) is wired but unused. SW0 (48) and SW1 (47)
  * pick the antenna filter, from LilyGO's examples: SW1 alone 315 MHz, both
  * 433 MHz, SW0 alone 868/915 MHz. */
 static const cc1101_config_t cc1101_config = {
@@ -48,7 +49,10 @@ static const cc1101_config_t cc1101_config = {
 };
 HAL_DEVICE(
     cc1101, .driver = &cc1101_driver, .bus = &spi2, .config = &cc1101_config,
-    HAL_PINS({"cs", HAL_SOC_PIN_LOW(12)}, {"band0", HAL_SOC_PIN(48)}, {"band1", HAL_SOC_PIN(47)})
+    HAL_PINS(
+        {"cs", HAL_SOC_PIN_LOW(12)}, {"gdo0", HAL_SOC_PIN(3)}, {"gdo2", HAL_SOC_PIN(38)},
+        {"band0", HAL_SOC_PIN(48)}, {"band1", HAL_SOC_PIN(47)}
+    )
 );
 
 /* ST7789, 170x320. Reset (40) is also I2S LRCLK: it only pulses
