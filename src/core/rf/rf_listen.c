@@ -21,6 +21,10 @@
 #define RF_LISTEN_PRIORITY 7 /* As rf__capture(): above the modem, GPS and e-paper. */
 #define RF_LISTEN_STACK 6144 /* rtl_433's slicers keep bit buffers on it. */
 #define RF_LISTEN_NO_SIGNAL_DBM -128
+/* Radios with a data output (hal_rf_receive) hand over whole frames. */
+#define RF_LISTEN_FRAME_WAIT_MS 100       /* Then the task checks its config and sweeps. */
+#define RF_LISTEN_FRAME_MIN_PULSES 16     /* Bruce's: a frame with fewer edges is noise. */
+#define RF_LISTEN_FRAME_QUIET_MS 1000     /* No sweep this soon after a frame: a press may go on. */
 
 typedef struct {
     rf__module_t *module;
@@ -175,11 +179,38 @@ static void rf_listen__feed(rf_listen_t *listen, uint32_t frequency_khz, int64_t
     }
 }
 
+/* One frame from a radio with a data output; false when it has none. */
+static bool rf_listen__frame(rf__module_t *module, rf_listen_t *listen, uint32_t frequency_khz, int64_t *frame_us) {
+    size_t count = 0;
+    int8_t peak_dbm = RF_LISTEN_NO_SIGNAL_DBM;
+    rf__radio_take(module);
+    bruce_result_t result = hal_rf_receive(module->device, frequency_khz, RF_LISTEN_FRAME_WAIT_MS, listen->pulses,
+                                           BRUCE_RF_BURST_PULSES_MAX - 1, &count, &peak_dbm);
+    rf__radio_give(module);
+    if (result == BRUCE_ERR_UNSUPPORTED) return false;
+    if (result != BRUCE_OK && result != BRUCE_ERR_TIMEOUT) vTaskDelay(pdMS_TO_TICKS(RF_LISTEN_RETRY_MS));
+    if (result != BRUCE_OK || count < RF_LISTEN_FRAME_MIN_PULSES) return true;
+
+    int64_t now = esp_timer_get_time();
+    int64_t length_us = HAL_RF_FRAME_GAP_US;
+    for (size_t i = 0; i < count; ++i) length_us += listen->pulses[i] < 0 ? -listen->pulses[i] : listen->pulses[i];
+    /* The quiet that ended it, as a burst from the readings path ends. */
+    listen->pulses[count++] = -HAL_RF_FRAME_GAP_US;
+    listen->burst_ms = (uint64_t)(now - length_us) / 1000u;
+    listen->detect.count = count;
+    listen->detect.peak_dbm = peak_dbm;
+    if (peak_dbm > listen->peak_dbm) listen->peak_dbm = peak_dbm;
+    *frame_us = now;
+    rf_listen__deliver(listen, frequency_khz);
+    return true;
+}
+
 static void rf_listen__task(void *context) {
     rf__module_t *module = context;
     rf_listen_t *listen = module->listen;
     uint32_t listening_khz = 0;
-    int64_t window_us = esp_timer_get_time(), sweep_us = window_us, last_us = 0;
+    int64_t window_us = esp_timer_get_time(), sweep_us = window_us, last_us = 0, frame_us = 0;
+    bool frames = true; /* Until the radio says it has no data output. */
     for (;;) {
         rf__lock();
         if (listen->stop) {
@@ -201,11 +232,16 @@ static void rf_listen__task(void *context) {
             listening_khz = frequency_khz;
             last_us = 0;
         }
-        if (sweep && !listen->detect.active && now - sweep_us >= RF_LISTEN_SWEEP_MS * 1000) {
+        bool quiet = frames ? now - frame_us >= RF_LISTEN_FRAME_QUIET_MS * 1000 : !listen->detect.active;
+        if (sweep && quiet && now - sweep_us >= RF_LISTEN_SWEEP_MS * 1000) {
             rf_listen__sweep(module, listen);
             sweep_us = esp_timer_get_time();
             last_us = 0;
             continue;
+        }
+        if (frames) {
+            frames = rf_listen__frame(module, listen, frequency_khz, &frame_us);
+            if (frames) continue;
         }
         if (last_us != 0 && rf_detect__hold(&listen->detect, (uint32_t)(now - last_us))) {
             rf_listen__deliver(listen, frequency_khz);

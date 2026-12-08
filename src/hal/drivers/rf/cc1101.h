@@ -2,12 +2,13 @@
 
 #include "hal/hal.h"
 
-/* TI CC1101 sub-GHz transceiver on SPI, set up for OOK (remotes). Pins:
- * "cs" (SoC; the driver drives it for the power-on reset sequence); optional
- * "gdo0" (SoC: the demodulated data while receiving, which sharpens captured
- * pulses, and the data to send, without which it can't transmit), "gdo2"
- * (SoC; held as an input), "band0" and "band1" (an antenna/filter switch).
- * Rails: its power, on only while in use. */
+/* TI CC1101 sub-GHz transceiver on SPI, set up for OOK (remotes) as the
+ * original Bruce firmware does. Pins: "cs" (SoC; the driver drives it for
+ * the power-on reset sequence); optional "gdo0" (SoC: the demodulated data,
+ * whose edges the RMT times for hal_rf_receive, and the data to send;
+ * without it, no receive or transmit), "gdo2" (SoC; held as an input),
+ * "band0" and "band1" (an antenna/filter switch). Rails: its power, on only
+ * while in use. */
 extern const hal_driver_t cc1101_driver;
 
 /* The driver's bands, in order. */

@@ -93,6 +93,7 @@ static bruce_result_t rf_app__terminal(const char *name, bool raw, const char *m
     if (mhz != NULL && !rf_app__parse_mhz(mhz, &khz)) return BRUCE_ERR_INVALID_ARGUMENT;
     rf_model_t *model = memory__calloc(1, sizeof(*model));
     if (model == NULL) return BRUCE_ERR_NO_MEMORY;
+    model->show_raw = raw;
     bruce_result_t result = rf_app__open(model, name, !raw);
     if (result == BRUCE_OK) result = raw ? rf_app__raw(model, khz, save) : rf_app__scan(model);
     rf_model__close(model);

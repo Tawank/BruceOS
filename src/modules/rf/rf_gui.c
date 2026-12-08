@@ -109,13 +109,19 @@ static void rf_gui__set_waterfall(rf_gui_t *gui, bool waterfall) {
     rf_views__refresh(&gui->views, RF_PANEL_SPECTRUM);
 }
 
+static void rf_gui__set_show_raw(rf_gui_t *gui, bool show_raw) {
+    gui->model.show_raw = show_raw;
+    (void)app_config__set_bool("rf", "raw", show_raw);
+}
+
 /* Select's menu: everything, for devices with three buttons. */
 static void rf_gui__menu(rf_gui_t *gui) {
-    enum { NEXT_TAB, FOLLOW, VIEW, REPLAY, SAVE, ZOOM_IN, ZOOM_OUT, WHOLE, EXIT, BACK };
+    enum { NEXT_TAB, FOLLOW, VIEW, RAW, REPLAY, SAVE, ZOOM_IN, ZOOM_OUT, WHOLE, EXIT, BACK };
     const bruce_dialog_choice_t choices[] = {
         [NEXT_TAB] = {.label = "Next tab", .value = "tab"},
         [FOLLOW] = {.label = gui->model.follow ? "Stop following" : "Follow strongest", .value = "follow"},
         [VIEW] = {.label = gui->views.waterfall ? "Show bars" : "Show waterfall", .value = "view"},
+        [RAW] = {.label = gui->model.show_raw ? "Decoded signals only" : "Show raw signals", .value = "raw"},
         [REPLAY] = {.label = "Replay signal", .value = "replay"},
         [SAVE] = {.label = "Save .sub", .value = "save"},
         [ZOOM_IN] = {.label = "Zoom in", .value = "in"},
@@ -133,6 +139,7 @@ static void rf_gui__menu(rf_gui_t *gui) {
     case NEXT_TAB: rf_gui__tab(gui, gui->views.tab + 1); break;
     case FOLLOW: rf_gui__set_follow(gui, !gui->model.follow); break;
     case VIEW: rf_gui__set_waterfall(gui, !gui->views.waterfall); break;
+    case RAW: rf_gui__set_show_raw(gui, !gui->model.show_raw); break;
     case REPLAY: rf_gui__replay(gui); break;
     case SAVE: rf_gui__save(gui); break;
     case ZOOM_IN: rf_views__zoom(&gui->views, true); break;
@@ -284,6 +291,7 @@ int rf_gui__run(const char *name) {
     if (result == BRUCE_OK) {
         rf_views__init(&gui->views, &gui->model, (int16_t)display__height());
         gui->views.waterfall = app_config__get_bool("rf", "waterfall", true);
+        gui->model.show_raw = app_config__get_bool("rf", "raw", false);
         (void)input__flush();
         result = rf_gui__loop(gui);
         lvgl__end();

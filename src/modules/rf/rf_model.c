@@ -53,7 +53,9 @@ static bruce_result_t rf_model__apply(rf_model_t *model, uint32_t khz) {
     return rf__listen(model->module, &config);
 }
 
-static void rf_model__remember(const rf_model_t *model) {
+static void rf_model__remember(rf_model_t *model) { model->unsaved = true; }
+
+static void rf_model__save(const rf_model_t *model) {
     (void)app_config__set_bool("rf", "follow", model->follow);
     if (model->rows > 0) (void)app_config__set_int("rf", "frequency_khz", (int)model->khz[model->listening]);
 }
@@ -76,7 +78,11 @@ bruce_result_t rf_model__open(rf_model_t *model, const char *name, bool sweep) {
     return rf_model__apply(model, model->khz[model->listening]);
 }
 
-void rf_model__close(rf_model_t *model) { (void)rf__listen_stop(model->module); }
+void rf_model__close(rf_model_t *model) {
+    (void)rf__listen_stop(model->module);
+    if (model->unsaved) rf_model__save(model);
+    model->unsaved = false;
+}
 
 uint32_t rf_model__khz(const rf_model_t *model) { return model->khz[model->listening]; }
 
@@ -175,6 +181,7 @@ static const char *rf_model__merge(rf_model_t *model, const bruce_rf_burst_t *bu
     rf_capture_t *newest = model->capture_count > 0 ? &model->captures[0] : NULL;
     bool near = newest != NULL && burst->frequency_khz == newest->burst.frequency_khz;
     uint64_t gap_ms = near ? burst->time_ms - newest->last_ms : 0;
+    if (!burst->decoded && !model->show_raw) return "raw, hidden";
     if (near && newest->burst.decoded && !burst->decoded) {
         if (gap_ms <= RF_MODEL_PIECE_MS) return "piece, dropped";
     } else if (near && gap_ms <= RF_MODEL_MERGE_MS && (rf_model__same(burst, &newest->burst) || !newest->burst.decoded)) {

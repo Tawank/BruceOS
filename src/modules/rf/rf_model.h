@@ -35,6 +35,12 @@ typedef struct {
     size_t capture_count;
     size_t capture_selected;
     bool sweeping;
+    /* Keep bursts that didn't decode. Off, as in Bruce's default scan: on a
+     * quiet band the receiver's own noise makes undecodable bursts. */
+    bool show_raw;
+    /* Follow or the frequency changed since opening: saved on close, not on
+     * every key, since each save rewrites the app's config file on flash. */
+    bool unsaved;
     bruce_rf_burst_t scratch;
 } rf_model_t;
 
