@@ -13,6 +13,16 @@
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_BRUCE_BOARD_ID="lilygo-t-embed-cc1101"
 
+# PSRAM: 8MB in-package Octal PSRAM (legacy board_build.arduino.memory_type =
+# qio_opi, BOARD_HAS_PSRAM), as on the plain T-Embed. With it,
+# sdkconfig.defaults.psram applies: ELF apps load into PSRAM and the
+# flash-backed swap partition goes.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+
 # Power: board.c's power_hold drives GPIO15 high at boot.
 
 # Board I2C: board.c's i2c0 (Grove port, BQ27220).
