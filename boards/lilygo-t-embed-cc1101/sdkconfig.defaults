@@ -45,12 +45,14 @@ CONFIG_BRUCE_SD_HAL=y
 # Buttons: this board's primary input is a rotary encoder (turn + press,
 # legacy ENCODER_INA/INB/KEY) plus a back button (legacy BK_BTN). The
 # encoder's center press (legacy ENCODER_KEY/SEL_BTN) becomes SELECT
-# (OK/confirm); the back button becomes button A. Turn motion is handled by
+# (OK/confirm); the back button is the Esc button (a tap opens the system
+# menu, a hold is Esc, by the default hotkeys). Turn motion is handled by
 # the Rotary encoder section below.
 CONFIG_BRUCE_BUTTON_SELECT_ENABLED=y
 CONFIG_BRUCE_BUTTON_SELECT_GPIO=0
-CONFIG_BRUCE_BUTTON_A_ENABLED=y
-CONFIG_BRUCE_BUTTON_A_GPIO=6
+CONFIG_BRUCE_BUTTON_ESC_ENABLED=y
+CONFIG_BRUCE_BUTTON_ESC_GPIO=6
+# CONFIG_BRUCE_BUTTON_A_ENABLED is not set
 # CONFIG_BRUCE_BUTTON_B_ENABLED is not set
 # CONFIG_BRUCE_BUTTON_C_ENABLED is not set
 

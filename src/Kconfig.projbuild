@@ -352,6 +352,17 @@ menu "Bruce hardware configuration"
             depends on BRUCE_BUTTON_A_ENABLED
             range 0 48
 
+        config BRUCE_BUTTON_ESC_ENABLED
+            bool "Esc button available"
+            default n
+            help
+                A back/escape button, reported as BRUCE_INPUT_CODE_BACK (Esc).
+
+        config BRUCE_BUTTON_ESC_GPIO
+            int "Esc button GPIO"
+            depends on BRUCE_BUTTON_ESC_ENABLED
+            range 0 48
+
         config BRUCE_BUTTON_B_ENABLED
             bool "Button B available"
             default n

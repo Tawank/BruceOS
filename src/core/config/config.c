@@ -146,20 +146,28 @@ static void config__set_defaults(config__t *cfg) {
     config__assign(&cfg->hotkeys.items[2].key, "ctrl + space");
     config__assign(&cfg->hotkeys.items[2].action, "launcher");
 
-#if CONFIG_BRUCE_BUTTON_SELECT_ENABLED && !CONFIG_BRUCE_BUTTON_A_ENABLED && !CONFIG_BRUCE_BUTTON_B_ENABLED && \
+#if CONFIG_BRUCE_BUTTON_ESC_ENABLED
+    /* The board's Esc key: a tap opens the system menu, a hold is Esc. */
+    config__assign(&cfg->hotkeys.items[3].key, "BACK");
+    config__assign(&cfg->hotkeys.items[3].action, "GUI=1 OVERLAY=1 menu");
+    config__assign(&cfg->hotkeys.items[4].key, "500ms BACK");
+    config__assign(&cfg->hotkeys.items[4].action, "bind BACK");
+    cfg->hotkeys.count = 5;
+#elif CONFIG_BRUCE_BUTTON_SELECT_ENABLED && !CONFIG_BRUCE_BUTTON_A_ENABLED && !CONFIG_BRUCE_BUTTON_B_ENABLED && \
     !CONFIG_BRUCE_BUTTON_C_ENABLED && !CONFIG_BRUCE_BUTTON_D_ENABLED
     config__assign(&cfg->hotkeys.items[3].key, "2s SELECT");
     config__assign(&cfg->hotkeys.items[3].action, "GUI=1 OVERLAY=1 menu");
+    cfg->hotkeys.count = 4;
 #else
     config__assign(&cfg->hotkeys.items[3].key, "2s BTN_A");
     config__assign(&cfg->hotkeys.items[3].action, "GUI=1 OVERLAY=1 menu");
+    cfg->hotkeys.count = 4;
 #endif
 
-    cfg->hotkeys.count = 4;
 #if CONFIG_BRUCE_TOUCH_ENABLED
-    config__assign(&cfg->hotkeys.items[4].key, "SWIPE_DOWN");
-    config__assign(&cfg->hotkeys.items[4].action, "GUI=1 OVERLAY=1 menu");
-    cfg->hotkeys.count = 5;
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "SWIPE_DOWN");
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].action, "GUI=1 OVERLAY=1 menu");
+    cfg->hotkeys.count++;
 #endif
 
     cfg->ledBrightness = 50;

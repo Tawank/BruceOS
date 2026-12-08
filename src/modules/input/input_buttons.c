@@ -41,10 +41,16 @@
 #define INPUT__BUTTON_D_CODE BRUCE_INPUT_CODE_BUTTON_X
 #endif
 
+#define INPUT__HAS_BUTTON_ESC CONFIG_BRUCE_BUTTON_ESC_ENABLED
+#if CONFIG_BRUCE_BUTTON_ESC_ENABLED
+#define INPUT__PIN_BUTTON_ESC CONFIG_BRUCE_BUTTON_ESC_GPIO
+#define INPUT__BUTTON_ESC_CODE BRUCE_INPUT_CODE_BACK
+#endif
+
 #define INPUT__MAX_TIERS 3
 
 #if INPUT__HAS_BUTTON_A || INPUT__HAS_BUTTON_B || INPUT__HAS_BUTTON_C || INPUT__HAS_BUTTON_D ||              \
-    INPUT__HAS_BUTTON_0
+    INPUT__HAS_BUTTON_0 || INPUT__HAS_BUTTON_ESC
 
 typedef struct {
     int pin;
@@ -77,6 +83,9 @@ static input__button_t s_buttons[] = {
 #endif
 #if INPUT__HAS_BUTTON_0
     {.pin = INPUT__PIN_BUTTON_0, .code = INPUT__BUTTON_0_CODE, .active_low = true},
+#endif
+#if INPUT__HAS_BUTTON_ESC
+    {.pin = INPUT__PIN_BUTTON_ESC, .code = INPUT__BUTTON_ESC_CODE, .active_low = true},
 #endif
 };
 
