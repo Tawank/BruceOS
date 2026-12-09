@@ -343,6 +343,7 @@ idf_component_register(SRCS
                     "modules/webui/webui_auth.c"
                     "modules/webui/webui_files.c"
                     "modules/webui/webui_system.c"
+                    "modules/webui/webui_share.c"
                     "modules/privileged/app_settings/app_settings_app.c"
                     REQUIRES
                     args
@@ -657,7 +658,8 @@ add_library(bruce_sdk_builtin_webui_check OBJECT
            "modules/webui/webui_memory.c"
            "modules/webui/webui_auth.c"
            "modules/webui/webui_files.c"
-           "modules/webui/webui_system.c")
+           "modules/webui/webui_system.c"
+           "modules/webui/webui_share.c")
 add_dependencies(bruce_sdk_builtin_webui_check bruce_embedded_resources)
 target_include_directories(bruce_sdk_builtin_webui_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"

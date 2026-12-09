@@ -13305,6 +13305,43 @@ The caller controls frame presentation.
 
 ---
 
+## image__decode_jpeg_into()
+
+```c
+bruce_result_t image__decode_jpeg_into(
+    const void *data, size_t size, uint16_t *pixels, uint16_t max_width, uint16_t max_height, uint16_t *out_width,
+    uint16_t *out_height
+);
+```
+
+Decodes a baseline JPEG into the caller's RGB565 buffer, allocating nothing.
+
+For a stream of frames (video, screen sharing) into one buffer kept for
+all of them. The image is scaled down by 1/2, 1/4 or 1/8 where that makes
+it fit `max_width` x `max_height`; it is drawn at its decoded size.
+Progressive JPEGs are not supported.
+
+@return BRUCE_ERR_RESOURCE_LIMIT when even 1/8 doesn't fit, BRUCE_ERR_IO for undecodable data.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `data` | `const void *` | Encoded image bytes. |
+| `size` | `size_t` | Number of bytes in data. |
+| `pixels` | `uint16_t *` | Buffer of at least max_width * max_height pixels. |
+| `max_width` | `uint16_t` | Largest width that fits the buffer. |
+| `max_height` | `uint16_t` | Largest height that fits the buffer. |
+| `out_width` | `uint16_t *` | Receives the decoded width. |
+| `out_height` | `uint16_t *` | Receives the decoded height. |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
 ## image__bitmap_release()
 
 ```c

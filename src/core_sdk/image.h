@@ -108,6 +108,28 @@ image__draw_from_path(const char *path, const bruce_image_draw_options_t *option
 bruce_result_t image__draw_bitmap(const image_bitmap_t *bitmap, const bruce_image_draw_options_t *options);
 
 /**
+ * @brief Decodes a baseline JPEG into the caller's RGB565 buffer, allocating nothing.
+ *
+ * For a stream of frames (video, screen sharing) into one buffer kept for
+ * all of them. The image is scaled down by 1/2, 1/4 or 1/8 where that makes
+ * it fit `max_width` x `max_height`; it is drawn at its decoded size.
+ * Progressive JPEGs are not supported.
+ *
+ * @param data Encoded image bytes.
+ * @param size Number of bytes in data.
+ * @param pixels Buffer of at least max_width * max_height pixels.
+ * @param max_width Largest width that fits the buffer.
+ * @param max_height Largest height that fits the buffer.
+ * @param out_width Receives the decoded width.
+ * @param out_height Receives the decoded height.
+ * @return BRUCE_ERR_RESOURCE_LIMIT when even 1/8 doesn't fit, BRUCE_ERR_IO for undecodable data.
+ */
+bruce_result_t image__decode_jpeg_into(
+    const void *data, size_t size, uint16_t *pixels, uint16_t max_width, uint16_t max_height, uint16_t *out_width,
+    uint16_t *out_height
+);
+
+/**
  * @brief Releases a bitmap returned by image__get_bitmap_from_memory()/from_file()/resize().
  *
  * @param bitmap Bitmap to release.

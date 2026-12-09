@@ -429,3 +429,32 @@ bruce_result_t image__decode_jpeg(
     if (result != BRUCE_ERR_IO && result != BRUCE_ERR_NO_MEMORY) return result;
     return image__decode_jpeg_progressive(data, size, options, bitmap);
 }
+
+bruce_result_t image__decode_jpeg_into(
+    const void *data, size_t size, uint16_t *pixels, uint16_t max_width, uint16_t max_height,
+    uint16_t *out_width, uint16_t *out_height
+) {
+    if (data == NULL || pixels == NULL || out_width == NULL || out_height == NULL || size > UINT32_MAX)
+        return BRUCE_ERR_INVALID_ARGUMENT;
+    esp_jpeg_image_cfg_t config = {
+        .indata = (uint8_t *)data,
+        .indata_size = (uint32_t)size,
+        .out_format = JPEG_IMAGE_FORMAT_RGB565,
+        .out_scale = JPEG_IMAGE_SCALE_0,
+        .flags.swap_color_bytes = 0,
+    };
+    esp_jpeg_image_output_t output;
+    if (esp_jpeg_get_image_info(&config, &output) != ESP_OK) return BRUCE_ERR_IO;
+    while (output.width > max_width || output.height > max_height) {
+        if (config.out_scale == JPEG_IMAGE_SCALE_1_8) return BRUCE_ERR_RESOURCE_LIMIT;
+        config.out_scale++;
+        if (esp_jpeg_get_image_info(&config, &output) != ESP_OK) return BRUCE_ERR_IO;
+    }
+    config.outbuf = (uint8_t *)pixels;
+    config.outbuf_size = (uint32_t)((size_t)max_width * max_height * sizeof(uint16_t));
+    esp_err_t error = esp_jpeg_decode(&config, &output);
+    if (error != ESP_OK) return error == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
+    *out_width = output.width;
+    *out_height = output.height;
+    return BRUCE_OK;
+}

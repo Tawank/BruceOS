@@ -65,6 +65,9 @@ static const bruce_http_server_route_t s_routes[] = {
     {.method = BRUCE_HTTP_SERVER_GET, .uri = "/wifi", .callback = webui__wifi},
     {.method = BRUCE_HTTP_SERVER_POST, .uri = "/wifi", .callback = webui__wifi},
     {.method = BRUCE_HTTP_SERVER_GET, .uri = "/getscreen", .callback = webui__screen},
+    {.method = BRUCE_HTTP_SERVER_POST, .uri = "/screenshare", .callback = webui__share_frame},
+    {.method = BRUCE_HTTP_SERVER_POST, .uri = "/screenshare/start", .callback = webui__share_start},
+    {.method = BRUCE_HTTP_SERVER_POST, .uri = "/screenshare/stop", .callback = webui__share_stop},
     {.method = BRUCE_HTTP_SERVER_GET, .uri = "/reboot", .callback = webui__reboot},
     {.method = BRUCE_HTTP_SERVER_GET, .uri = "/api/status", .callback = webui__api_status},
 };
@@ -184,9 +187,11 @@ static int webui_app__gui(void) {
     }
 }
 
-static void webui_app__print_help(void) { stdio__printf("Usage: webui [status|stop|start ap|start sta]\n"); }
+static void webui_app__print_help(void) { stdio__printf("Usage: webui [status|stop|start ap|start sta|share]\n"); }
 
 int webui_app_main(int argc, char **argv) {
+    /* The screen share viewer, opened by the first frame (webui_share.c). */
+    if (argc == 2 && strcmp(argv[1], "share") == 0) return webui_share__view();
     if (runtime__is_gui_requested()) { return webui_app__gui(); }
     if (argc == 2 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
         webui_app__print_help();

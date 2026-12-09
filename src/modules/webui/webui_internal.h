@@ -127,3 +127,9 @@ bruce_result_t webui__wifi(bruce_http_server_request_t *request, void *context);
 bruce_result_t webui__screen(bruce_http_server_request_t *request, void *context);
 bruce_result_t webui__reboot(bruce_http_server_request_t *request, void *context);
 bruce_result_t webui__api_status(bruce_http_server_request_t *request, void *context);
+
+/* Screen share (webui_share.c): the browser's capture shown by "webui share". */
+bruce_result_t webui__share_start(bruce_http_server_request_t *request, void *context);
+bruce_result_t webui__share_frame(bruce_http_server_request_t *request, void *context);
+bruce_result_t webui__share_stop(bruce_http_server_request_t *request, void *context);
+int webui_share__view(void);

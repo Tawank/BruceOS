@@ -615,6 +615,195 @@ async function autoReloadScreen() {
   if (timer > 0) taskReloader();
 }
 
+/// SCREEN SHARE
+// The browser's screen capture, shrunk to the device's screen and sent as
+// JPEG frames; the device shows them full screen. The next frame goes once
+// the device has answered the last, so the link sets the pace (and no timer
+// is needed, which browsers slow down in a background tab).
+const SHARE_QUALITY = 0.6;
+const SHARE_MAX_FAILURES = 5;
+const btnShare = $("#screen-share");
+const SHARE = {
+  running: false,
+  stream: null,
+  capture: null, // ImageCapture where the browser has it, else a video element
+  video: null,
+  canvas: document.createElement("canvas"),
+  width: 0,
+  height: 0,
+};
+
+function shareUrl(path) {
+  return (IS_DEV ? "/bruce" : "") + path;
+}
+
+async function sharePost(path, body) {
+  const options = { method: "POST", cache: "no-store" };
+  if (body) {
+    options.body = body;
+    options.headers = { "Content-Type": "image/jpeg" };
+  }
+  const response = await fetch(shareUrl(path), options);
+  if (response.status === 401) {
+    handleAuthError();
+    throw new Error("Unauthorized access (401)");
+  }
+  return response;
+}
+
+// The device answers with the size it wants frames in, "WxH".
+function shareSetSize(text) {
+  const match = /^(\d+)x(\d+)$/.exec(text.trim());
+  if (!match) return;
+  SHARE.width = parseInt(match[1]);
+  SHARE.height = parseInt(match[2]);
+}
+
+function toggleScreenShare() {
+  if (SHARE.running) stopScreenShare(true);
+  else startScreenShare();
+}
+
+async function startScreenShare() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    // Browsers offer screen capture only to secure pages: HTTPS or localhost.
+    const host = location.hostname;
+    const port = location.port || 80;
+    const windows =
+      (navigator.userAgentData && navigator.userAgentData.platform === "Windows") ||
+      /Windows/.test(navigator.userAgent);
+    const forward = windows
+      ? "In a Command Prompt run as administrator:\n" +
+        `netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=8081 connectaddress=${host} connectport=${port}\n` +
+        "(remove it later with: netsh interface portproxy delete v4tov4 " +
+        "listenaddress=127.0.0.1 listenport=8081)"
+      : `socat TCP-LISTEN:8081,fork,reuseaddr TCP:${host}:${port}`;
+    alert(
+      "This browser doesn't allow screen sharing on this page: the WebUI is " +
+        `plain HTTP (secure page: ${window.isSecureContext ? "yes" : "no"}).\n\n` +
+        "Chrome / Edge: open chrome://flags (edge://flags in Edge) " +
+        "#unsafely-treat-insecure-origin-as-secure, " +
+        `add ${location.origin}, enable it and restart the browser.\n\n` +
+        "Any browser (Firefox too): open the WebUI through localhost, which counts " +
+        "as secure, by forwarding a port on this computer.\n" +
+        forward +
+        "\nthen go to http://localhost:8081",
+    );
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 15 },
+      audio: false,
+    });
+  } catch (error) {
+    if (error.name !== "NotAllowedError") alert("Screen sharing failed: " + error.message);
+    return;
+  }
+  try {
+    const response = await sharePost("/screenshare/start");
+    const text = await response.text();
+    if (!response.ok) throw new Error(text);
+    shareSetSize(text);
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    alert("Could not start screen sharing: " + error.message);
+    return;
+  }
+  const track = stream.getVideoTracks()[0];
+  if (typeof ImageCapture !== "undefined") {
+    SHARE.capture = new ImageCapture(track);
+  } else {
+    SHARE.video = document.createElement("video");
+    SHARE.video.muted = true;
+    SHARE.video.playsInline = true;
+    SHARE.video.srcObject = stream;
+    await SHARE.video.play();
+  }
+  SHARE.stream = stream;
+  SHARE.running = true;
+  // The browser's own "Stop sharing" button ends the track.
+  track.addEventListener("ended", () => stopScreenShare(true));
+  btnShare.classList.add("active");
+  btnShare.textContent = "Stop Share";
+  shareLoop();
+}
+
+async function stopScreenShare(tellDevice) {
+  if (!SHARE.running) return;
+  SHARE.running = false;
+  SHARE.stream.getTracks().forEach((track) => track.stop());
+  if (SHARE.video) SHARE.video.srcObject = null;
+  SHARE.stream = SHARE.capture = SHARE.video = null;
+  btnShare.classList.remove("active");
+  btnShare.textContent = "Screen Share";
+  if (!tellDevice) return;
+  try {
+    await sharePost("/screenshare/stop");
+  } catch (error) {
+    console.error("Failed to stop screen sharing:", error);
+  }
+}
+
+// The current picture, letterboxed into the device's size, as a JPEG blob.
+async function shareFrame() {
+  const { width, height, canvas } = SHARE;
+  if (!width || !height) return null;
+  let source = null;
+  if (SHARE.capture) source = await SHARE.capture.grabFrame();
+  else if (SHARE.video && SHARE.video.videoWidth) source = SHARE.video;
+  if (!source) return null;
+  const sourceWidth = source.videoWidth || source.width;
+  const sourceHeight = source.videoHeight || source.height;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, width, height);
+  const scale = Math.min(width / sourceWidth, height / sourceHeight);
+  const w = Math.round(sourceWidth * scale);
+  const h = Math.round(sourceHeight * scale);
+  ctx.drawImage(source, Math.floor((width - w) / 2), Math.floor((height - h) / 2), w, h);
+  if (source.close) source.close();
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", SHARE_QUALITY));
+}
+
+async function shareLoop() {
+  let failures = 0;
+  while (SHARE.running) {
+    try {
+      const blob = await shareFrame();
+      if (!SHARE.running) break;
+      if (!blob) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        continue;
+      }
+      const response = await sharePost("/screenshare", blob);
+      const text = await response.text();
+      if (response.status === 410) {
+        // Closed with Back on the device.
+        await stopScreenShare(false);
+        break;
+      }
+      if (!response.ok) throw new Error(text);
+      shareSetSize(text);
+      failures = 0;
+    } catch (error) {
+      console.error("Screen share frame failed:", error);
+      if (++failures >= SHARE_MAX_FAILURES) {
+        await stopScreenShare(true);
+        alert("Screen sharing stopped: " + error.message);
+        break;
+      }
+    }
+  }
+}
+
+window.addEventListener("pagehide", () => {
+  if (SHARE.running) navigator.sendBeacon(shareUrl("/screenshare/stop"));
+});
+
 /// TFT RENDER
 let loadingDrawn = false;
 const imageCache = {}; // global
