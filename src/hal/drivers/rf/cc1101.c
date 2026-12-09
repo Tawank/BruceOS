@@ -96,6 +96,7 @@ typedef struct {
     bool rx_armed;
     bool rx_stale; /* Tuned since it was armed: what it holds may be from another frequency. */
     int rx_peak_dbm;
+    bool agc_sweep; /* The AGC is cc1101__agc_sweep's, not the receive one. */
 } cc1101_t;
 
 /* Async OOK, as Bruce sets it up for receiving on one frequency: what
@@ -311,6 +312,7 @@ static bruce_result_t cc1101__start(const hal_device_t *device) {
     for (size_t i = 0; ok && i < sizeof(cc1101__ook_setup) / sizeof(cc1101__ook_setup[0]); ++i) {
         ok = cc1101__write(chip, cc1101__ook_setup[i][0], cc1101__ook_setup[i][1]);
     }
+    chip->agc_sweep = false;
     if (!ok) {
         (void)hal_device_power(device, false);
         return BRUCE_ERR_IO;
@@ -386,9 +388,27 @@ cc1101__set_frequency(const hal_device_t *device, cc1101_t *chip, uint32_t frequ
            (band == NULL || cc1101__calibrate(chip, band, frequency_khz, precise));
 }
 
+/* AGCCTRL2..0. Receiving keeps Bruce's (above): its capped gain suits OOK
+ * decoding. The capped gain also raises the lowest level RSSI can report
+ * to around -72 dBm, so the sweep lets every gain step be used, as Flipper
+ * Zero's OOK presets do, and reads the quiet bands down near -90. */
+static const uint8_t cc1101__agc_receive[] = {CC1101_AGCCTRL2 | CC1101_BURST, 0xC7, 0x01, 0x40};
+static const uint8_t cc1101__agc_sweep[] = {CC1101_AGCCTRL2 | CC1101_BURST, 0x07, 0x00, 0x91};
+
+/* While idle, before going into receive. */
+static bool cc1101__set_agc(cc1101_t *chip, bool sweep) {
+    if (chip->agc_sweep == sweep) return true;
+    const uint8_t *agc = sweep ? cc1101__agc_sweep : cc1101__agc_receive;
+    if (!cc1101__transfer(chip, agc, NULL, sizeof(cc1101__agc_receive))) return false;
+    chip->agc_sweep = sweep;
+    return true;
+}
+
+/* `precise` tunes to receive signals, else to read a sweep's RSSI. */
 static bool cc1101__tune(const hal_device_t *device, cc1101_t *chip, uint32_t frequency_khz, bool precise) {
     bool ok = cc1101__set_frequency(device, chip, frequency_khz, precise) &&
-              cc1101__strobe(chip, CC1101_SRX) && cc1101__wait_state(chip, CC1101_MARC_RX);
+              cc1101__set_agc(chip, !precise) && cc1101__strobe(chip, CC1101_SRX) &&
+              cc1101__wait_state(chip, CC1101_MARC_RX);
     if (ok) {
         esp_rom_delay_us(CC1101_RSSI_SETTLE_US);
         chip->rx_khz = frequency_khz;

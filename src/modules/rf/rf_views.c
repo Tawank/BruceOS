@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core_sdk/config.h"
+#include "core_sdk/input.h"
 #include "core_sdk/display.h"
 #include "core_sdk/icon.h"
 
@@ -313,8 +314,11 @@ static void rf_views__signal_touched(lv_event_t *event) {
     }
 }
 
-/* The bar's slots: the tabs, then the menu and Close. */
-static size_t rf_views__slots(const rf_views_t *views) { return views->tab_count + 2; }
+/* The bar's slots: the tabs, then on touch the menu and Close (keys have
+ * Select and Back for those). */
+static size_t rf_views__slots(const rf_views_t *views) {
+    return views->tab_count + (input__has_touch() ? 2 : 0);
+}
 
 static void rf_views__bar_clicked(lv_event_t *event) {
     rf_views_t *views = lv_event_get_user_data(event);

@@ -114,10 +114,12 @@ static void rf_gui__set_show_raw(rf_gui_t *gui, bool show_raw) {
     (void)app_config__set_bool("rf", "raw", show_raw);
 }
 
-/* Select's menu: everything, for devices with three buttons. */
+/* Select's menu, for devices with three buttons: what applies to the
+ * panels on screen (follow and view to the spectrum, zoom to the signal),
+ * and replay and save once there is a signal. */
 static void rf_gui__menu(rf_gui_t *gui) {
-    enum { NEXT_TAB, FOLLOW, VIEW, RAW, REPLAY, SAVE, ZOOM_IN, ZOOM_OUT, WHOLE, EXIT, BACK };
-    const bruce_dialog_choice_t choices[] = {
+    enum { NEXT_TAB, FOLLOW, VIEW, RAW, REPLAY, SAVE, ZOOM_IN, ZOOM_OUT, WHOLE, EXIT, BACK, ENTRIES };
+    const bruce_dialog_choice_t all[ENTRIES] = {
         [NEXT_TAB] = {.label = "Next tab", .value = "tab"},
         [FOLLOW] = {.label = gui->model.follow ? "Stop following" : "Follow strongest", .value = "follow"},
         [VIEW] = {.label = gui->views.waterfall ? "Show bars" : "Show waterfall", .value = "view"},
@@ -130,12 +132,34 @@ static void rf_gui__menu(rf_gui_t *gui) {
         [EXIT] = {.label = "Exit", .value = "exit"},
         [BACK] = {.label = "Back", .value = "back"},
     };
-    size_t selected = BACK;
-    bruce_result_t result = dialog__choice("RF", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected);
+    bool spectrum = rf_views__has(&gui->views, RF_PANEL_SPECTRUM);
+    bool signal = rf_views__has(&gui->views, RF_PANEL_SIGNAL);
+    bool captured = rf_model__selected(&gui->model) != NULL;
+    const bool shown[ENTRIES] = {
+        [NEXT_TAB] = true, [FOLLOW] = spectrum,   [VIEW] = spectrum,   [RAW] = true,      [REPLAY] = captured,
+        [SAVE] = captured, [ZOOM_IN] = signal,    [ZOOM_OUT] = signal, [WHOLE] = signal, [EXIT] = true,
+        [BACK] = true,
+    };
+    bruce_dialog_choice_t choices[ENTRIES];
+    int ids[ENTRIES];
+    size_t count = 0;
+    for (int i = 0; i < ENTRIES; ++i) {
+        if (!shown[i]) continue;
+        choices[count] = all[i];
+        ids[count++] = i;
+    }
+    /* Back, or on the captures list the replay of the one picked there. */
+    size_t selected = 0;
+    if (rf_views__has(&gui->views, RF_PANEL_CAPTURES)) {
+        for (size_t i = 0; i < count; ++i) {
+            if (ids[i] == REPLAY) selected = i;
+        }
+    }
+    bruce_result_t result = dialog__choice("RF", NULL, choices, count, &selected);
     (void)input__flush();
     rf_gui__repaint();
-    if (result != BRUCE_OK) return;
-    switch (selected) {
+    if (result != BRUCE_OK || selected >= count) return;
+    switch (ids[selected]) {
     case NEXT_TAB: rf_gui__tab(gui, gui->views.tab + 1); break;
     case FOLLOW: rf_gui__set_follow(gui, !gui->model.follow); break;
     case VIEW: rf_gui__set_waterfall(gui, !gui->views.waterfall); break;
@@ -201,8 +225,9 @@ static void rf_gui__key(rf_gui_t *gui, const bruce_input_event_t *event) {
     else if (code == BRUCE_INPUT_CODE_SELECT || code == BRUCE_INPUT_CODE_BUTTON_A || code == '\r') rf_gui__menu(gui);
 }
 
-/* In the background a new signal is told in a notification, a repeat of
- * it only once that has gone. */
+/* Where no captured signal shows (in the background, or a tab of only the
+ * spectrum on a short screen) a new signal is told in a notification, a
+ * repeat of it only once that has gone. */
 static void rf_gui__notify(rf_gui_t *gui) {
     char text[BRUCE_NOTIFICATION_TEXT_MAX];
     rf_model__describe(&gui->model.captures[0], text, sizeof(text));
@@ -227,7 +252,10 @@ static void rf_gui__update_sweeping(rf_gui_t *gui) {
 
 static void rf_gui__take_news(rf_gui_t *gui) {
     rf_model_news_t news = rf_model__poll(&gui->model);
-    if (news.capture && gui->background) rf_gui__notify(gui);
+    bool shown = !gui->background && (rf_views__has(&gui->views, RF_PANEL_LAST) ||
+                                      rf_views__has(&gui->views, RF_PANEL_CAPTURES) ||
+                                      rf_views__has(&gui->views, RF_PANEL_SIGNAL));
+    if (news.capture && !shown) rf_gui__notify(gui);
     if (news.capture || news.repeat) {
         if (gui->model.capture_selected == 0 && news.capture) rf_views__fit(&gui->views);
         rf_views__refresh(&gui->views, RF_PANEL_LAST);
