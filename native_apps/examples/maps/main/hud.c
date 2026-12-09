@@ -35,7 +35,7 @@ static int16_t s_char_w = 6;
 static int16_t s_char_h = 8;
 
 const char *hud__nav_icon(hud_nav_mode_t mode) {
-    static const char *const icons[HUD_NAV_COUNT] = {"plus", "arrow-up-down", "arrow-left-right"};
+    static const char *const icons[HUD_NAV_COUNT] = {"plus", "arrow-up-down", "arrow-left-right", "rotate"};
     return mode < HUD_NAV_COUNT ? icons[mode] : NULL;
 }
 

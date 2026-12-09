@@ -97,8 +97,10 @@ static void maps__zoom(maps_t *app, int delta) {
     app->dirty = true;
 }
 
-static const char *const s_nav_names[HUD_NAV_COUNT] = {"zoom", "up/down", "left/right"};
-static const char *const s_nav_hints[HUD_NAV_COUNT] = {"Zoom in/out", "Move up/down", "Move left/right"};
+static const char *const s_nav_names[HUD_NAV_COUNT] = {"zoom", "up/down", "left/right", "turn"};
+static const char *const s_nav_hints[HUD_NAV_COUNT] = {"Zoom in/out", "Move up/down", "Move left/right", "Turn"};
+
+static void maps__turn(maps_t *app, float degrees);
 
 /* Prev/Next on button and encoder boards. */
 static void maps__step(maps_t *app, int direction) {
@@ -106,12 +108,16 @@ static void maps__step(maps_t *app, int direction) {
         case HUD_NAV_ZOOM: maps__zoom(app, direction); break;
         case HUD_NAV_UP_DOWN: maps__pan(app, 0, direction * display__height() / 4); break;
         case HUD_NAV_LEFT_RIGHT: maps__pan(app, direction * display__width() / 4, 0); break;
+        case HUD_NAV_TURN: maps__turn(app, (float)direction * MAPS_TURN_DEG); break;
         case HUD_NAV_COUNT: break;
     }
 }
 
+/* Turning is a mode only while the view is 3D. */
 static hud_nav_mode_t maps__next_nav_mode(const maps_t *app) {
-    return (app->hud.nav_mode + 1) % HUD_NAV_COUNT;
+    hud_nav_mode_t next = (app->hud.nav_mode + 1) % HUD_NAV_COUNT;
+    if (next == HUD_NAV_TURN && !app->view3d.on) next = HUD_NAV_ZOOM;
+    return next;
 }
 
 static void maps__show_hint(maps_t *app, const char *icon, const char *line, const char *tip, uint32_t ms) {
@@ -714,6 +720,7 @@ static void maps__toggle_big(maps_t *app) {
 
 static void maps__toggle_3d(maps_t *app) {
     app->view3d.on = !app->view3d.on;
+    if (!app->view3d.on && app->hud.nav_mode == HUD_NAV_TURN) app->hud.nav_mode = HUD_NAV_ZOOM;
     app->hud.turn_buttons = app->view3d.on && input__has_touch();
     settings__save_3d(app->view3d.on);
 }

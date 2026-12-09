@@ -93,6 +93,27 @@ static void hold_select_switches_mode_with_hint(void) {
     stop();
 }
 
+static void turn_mode_only_in_3d(void) {
+    start();
+    fakes.long_press = true;
+    app.hud.nav_mode = HUD_NAV_LEFT_RIGHT;
+    press(BRUCE_INPUT_BUTTON, BRUCE_INPUT_CODE_SELECT);
+    CHECK_EQ(app.hud.nav_mode, HUD_NAV_ZOOM);
+
+    app.view3d.on = true;
+    app.hud.nav_mode = HUD_NAV_LEFT_RIGHT;
+    press(BRUCE_INPUT_BUTTON, BRUCE_INPUT_CODE_SELECT);
+    CHECK_EQ(app.hud.nav_mode, HUD_NAV_TURN);
+    CHECK_STR(app.hud.hint[0], "Turn");
+    press(BRUCE_INPUT_ENCODER, BRUCE_INPUT_CODE_NEXT);
+    CHECK(app.view3d.heading_deg > 14.0f && app.view3d.heading_deg < 16.0f);
+    press(BRUCE_INPUT_ENCODER, BRUCE_INPUT_CODE_PREV);
+    CHECK(app.view3d.heading_deg < 1.0f || app.view3d.heading_deg > 359.0f);
+    press(BRUCE_INPUT_BUTTON, BRUCE_INPUT_CODE_SELECT);
+    CHECK_EQ(app.hud.nav_mode, HUD_NAV_ZOOM);
+    stop();
+}
+
 static void hint_disappears_after_two_seconds(void) {
     start();
     fakes.long_press = true;
@@ -921,6 +942,7 @@ SUITE(maps_tests,
       TEST(plus_minus_and_zoom_codes_zoom),
       TEST(back_exits),
       TEST(hold_select_switches_mode_with_hint),
+      TEST(turn_mode_only_in_3d),
       TEST(hint_disappears_after_two_seconds),
       TEST(held_enter_key_still_opens_menu),
       TEST(select_enter_and_menu_open_menu),

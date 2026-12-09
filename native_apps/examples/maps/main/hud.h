@@ -10,6 +10,7 @@ typedef enum {
     HUD_NAV_ZOOM,
     HUD_NAV_UP_DOWN,
     HUD_NAV_LEFT_RIGHT,
+    HUD_NAV_TURN, /* 3D view only. */
     HUD_NAV_COUNT,
 } hud_nav_mode_t;
 
