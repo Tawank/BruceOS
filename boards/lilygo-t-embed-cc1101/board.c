@@ -21,6 +21,19 @@ HAL_DEVICE(
     power_hold, .driver = &hal_hog_driver, .config = &power_hold_config, HAL_PINS({"hold", HAL_SOC_PIN(15)})
 );
 
+/* Everything on the shared SPI wires kept off MISO from boot, until its own
+ * driver takes it, as the legacy _setup_gpio() does: chip selects high, the
+ * NRF24 shield's CE low. Without it the shield's floating CS (44) lets the
+ * NRF24 talk over the SD card. */
+static const hal_hog_config_t spi2_quiet_config = {.active = false};
+HAL_DEVICE(
+    spi2_quiet, .driver = &hal_hog_driver, .config = &spi2_quiet_config,
+    HAL_PINS(
+        {"cc1101-cs", HAL_SOC_PIN_LOW(12)}, {"display-cs", HAL_SOC_PIN_LOW(41)},
+        {"sd-cs", HAL_SOC_PIN_LOW(13)}, {"nrf24-cs", HAL_SOC_PIN_LOW(44)}, {"nrf24-ce", HAL_SOC_PIN(43)}
+    )
+);
+
 /* Grove port and the BQ27220 (legacy GROVE_SDA/GROVE_SCL). */
 static const hal_i2c_master_config_t i2c0_config = {
     .port = 0, .sda = 8, .scl = 18, .pullup = true, .speed_hz = 400000
@@ -99,5 +112,6 @@ HAL_DEVICE(
 );
 
 HAL_BOARD(
-    "LilyGO T-Embed CC1101", &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd, &display, &backlight
+    "LilyGO T-Embed CC1101", &spi2_quiet, &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd,
+    &display, &backlight
 );
