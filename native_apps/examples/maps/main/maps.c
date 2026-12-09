@@ -843,8 +843,15 @@ static void maps__handle(maps_t *app, const bruce_input_event_t *event) {
             } else app->running = false;
             app->dirty = true;
             break;
-        case BRUCE_INPUT_CODE_UP: maps__pan(app, 0, -step_y); break;
-        case BRUCE_INPUT_CODE_DOWN: maps__pan(app, 0, step_y); break;
+        /* A mouse wheel (Up/Down from an encoder) zooms, up in; arrows pan. */
+        case BRUCE_INPUT_CODE_UP:
+            if (event->type == BRUCE_INPUT_ENCODER) maps__zoom(app, 1);
+            else maps__pan(app, 0, -step_y);
+            break;
+        case BRUCE_INPUT_CODE_DOWN:
+            if (event->type == BRUCE_INPUT_ENCODER) maps__zoom(app, -1);
+            else maps__pan(app, 0, step_y);
+            break;
         case BRUCE_INPUT_CODE_LEFT: maps__pan(app, -step_x, 0); break;
         case BRUCE_INPUT_CODE_RIGHT: maps__pan(app, step_x, 0); break;
         case BRUCE_INPUT_CODE_ZOOM_IN:

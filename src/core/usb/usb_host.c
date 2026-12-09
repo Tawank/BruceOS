@@ -283,8 +283,9 @@ bruce_result_t device__usb_host_start(void) {
     bruce_device_power_t power;
     bruce_result_t result = hal_charger_read(charger, false, &power);
     if (result != BRUCE_OK) return result;
-    /* Never 5 V against a computer or charger: the chip wouldn't notice them. */
-    if (power.input != BRUCE_POWER_INPUT_NONE) return BRUCE_ERR_BUSY;
+    /* Never 5 V against a computer or charger: the chip wouldn't notice them.
+     * OTG is the chip's own 5 V already on the port, not something plugged in. */
+    if (power.input != BRUCE_POWER_INPUT_NONE && power.input != BRUCE_POWER_INPUT_OTG) return BRUCE_ERR_BUSY;
     result = hal_charger_set_otg(charger, true);
     if (result != BRUCE_OK) return result;
     s_stop = false;

@@ -34,6 +34,16 @@ static void arrows_pan_a_quarter_screen(void) {
     stop();
 }
 
+static void mouse_wheel_zooms(void) {
+    start();
+    press(BRUCE_INPUT_ENCODER, BRUCE_INPUT_CODE_UP);
+    CHECK_EQ(app.view.zoom, 11);
+    press(BRUCE_INPUT_ENCODER, BRUCE_INPUT_CODE_DOWN);
+    press(BRUCE_INPUT_ENCODER, BRUCE_INPUT_CODE_DOWN);
+    CHECK_EQ(app.view.zoom, 9);
+    stop();
+}
+
 static void releases_are_ignored(void) {
     start();
     geo_point_t before = app.view.center;
@@ -906,6 +916,7 @@ static void tapping_search_box_opens_search(void) {
 
 SUITE(maps_tests,
       TEST(arrows_pan_a_quarter_screen),
+      TEST(mouse_wheel_zooms),
       TEST(releases_are_ignored),
       TEST(plus_minus_and_zoom_codes_zoom),
       TEST(back_exits),

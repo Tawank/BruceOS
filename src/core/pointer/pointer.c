@@ -72,13 +72,15 @@ void pointer__report(uint8_t buttons, int dx, int dy, int wheel) {
     }
     if (changed & POINTER__RIGHT) pointer__button(buttons & POINTER__RIGHT, BRUCE_INPUT_CODE_BACK);
     if (changed & POINTER__MIDDLE) pointer__button(buttons & POINTER__MIDDLE, BRUCE_INPUT_CODE_SELECT);
+    /* The wheel is an encoder: Up/Down still scroll, and apps that use it
+     * otherwise (a map's zoom) can tell it from arrow keys. */
     for (; wheel > 0; --wheel) {
-        pointer__button(true, BRUCE_INPUT_CODE_UP);
-        pointer__button(false, BRUCE_INPUT_CODE_UP);
+        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_UP, 1);
+        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_UP, 0);
     }
     for (; wheel < 0; ++wheel) {
-        pointer__button(true, BRUCE_INPUT_CODE_DOWN);
-        pointer__button(false, BRUCE_INPUT_CODE_DOWN);
+        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_DOWN, 1);
+        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_DOWN, 0);
     }
 }
 

@@ -17,7 +17,7 @@ typedef enum {
     BRUCE_INPUT_KEY,
     BRUCE_INPUT_BUTTON,
     BRUCE_INPUT_TOUCH,
-    BRUCE_INPUT_ENCODER,
+    BRUCE_INPUT_ENCODER, /* A rotary encoder (Prev/Next) or a mouse wheel (Up/Down). */
     BRUCE_INPUT_CUSTOM,
 } bruce_input_type_t;
 

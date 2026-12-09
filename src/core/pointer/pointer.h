@@ -6,7 +6,7 @@
 /* A mouse as a finger: a pointer on screen, and the left button touching
  * where it points (BRUCE_INPUT_TOUCH press, drag, release), so every app
  * that takes touch takes the mouse. Right button: Back; middle: Select;
- * wheel: Up/Down. Calls come from one task: the device's. */
+ * wheel: Up/Down as BRUCE_INPUT_ENCODER events. Calls come from one task: the device's. */
 
 /* A report: buttons (bit 0 left, 1 right, 2 middle) and relative movement. */
 void pointer__report(uint8_t buttons, int dx, int dy, int wheel);
