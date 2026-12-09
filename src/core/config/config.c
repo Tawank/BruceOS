@@ -229,7 +229,8 @@ static void config__validate(config__t *cfg) {
     if (cfg->ledBrightness > 100) cfg->ledBrightness = 100;
     if (cfg->ledBlinkEnabled > 1) cfg->ledBlinkEnabled = 1;
     if (cfg->ledEffect < 0 || cfg->ledEffect > 9) cfg->ledEffect = 0;
-#ifdef HAS_ENCODER_LED
+#if CONFIG_BRUCE_ENCODER_ENABLED
+    /* 11 steps the effect by the encoder (core/led). */
     if (cfg->ledEffectSpeed > 11) cfg->ledEffectSpeed = 11;
 #else
     if (cfg->ledEffectSpeed > 10) cfg->ledEffectSpeed = 10;

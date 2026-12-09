@@ -6,6 +6,7 @@
 #include "hal/drivers/charger/sy6970.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
+#include "hal/drivers/led/ws2812.h"
 #include "hal/drivers/rf/cc1101.h"
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
@@ -111,7 +112,12 @@ HAL_DEVICE(
     backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(21)})
 );
 
+/* The 8 WS2812B LEDs around the encoder (legacy RGB_LED, LED_COUNT 8,
+ * GRB), powered by power_hold's rail; core/led runs the LED settings on them. */
+static const ws2812_config_t leds_config = {.count = 8};
+HAL_DEVICE(leds, .driver = &ws2812_driver, .config = &leds_config, HAL_PINS({"data", HAL_SOC_PIN(14)}));
+
 HAL_BOARD(
     "LilyGO T-Embed CC1101", &spi2_quiet, &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd,
-    &display, &backlight
+    &display, &backlight, &leds
 );

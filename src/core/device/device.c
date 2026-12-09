@@ -9,6 +9,7 @@
 #include "core/cellular/cellular.h"
 #include "core/event_loop/event_loop.h"
 #include "core/gps/gps.h"
+#include "core/led/led.h"
 
 #include "core_sdk/device.h"
 #include "core_sdk/permission.h"
@@ -84,6 +85,7 @@ static void device__power_off_task(void *context) {
     if (delay_ms > 0) vTaskDelay(pdMS_TO_TICKS(delay_ms));
     /* An e-paper panel keeps its picture without power; don't let it change now. */
     display__freeze(true);
+    led__suspend(true);
     gps__power_off();
     cellular__power_off();
     device__ship_mode();
@@ -127,6 +129,7 @@ bruce_result_t device__sleep(void) {
     display__freeze(true);
     display__light_off(true);
     device__keyboard_light_apply(false);
+    led__suspend(true);
     hal_pin_irq_wake_all(false); /* Keys and touch don't wake it. */
     gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL);
     if (ring_pin >= 0) gpio_wakeup_enable((gpio_num_t)ring_pin, GPIO_INTR_LOW_LEVEL);
@@ -140,6 +143,7 @@ bruce_result_t device__sleep(void) {
     hal_pin_irq_wake_all(true);
     display__light_off(false);
     device__keyboard_light_apply(true);
+    led__suspend(false);
     event_loop__note_input();
     display__freeze(false);
     /* The press that woke the device is not input: drop it until the input

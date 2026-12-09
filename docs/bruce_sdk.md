@@ -7674,6 +7674,24 @@ Whether the board has a keyboard backlight.
 
 ---
 
+## device__led_count()
+
+```c
+size_t device__led_count(void);
+```
+
+How many addressable RGB LEDs the board has; 0 for none.
+
+They show the LED settings (config__set_led_color() and the rest) as soon
+as those change, and go dark while the device sleeps.
+
+### Returns
+
+`size_t`
+
+
+---
+
 ## device__set_keyboard_light()
 
 ```c

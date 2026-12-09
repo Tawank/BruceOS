@@ -1000,6 +1000,304 @@ static int config_app__usb_cli(ArgParser *usb, ArgParser *usb_mode, ArgParser *u
     return BRUCE_OK;
 }
 
+/* ---- LEDs ("config led") -------------------------------------------------- */
+
+#define CONFIG_APP__LED_SPEED_ENCODER 11 /* Steps the effect by the encoder (core/led). */
+
+typedef struct {
+    const char *name;
+    uint32_t color;
+} config_app__led_color_t;
+
+/* Legacy Bruce's LED colour presets. */
+static const config_app__led_color_t s_led_colors[] = {
+    {"Off",        0x000000},
+    {"Default",    0x960064},
+    {"White",      0xFFFFFF},
+    {"Red",        0xFF0000},
+    {"Orange",     0xFF4500},
+    {"Yellow",     0xFFFF00},
+    {"Lime green", 0x7CFC00},
+    {"Green",      0x008000},
+    {"Cyan",       0x00FFFF},
+    {"Blue",       0x0000FF},
+    {"Magenta",    0xFF00FF},
+    {"Pink",       0xFF1493},
+};
+#define CONFIG_APP__LED_COLOR_COUNT (sizeof(s_led_colors) / sizeof(s_led_colors[0]))
+
+/* By the saved effect number; past the first three they need more than one LED. */
+static const char *const s_led_effects[] = {
+    "Solid color", "Breathe", "Color cycle", "Color wheel", "Chase",
+    "Chase tail", "Rainbow chase", "Rainbow breathe", "Disco", "Fire",
+};
+#define CONFIG_APP__LED_EFFECT_COUNT (sizeof(s_led_effects) / sizeof(s_led_effects[0]))
+#define CONFIG_APP__LED_SINGLE_EFFECTS 3
+
+static size_t config_app__led_effects(void) {
+    return device__led_count() > 1 ? CONFIG_APP__LED_EFFECT_COUNT : CONFIG_APP__LED_SINGLE_EFFECTS;
+}
+
+/* Effects that move along the ring, which the direction turns around. */
+static bool config_app__led_effect_has_direction(int effect) {
+    return effect == 2 || effect == 3 || effect == 4 || effect == 5 || effect == 6 || effect == 7;
+}
+
+static bool config_app__led_has_encoder(void) {
+#if CONFIG_BRUCE_ENCODER_ENABLED
+    return true;
+#else
+    return false;
+#endif
+}
+
+static void config_app__led_color_name(uint32_t color, char *out, size_t size) {
+    for (size_t i = 0; i < CONFIG_APP__LED_COLOR_COUNT; ++i) {
+        if (s_led_colors[i].color == color) {
+            snprintf(out, size, "%s", s_led_colors[i].name);
+            return;
+        }
+    }
+    snprintf(out, size, "#%06lX", (unsigned long)(color & 0xFFFFFF));
+}
+
+static void config_app__led_speed_name(int speed, char *out, size_t size) {
+    if (speed == CONFIG_APP__LED_SPEED_ENCODER) snprintf(out, size, "Encoder");
+    else snprintf(out, size, "%d", speed);
+}
+
+/* One of red (shift 16), green (8) or blue (0), in steps of 5 as legacy does. */
+static bruce_result_t config_app__led_channel_gui(const char *title, int shift) {
+    enum { STEPS = 255 / 5 + 1 };
+    uint32_t color = config__get_led_color();
+    int current = (int)((color >> shift) & 0xFF);
+    char labels[STEPS][4];
+    bruce_dialog_choice_t choices[STEPS];
+    size_t selected = 0;
+    for (size_t i = 0; i < STEPS; ++i) {
+        int value = (int)i * 5;
+        snprintf(labels[i], sizeof(labels[i]), "%d", value);
+        choices[i] = (bruce_dialog_choice_t){.label = labels[i], .value = labels[i]};
+        if (current >= value) selected = i;
+    }
+    if (dialog__choice_ex(title, NULL, choices, STEPS, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
+        selected >= STEPS)
+        return BRUCE_OK;
+    uint32_t value = (uint32_t)selected * 5;
+    return config__set_led_color((color & ~(0xFFu << shift)) | (value << shift));
+}
+
+static bruce_result_t config_app__led_custom_gui(void) {
+    for (;;) {
+        const bruce_dialog_choice_t choices[] = {
+            {.label = "Red",   .value = "r"   },
+            {.label = "Green", .value = "g"   },
+            {.label = "Blue",  .value = "b"   },
+            {.label = "Back",  .value = "back"},
+        };
+        size_t selected = 0;
+        if (dialog__choice_ex("Custom color", NULL, choices, 4, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
+            selected >= 3)
+            return BRUCE_OK;
+        static const int shifts[] = {16, 8, 0};
+        bruce_result_t result = config_app__led_channel_gui(choices[selected].label, shifts[selected]);
+        if (result != BRUCE_OK) return result;
+    }
+}
+
+static bruce_result_t config_app__led_color_gui(void) {
+    bruce_dialog_choice_t choices[CONFIG_APP__LED_COLOR_COUNT + 1];
+    uint32_t color = config__get_led_color();
+    size_t selected = CONFIG_APP__LED_COLOR_COUNT;
+    for (size_t i = 0; i < CONFIG_APP__LED_COLOR_COUNT; ++i) {
+        choices[i] = (bruce_dialog_choice_t){.label = s_led_colors[i].name, .value = s_led_colors[i].name};
+        if (s_led_colors[i].color == color) selected = i;
+    }
+    choices[CONFIG_APP__LED_COLOR_COUNT] = (bruce_dialog_choice_t){.label = "Custom color", .value = "custom"};
+    size_t count = CONFIG_APP__LED_COLOR_COUNT + 1;
+    if (dialog__choice_ex("Color", NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
+        selected >= count)
+        return BRUCE_OK;
+    if (selected == CONFIG_APP__LED_COLOR_COUNT) return config_app__led_custom_gui();
+    return config__set_led_color(s_led_colors[selected].color);
+}
+
+static bruce_result_t config_app__led_effect_gui(void) {
+    bruce_dialog_choice_t choices[CONFIG_APP__LED_EFFECT_COUNT];
+    size_t count = config_app__led_effects();
+    for (size_t i = 0; i < count; ++i) {
+        choices[i] = (bruce_dialog_choice_t){.label = s_led_effects[i], .value = s_led_effects[i]};
+    }
+    int effect = config__get_led_effect();
+    size_t selected = effect >= 0 && (size_t)effect < count ? (size_t)effect : 0;
+    if (dialog__choice_ex("Effect", NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
+        selected >= count)
+        return BRUCE_OK;
+    return config__set_led_effect((int)selected);
+}
+
+static bruce_result_t config_app__led_speed_gui(void) {
+    char labels[11][16];
+    bruce_dialog_choice_t choices[11];
+    size_t count = config_app__led_has_encoder() ? 11 : 10;
+    for (size_t i = 0; i < count; ++i) {
+        if (i < 10) snprintf(labels[i], sizeof(labels[i]), "%d", (int)i + 1);
+        else snprintf(labels[i], sizeof(labels[i]), "Sync to encoder");
+        choices[i] = (bruce_dialog_choice_t){.label = labels[i], .value = labels[i]};
+    }
+    int speed = config__get_led_effect_speed();
+    size_t selected = speed >= 1 && (size_t)speed <= count ? (size_t)speed - 1 : 4;
+    if (dialog__choice_ex("Speed", NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
+        selected >= count)
+        return BRUCE_OK;
+    return config__set_led_effect_speed((int)selected + 1);
+}
+
+static bruce_result_t config_app__led_brightness_gui(void) {
+    enum { LEVELS = 8 };
+    static const int percents[LEVELS] = {0, 1, 5, 10, 25, 50, 75, 100};
+    static const char *const labels[LEVELS] = {"Off", "1%", "5%", "10%", "25%", "50%", "75%", "100%"};
+    bruce_dialog_choice_t choices[LEVELS];
+    for (size_t i = 0; i < LEVELS; ++i) choices[i] = (bruce_dialog_choice_t){.label = labels[i], .value = labels[i]};
+    size_t selected = config_app__closest_index(percents, LEVELS, config__get_led_brightness());
+    if (dialog__choice_ex("Brightness", NULL, choices, LEVELS, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
+        selected >= LEVELS)
+        return BRUCE_OK;
+    return config__set_led_brightness(percents[selected]);
+}
+
+static int config_app__led_gui(void) {
+    if (device__led_count() == 0) {
+        (void)dialog__message(BRUCE_DIALOG_INFO, "LED Config", "This device has no RGB LEDs.");
+        return BRUCE_OK;
+    }
+    enum { ENABLED, COLOR, EFFECT, SPEED, DIRECTION, BRIGHTNESS, BACK, ENTRIES };
+    size_t selected = 0;
+    for (;;) {
+        int effect = config__get_led_effect();
+        int speed = config__get_led_effect_speed();
+        int direction = config__get_led_effect_direction();
+        char enabled_label[24], color_label[32], color_name[16], effect_label[32], speed_label[32],
+            speed_name[16], direction_label[32], brightness_label[24];
+        snprintf(enabled_label, sizeof(enabled_label), "LEDs: %s", config__get_led_enabled() ? "On" : "Off");
+        config_app__led_color_name(config__get_led_color(), color_name, sizeof(color_name));
+        snprintf(color_label, sizeof(color_label), "Color: %s", color_name);
+        snprintf(effect_label, sizeof(effect_label), "Effect: %s",
+                 effect >= 0 && (size_t)effect < CONFIG_APP__LED_EFFECT_COUNT ? s_led_effects[effect] : "?");
+        config_app__led_speed_name(speed, speed_name, sizeof(speed_name));
+        snprintf(speed_label, sizeof(speed_label), "Speed: %s", speed_name);
+        snprintf(direction_label, sizeof(direction_label), "Direction: %s",
+                 direction < 0 ? "Anti-clockwise" : "Clockwise");
+        snprintf(brightness_label, sizeof(brightness_label), "Brightness: %d%%", config__get_led_brightness());
+        const bruce_dialog_choice_t all[ENTRIES] = {
+            [ENABLED] = {.label = enabled_label, .value = "enabled"},
+            [COLOR] = {.label = color_label, .value = "color"},
+            [EFFECT] = {.label = effect_label, .value = "effect"},
+            [SPEED] = {.label = speed_label, .value = "speed"},
+            [DIRECTION] = {.label = direction_label, .value = "direction"},
+            [BRIGHTNESS] = {.label = brightness_label, .value = "brightness"},
+            [BACK] = {.label = "Back", .value = "back"},
+        };
+        /* Speed for anything that moves, direction for what moves around the ring. */
+        const bool shown[ENTRIES] = {
+            [ENABLED] = true, [COLOR] = true, [EFFECT] = true, [SPEED] = effect != 0,
+            [DIRECTION] = config_app__led_effect_has_direction(effect), [BRIGHTNESS] = true, [BACK] = true,
+        };
+        bruce_dialog_choice_t choices[ENTRIES];
+        int ids[ENTRIES];
+        size_t count = 0, at = 0;
+        for (int i = 0; i < ENTRIES; ++i) {
+            if (!shown[i]) continue;
+            if ((size_t)i <= selected) at = count;
+            choices[count] = all[i];
+            ids[count++] = i;
+        }
+        bruce_result_t result = dialog__choice_ex("LED Config", NULL, choices, count, &at, BRUCE_DIALOG_WINDOW);
+        if (result != BRUCE_OK || at >= count || ids[at] == BACK) return BRUCE_OK;
+        selected = (size_t)ids[at];
+        switch (ids[at]) {
+        case ENABLED: result = config__set_led_enabled(!config__get_led_enabled()); break;
+        case COLOR: result = config_app__led_color_gui(); break;
+        case EFFECT: result = config_app__led_effect_gui(); break;
+        case SPEED: result = config_app__led_speed_gui(); break;
+        case DIRECTION: result = config__set_led_effect_direction(direction < 0 ? 1 : -1); break;
+        case BRIGHTNESS: result = config_app__led_brightness_gui(); break;
+        default: break;
+        }
+        if (result != BRUCE_OK) return result;
+    }
+}
+
+/* "config led", "config led <setting> <value>": enabled on|off, color RRGGBB
+ * or a preset name, effect <number or name>, speed 1-10|encoder, direction
+ * cw|ccw, brightness 0-100. */
+static int config_app__led_cli(ArgParser *led) {
+    if (device__led_count() == 0) {
+        stdio__printf("This device has no RGB LEDs\n");
+        return BRUCE_ERR_UNSUPPORTED;
+    }
+    const char *setting = ap_get_arg(led, "setting");
+    const char *value = ap_get_arg(led, "value");
+    if (setting == NULL) {
+        char color[16], speed[16];
+        int effect = config__get_led_effect();
+        config_app__led_color_name(config__get_led_color(), color, sizeof(color));
+        config_app__led_speed_name(config__get_led_effect_speed(), speed, sizeof(speed));
+        stdio__printf(
+            "LEDs: %s (%u)\nColor: %s\nEffect: %s\nSpeed: %s\nDirection: %s\nBrightness: %d%%\n",
+            config__get_led_enabled() ? "on" : "off", (unsigned)device__led_count(), color,
+            effect >= 0 && (size_t)effect < CONFIG_APP__LED_EFFECT_COUNT ? s_led_effects[effect] : "?", speed,
+            config__get_led_effect_direction() < 0 ? "anti-clockwise" : "clockwise", config__get_led_brightness()
+        );
+        return BRUCE_OK;
+    }
+    if (value == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    char *end = NULL;
+    if (strcmp(setting, "enabled") == 0) {
+        bool on;
+        return config_app__parse_on_off(value, &on) ? config__set_led_enabled(on) : BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    if (strcmp(setting, "color") == 0) {
+        for (size_t i = 0; i < CONFIG_APP__LED_COLOR_COUNT; ++i) {
+            if (strcasecmp(value, s_led_colors[i].name) == 0) return config__set_led_color(s_led_colors[i].color);
+        }
+        if (*value == '#') ++value;
+        unsigned long color = strtoul(value, &end, 16);
+        if (end == value || *end != '\0' || strlen(value) != 6) return BRUCE_ERR_INVALID_ARGUMENT;
+        return config__set_led_color((uint32_t)color);
+    }
+    if (strcmp(setting, "effect") == 0) {
+        size_t count = config_app__led_effects();
+        for (size_t i = 0; i < count; ++i) {
+            if (strcasecmp(value, s_led_effects[i]) == 0) return config__set_led_effect((int)i);
+        }
+        long effect = strtol(value, &end, 10);
+        if (end == value || *end != '\0' || effect < 0 || (size_t)effect >= count) return BRUCE_ERR_INVALID_ARGUMENT;
+        return config__set_led_effect((int)effect);
+    }
+    if (strcmp(setting, "speed") == 0) {
+        if (strcmp(value, "encoder") == 0) {
+            return config_app__led_has_encoder() ? config__set_led_effect_speed(CONFIG_APP__LED_SPEED_ENCODER)
+                                                 : BRUCE_ERR_UNSUPPORTED;
+        }
+        long speed = strtol(value, &end, 10);
+        if (end == value || *end != '\0' || speed < 1 || speed > 10) return BRUCE_ERR_INVALID_ARGUMENT;
+        return config__set_led_effect_speed((int)speed);
+    }
+    if (strcmp(setting, "direction") == 0) {
+        if (strcmp(value, "cw") == 0 || strcmp(value, "clockwise") == 0) return config__set_led_effect_direction(1);
+        if (strcmp(value, "ccw") == 0 || strcmp(value, "anti-clockwise") == 0)
+            return config__set_led_effect_direction(-1);
+        return BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    if (strcmp(setting, "brightness") == 0) {
+        long percent = strtol(value, &end, 10);
+        if (end == value || *end != '\0' || percent < 0 || percent > 100) return BRUCE_ERR_INVALID_ARGUMENT;
+        return config__set_led_brightness((int)percent);
+    }
+    return BRUCE_ERR_INVALID_ARGUMENT;
+}
+
 /* "config mobile", "config mobile data on|off", "config mobile apn <name>". */
 static int config_app__mobile_cli(ArgParser *mobile) {
     if (!cellular__is_available()) {
@@ -1283,6 +1581,7 @@ int config_app_main(int argc, char **argv) {
     ArgParser *audio_enabled = audio != NULL ? ap_new_cmd(audio, "enabled") : NULL;
     ArgParser *audio_volume = audio != NULL ? ap_new_cmd(audio, "volume") : NULL;
     ArgParser *mobile = ap_new_cmd(root, "mobile");
+    ArgParser *led = ap_new_cmd(root, "led");
     ArgParser *usb = ap_new_cmd(root, "usb");
     ArgParser *usb_mode = usb != NULL ? ap_new_cmd(usb, "mode") : NULL;
     ArgParser *usb_host = usb != NULL ? ap_new_cmd(usb, "host") : NULL;
@@ -1324,6 +1623,7 @@ int config_app_main(int argc, char **argv) {
         audio_enabled,
         audio_volume,
         mobile,
+        led,
         usb,
         usb_mode,
         usb_host,
@@ -1404,6 +1704,11 @@ int config_app_main(int argc, char **argv) {
     ap_set_helptext(mobile, "Mobile data: data on|off, apn <name> (none: automatic).");
     ap_add_optional_arg(mobile, "setting", "data or apn");
     ap_add_optional_arg(mobile, "value", "on/off, or the APN");
+    ap_set_helptext(led, "RGB LEDs: enabled, color, effect, speed, direction or brightness.");
+    ap_add_optional_arg(led, "setting", "enabled, color, effect, speed, direction or brightness");
+    ap_add_optional_arg(
+        led, "value", "on/off, RRGGBB or a preset, effect number or name, 1-10 or encoder, cw/ccw, 0-100"
+    );
     ap_set_helptext(usb, "Show the USB mode.");
     ap_set_helptext(usb_mode, "Switch the USB port's mode now and at boot (host: now only).");
     ap_add_optional_arg(usb_mode, "name", "console, host, drive, mtp or hid");
@@ -1428,6 +1733,7 @@ int config_app_main(int argc, char **argv) {
     bool theme_hierarchy = root_action == theme;
     bool audio_hierarchy = root_action == audio;
     bool mobile_hierarchy = root_action == mobile;
+    bool led_hierarchy = root_action == led;
     bool usb_hierarchy = root_action == usb;
     bool gui = runtime__is_gui_requested();
     int result;
@@ -1446,6 +1752,8 @@ int config_app_main(int argc, char **argv) {
         bool usb_command = usb_action == usb_type || (usb_action == usb_mode && ap_get_arg(usb_mode, "name") != NULL) ||
                            (usb_action == usb_host && ap_get_arg(usb_host, "state") != NULL);
         result = gui && !usb_command ? config_app__usb_gui() : config_app__usb_cli(usb, usb_mode, usb_host, usb_type);
+    } else if (led_hierarchy) {
+        result = gui && ap_get_arg(led, "setting") == NULL ? config_app__led_gui() : config_app__led_cli(led);
     } else if (mobile_hierarchy) {
         result = gui ? config_app__mobile_gui() : config_app__mobile_cli(mobile);
     } else if (audio_hierarchy) {

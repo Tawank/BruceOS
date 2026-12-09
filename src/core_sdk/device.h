@@ -151,6 +151,14 @@ bruce_result_t device__prevent_sleep(bool prevent);
 bool device__has_keyboard_light(void);
 
 /**
+ * @brief How many addressable RGB LEDs the board has; 0 for none.
+ *
+ * They show the LED settings (config__set_led_color() and the rest) as soon
+ * as those change, and go dark while the device sleeps.
+ */
+size_t device__led_count(void);
+
+/**
  * @brief Sets the keyboard backlight and saves it as the setting.
  *
  * The light is off while the device sleeps.

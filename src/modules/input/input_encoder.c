@@ -5,6 +5,7 @@
 
 #include "input_common.h"
 
+#include "core/led/led.h"
 #include "core_sdk/gpio.h"
 #include "sdkconfig.h"
 
@@ -73,11 +74,13 @@ void input_encoder__poll(void) {
         s_encoder_accum -= INPUT__ENCODER_STEPS_PER_DETENT;
         input__emit(BRUCE_INPUT_ENCODER, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_NEXT, 1);
         input__emit(BRUCE_INPUT_ENCODER, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_NEXT, 0);
+        led__encoder_step(1);
     }
     while (s_encoder_accum <= -INPUT__ENCODER_STEPS_PER_DETENT) {
         s_encoder_accum += INPUT__ENCODER_STEPS_PER_DETENT;
         input__emit(BRUCE_INPUT_ENCODER, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_PREV, 1);
         input__emit(BRUCE_INPUT_ENCODER, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_PREV, 0);
+        led__encoder_step(-1);
     }
 }
 

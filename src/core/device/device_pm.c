@@ -1,6 +1,7 @@
 #include "core/device/device.h"
 #include "core/display/display.h"
 #include "core/event_loop/event_loop.h"
+#include "core/led/led.h"
 #include "core_sdk/device.h"
 #include "core_sdk/process.h"
 #include "core_sdk/runtime.h"
@@ -104,6 +105,7 @@ bruce_result_t device__pm_sleep(void) {
         event_loop__set_input_blocked(!s_any_input);
         display__light_off(true);
         device__keyboard_light_apply(false);
+        led__suspend(true);
         ESP_LOGI(TAG, "asleep");
     }
     (void)xSemaphoreTake(s_woken, portMAX_DELAY);
@@ -120,6 +122,7 @@ void device__pm_wake(bool by_select) {
     device__pm_hold(true);
     display__light_off(false);
     device__keyboard_light_apply(true);
+    led__suspend(false);
     event_loop__note_input();
 #if CONFIG_BRUCE_BUTTON_SELECT_ENABLED
     /* The press that woke the device is not input: drop it until the input

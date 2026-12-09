@@ -10,6 +10,7 @@
 #include "core/cellular/cellular.h"
 #include "core/config/config.h"
 #include "core/device/device.h"
+#include "core/led/led.h"
 #include "core/disk/disk.h"
 #include "core/display/display.h"
 #include "core/event_loop/event_loop.h"
@@ -276,6 +277,7 @@ void app_main(void) {
 
     bool ui_ok = init_user_interface();
     device__keyboard_light_apply(true);
+    led__init();
 
     app_runner__register_defaults();
     cellular__start();
