@@ -13486,6 +13486,7 @@ Closes a GIF object opened by image__gif_open().
 | `BRUCE_INPUT_CODE_GAMEPAD_AXIS_RX` | `0x302` |
 | `BRUCE_INPUT_CODE_GAMEPAD_AXIS_RY` | `0x303` |
 | `BRUCE_INPUT_CODE_TOUCH` | `0x400` |
+| `BRUCE_INPUT_CODE_MOUSE` | `0x401` |
 
 ---
 
@@ -13498,6 +13499,7 @@ typedef enum {
     BRUCE_INPUT_TOUCH,
     BRUCE_INPUT_ENCODER, /* A rotary encoder (Prev/Next) or a mouse wheel (Up/Down). */
     BRUCE_INPUT_CUSTOM,
+    BRUCE_INPUT_MOUSE, /* A captured mouse's movement and buttons; see input__capture_mouse(). */
 } bruce_input_type_t;
 ```
 
@@ -13787,6 +13789,37 @@ typedef struct {
     bool down;
 } bruce_input_touch_t;
 ```
+
+
+---
+
+## input__capture_mouse()
+
+```c
+bruce_result_t input__capture_mouse(bool capture);
+```
+
+Takes the mouse for the calling process, as a game does.
+
+While the process is in the foreground, a USB mouse shows no pointer and
+sends BRUCE_INPUT_MOUSE events instead of touches and button presses:
+action BRUCE_INPUT_CHANGE, code BRUCE_INPUT_CODE_MOUSE, `x`/`y` how far it
+moved since the last one (right and down positive), `value` the buttons
+held (bit 0 left, 1 right, 2 middle). One comes at most every 10-20 ms
+while it moves, and at once when a button changes. The wheel still sends
+Up/Down encoder events. Released when the process ends.
+
+@return BRUCE_ERR_INVALID_STATE outside a process.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `capture` | `bool` | true to take it, false to give it back. |
+
+### Returns
+
+`bruce_result_t`
 
 
 ---

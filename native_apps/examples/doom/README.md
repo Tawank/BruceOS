@@ -43,8 +43,25 @@ IWADs both work.
 | Menu confirm | SELECT while the menu is open |
 | Menu / back | BACK (e.g. its timed bind on SELECT) |
 
-A physical keyboard, if the device has one, also works via its own ASCII
-key events (letters, digits, etc.) -- useful for cheat codes.
+### Keyboard (built-in, USB or Bluetooth)
+
+| Action | Input |
+| --- | --- |
+| Move / turn | W / S, A / D, or the arrow keys |
+| Fire | J |
+| Use / open door | K, E, or Space |
+| Menu / back | Esc |
+| Confirm | Enter |
+
+The letters are game controls only while playing; in menus they type as
+themselves, and other keys always do -- useful for cheat codes.
+
+### Mouse (USB host)
+
+Doom takes the mouse while it runs (no pointer): moving turns and walks,
+left button fires, right strafes while held, middle walks forward. In
+Doom's menus moving picks an item, left confirms and right goes back.
+Once the mouse has moved, A and D strafe instead of turning.
 
 ## Porting notes
 

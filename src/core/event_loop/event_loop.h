@@ -21,3 +21,5 @@ void event_loop__set_input_blocked(bool blocked);
 uint64_t event_loop__last_input_ms(void);
 /* Counts as input for idle timing, without any event (waking from sleep). */
 void event_loop__note_input(void);
+/* The foreground process has the mouse (input__capture_mouse()). */
+bool event_loop__mouse_captured(void);

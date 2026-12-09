@@ -9,6 +9,9 @@
 // action key, or a plain ASCII byte for a typed one (BRUCE_INPUT_KEY
 // events, e.g. a physical keyboard's letter keys for cheat codes).
 //
+// A USB mouse is captured (input__capture_mouse()): its movement and buttons
+// go to Doom as ev_mouse events, posted directly rather than through here.
+//
 // Bruce delivers one event per input__poll() call; DG_GetKey() is called in
 // a tight loop by I_GetEvent() until it reports no event, so a single
 // non-blocking poll per call is the right shape -- it naturally drains
@@ -19,6 +22,7 @@
 #include "core_sdk/input.h"
 #include "core_sdk/runtime.h"
 
+#include "d_event.h"
 #include "doomkeys.h"
 
 /* m_menu.c's boolean; 4 bytes whichever doomtype.h variant compiled it. */
@@ -145,14 +149,21 @@ static bool doom_synth_key(int *pressed, unsigned char *key) {
     return false;
 }
 
-/* WASD moves and turns, J fires; only in game, so menus still take typed letters. */
+/* A mouse has moved: it turns, so A and D strafe. */
+static bool s_mouse_seen;
+
+/* WASD moves and turns (strafes with a mouse), J fires, K, E or Space opens
+ * doors and flips switches; only in game, so menus still take typed letters. */
 static int doom_game_letter(int code) {
     switch (code | 0x20) {
         case 'w': return KEY_UPARROW;
         case 's': return KEY_DOWNARROW;
-        case 'a': return KEY_LEFTARROW;
-        case 'd': return KEY_RIGHTARROW;
+        case 'a': return s_mouse_seen ? KEY_STRAFE_L : KEY_LEFTARROW;
+        case 'd': return s_mouse_seen ? KEY_STRAFE_R : KEY_RIGHTARROW;
         case 'j': return KEY_FIRE;
+        case 'k':
+        case 'e':
+        case ' ': return KEY_USE;
         default: return 0;
     }
 }
@@ -180,11 +191,48 @@ static int bruce_code_to_doom_key(int32_t code) {
     }
 }
 
+/* A captured USB mouse: its movement over a tic summed into one ev_mouse,
+ * since G_Responder keeps only the last one's. Doom's own bindings apply:
+ * left fires, right strafes, middle walks; in menus it moves and picks. */
+static int s_mouse_dx, s_mouse_dy, s_mouse_buttons;
+static bool s_mouse_pending;
+
+static void doom_mouse(const bruce_input_event_t *event) {
+    s_mouse_seen = true;
+    s_mouse_dx += event->x;
+    s_mouse_dy += event->y;
+    s_mouse_buttons = event->value;
+    s_mouse_pending = true;
+}
+
+static void doom_post_mouse(void) {
+    if (!s_mouse_pending) return;
+    /* Doom's Y is forward: the mouse pushed away, up the screen. */
+    event_t event = {.type = ev_mouse, .data1 = s_mouse_buttons, .data2 = s_mouse_dx, .data3 = -s_mouse_dy};
+    D_PostEvent(&event);
+    s_mouse_dx = s_mouse_dy = 0;
+    s_mouse_pending = false;
+}
+
 int DG_GetKey(int *pressed, unsigned char *key) {
+    static bool mouse_captured;
+    if (!mouse_captured) mouse_captured = input__capture_mouse(true) == BRUCE_OK;
     if (doom_synth_key(pressed, key)) return 1;
 
     bruce_input_event_t event;
-    if (input__poll(&event) != BRUCE_OK) return 0;
+    if (input__poll(&event) != BRUCE_OK) {
+        doom_post_mouse();
+        return 0;
+    }
+    if (event.type == BRUCE_INPUT_MOUSE) {
+        doom_mouse(&event);
+        return DG_GetKey(pressed, key);
+    }
+    /* The mouse wheel has no job here; reading on keeps the tic's movement. */
+    if (event.type == BRUCE_INPUT_ENCODER &&
+        (event.code == BRUCE_INPUT_CODE_UP || event.code == BRUCE_INPUT_CODE_DOWN)) {
+        return DG_GetKey(pressed, key);
+    }
     if (event.action != BRUCE_INPUT_PRESS && event.action != BRUCE_INPUT_RELEASE) return 0;
     if (doom_three_button(&event)) return doom_synth_key(pressed, key) ? 1 : DG_GetKey(pressed, key);
 

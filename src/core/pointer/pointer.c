@@ -1,6 +1,7 @@
 #include "pointer.h"
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "core/display/display.h"
 #include "core/event_loop/event_loop.h"
@@ -31,6 +32,8 @@ static uint64_t s_moved_at;
 static bruce_display_overlay_id_t s_overlay = BRUCE_DISPLAY_OVERLAY_ID_INVALID;
 static bool s_shown;
 static volatile bool s_attached;
+static bool s_captured;              /* An app has the mouse: no pointer, movement goes to it. */
+static int s_capture_dx, s_capture_dy; /* Moved since the last BRUCE_INPUT_MOUSE. */
 
 static void pointer__inject(bruce_input_type_t type, bruce_input_action_t action, int32_t code, int32_t value) {
     bruce_input_event_t event = {.type = type, .action = action, .code = code, .value = value};
@@ -47,10 +50,72 @@ static void pointer__button(bool down, int32_t code) {
 
 static int pointer__clamp(int value, int limit) { return value < 0 ? 0 : value >= limit ? limit - 1 : value; }
 
+static int16_t pointer__int16(int value) { return (int16_t)(value < INT16_MIN ? INT16_MIN : value > INT16_MAX ? INT16_MAX : value); }
+
+/* The movement so far and the buttons, to the app that captured the mouse. */
+static void pointer__send_mouse(void) {
+    bruce_input_event_t event = {
+        .type = BRUCE_INPUT_MOUSE,
+        .action = BRUCE_INPUT_CHANGE,
+        .code = BRUCE_INPUT_CODE_MOUSE,
+        .value = s_buttons,
+        .x = pointer__int16(s_capture_dx),
+        .y = pointer__int16(s_capture_dy),
+    };
+    s_capture_dx = s_capture_dy = 0;
+    (void)input__inject(&event);
+}
+
+/* Lets go of what the buttons hold: a touch, Back or Select. */
+static void pointer__release_buttons(void) {
+    if (s_buttons & POINTER__LEFT) pointer__inject(BRUCE_INPUT_TOUCH, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_TOUCH, 0);
+    if (s_buttons & POINTER__RIGHT) pointer__button(false, BRUCE_INPUT_CODE_BACK);
+    if (s_buttons & POINTER__MIDDLE) pointer__button(false, BRUCE_INPUT_CODE_SELECT);
+}
+
+/* The wheel is an encoder: Up/Down still scroll, and apps that use it
+ * otherwise (a map's zoom) can tell it from arrow keys. */
+static void pointer__wheel(int wheel) {
+    for (; wheel > 0; --wheel) {
+        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_UP, 1);
+        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_UP, 0);
+    }
+    for (; wheel < 0; ++wheel) {
+        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_DOWN, 1);
+        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_DOWN, 0);
+    }
+}
+
+/* Captured: the pointer goes; buttons at once, movement summed up for pointer__poll(). */
+static void pointer__report_captured(uint8_t buttons, int dx, int dy, int wheel) {
+    if (!s_captured) {
+        pointer__release_buttons();
+        s_captured = true;
+        s_moved = false;
+        if (s_shown) s_shown = display__overlay_hide(s_overlay) != BRUCE_OK;
+    }
+    s_capture_dx += dx;
+    s_capture_dy += dy;
+    bool changed = buttons != s_buttons;
+    s_buttons = buttons;
+    if (changed) pointer__send_mouse();
+    pointer__wheel(wheel);
+}
+
 bool pointer__attached(void) { return s_attached; }
 
 void pointer__report(uint8_t buttons, int dx, int dy, int wheel) {
     s_attached = true;
+    if (event_loop__mouse_captured()) {
+        pointer__report_captured(buttons, dx, dy, wheel);
+        return;
+    }
+    if (s_captured) {
+        /* Given back: buttons still held from then start nothing now. */
+        s_captured = false;
+        s_capture_dx = s_capture_dy = 0;
+        s_buttons = buttons;
+    }
     int width = display__screen_width(), height = display__screen_height();
     if (width <= 0 || height <= 0) return;
     if (s_x < 0) {
@@ -72,16 +137,7 @@ void pointer__report(uint8_t buttons, int dx, int dy, int wheel) {
     }
     if (changed & POINTER__RIGHT) pointer__button(buttons & POINTER__RIGHT, BRUCE_INPUT_CODE_BACK);
     if (changed & POINTER__MIDDLE) pointer__button(buttons & POINTER__MIDDLE, BRUCE_INPUT_CODE_SELECT);
-    /* The wheel is an encoder: Up/Down still scroll, and apps that use it
-     * otherwise (a map's zoom) can tell it from arrow keys. */
-    for (; wheel > 0; --wheel) {
-        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_UP, 1);
-        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_UP, 0);
-    }
-    for (; wheel < 0; ++wheel) {
-        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_DOWN, 1);
-        pointer__inject(BRUCE_INPUT_ENCODER, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_DOWN, 0);
-    }
+    pointer__wheel(wheel);
 }
 
 /* The overlay sits inside the screen; at the right or bottom edge the arrow
@@ -113,6 +169,10 @@ static void pointer__place(void) {
 }
 
 void pointer__poll(void) {
+    if (s_captured) {
+        if (s_capture_dx != 0 || s_capture_dy != 0) pointer__send_mouse();
+        return;
+    }
     uint64_t now = runtime__now();
     uint32_t every = display__is_epaper() ? POINTER__DRAW_EPAPER_MS : POINTER__DRAW_MS;
     if (s_moved && now - s_drawn_at >= every) {
@@ -127,9 +187,16 @@ void pointer__poll(void) {
 }
 
 void pointer__end(void) {
-    if (s_buttons & POINTER__LEFT) pointer__inject(BRUCE_INPUT_TOUCH, BRUCE_INPUT_RELEASE, BRUCE_INPUT_CODE_TOUCH, 0);
-    if (s_buttons & POINTER__RIGHT) pointer__button(false, BRUCE_INPUT_CODE_BACK);
-    if (s_buttons & POINTER__MIDDLE) pointer__button(false, BRUCE_INPUT_CODE_SELECT);
+    if (s_captured) {
+        if (s_buttons != 0) {
+            s_buttons = 0;
+            pointer__send_mouse();
+        }
+    } else {
+        pointer__release_buttons();
+    }
+    s_captured = false;
+    s_capture_dx = s_capture_dy = 0;
     if (s_overlay != BRUCE_DISPLAY_OVERLAY_ID_INVALID) (void)display__overlay_destroy(s_overlay);
     s_overlay = BRUCE_DISPLAY_OVERLAY_ID_INVALID;
     s_shown = false;

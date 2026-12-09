@@ -19,6 +19,7 @@ typedef enum {
     BRUCE_INPUT_TOUCH,
     BRUCE_INPUT_ENCODER, /* A rotary encoder (Prev/Next) or a mouse wheel (Up/Down). */
     BRUCE_INPUT_CUSTOM,
+    BRUCE_INPUT_MOUSE, /* A captured mouse's movement and buttons; see input__capture_mouse(). */
 } bruce_input_type_t;
 
 typedef enum {
@@ -69,14 +70,16 @@ typedef enum {
 #define BRUCE_INPUT_CODE_GAMEPAD_AXIS_RX 0x302
 #define BRUCE_INPUT_CODE_GAMEPAD_AXIS_RY 0x303
 #define BRUCE_INPUT_CODE_TOUCH 0x400
+#define BRUCE_INPUT_CODE_MOUSE 0x401
 
 /*
  * BRUCE_INPUT_TOUCH events have `code` BRUCE_INPUT_CODE_TOUCH, which no key
  * uses, so apps that only compare codes never mistake a touch for a key. The
  * point is in `x`/`y` (panel pixel space, after any swap/mirror configured
  * for the board - see BRUCE_TOUCH_SWAP_XY/MIRROR_X/MIRROR_Y in Kconfig);
- * other event types leave them 0. BRUCE_INPUT_PRESS/RELEASE mark the
- * start/end of a touch; BRUCE_INPUT_CHANGE is emitted while it moves (a drag).
+ * other event types leave them 0, but BRUCE_INPUT_MOUSE, where they are the
+ * movement. BRUCE_INPUT_PRESS/RELEASE mark the start/end of a touch;
+ * BRUCE_INPUT_CHANGE is emitted while it moves (a drag).
  */
 typedef struct {
     bruce_input_type_t type;
@@ -209,6 +212,22 @@ typedef struct {
     uint64_t pressed_ms;
     bool down;
 } bruce_input_touch_t;
+
+/**
+ * @brief Takes the mouse for the calling process, as a game does.
+ *
+ * While the process is in the foreground, a USB mouse shows no pointer and
+ * sends BRUCE_INPUT_MOUSE events instead of touches and button presses:
+ * action BRUCE_INPUT_CHANGE, code BRUCE_INPUT_CODE_MOUSE, `x`/`y` how far it
+ * moved since the last one (right and down positive), `value` the buttons
+ * held (bit 0 left, 1 right, 2 middle). One comes at most every 10-20 ms
+ * while it moves, and at once when a button changes. The wheel still sends
+ * Up/Down encoder events. Released when the process ends.
+ *
+ * @param capture true to take it, false to give it back.
+ * @return BRUCE_ERR_INVALID_STATE outside a process.
+ */
+bruce_result_t input__capture_mouse(bool capture);
 
 /**
  * @brief Tracks one finger across BRUCE_INPUT_TOUCH events.

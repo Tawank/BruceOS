@@ -11,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#include <stdint.h>
 #include <stdlib.h>
 
 #define EVENT_LOOP__QUEUE_LENGTH 16
@@ -291,7 +292,7 @@ bruce_result_t input__inject(const bruce_input_event_t *event) {
     if (event == NULL) { return BRUCE_ERR_INVALID_ARGUMENT; }
     if (event->type != BRUCE_INPUT_KEY && event->type != BRUCE_INPUT_BUTTON &&
         event->type != BRUCE_INPUT_TOUCH && event->type != BRUCE_INPUT_ENCODER &&
-        event->type != BRUCE_INPUT_CUSTOM) {
+        event->type != BRUCE_INPUT_CUSTOM && event->type != BRUCE_INPUT_MOUSE) {
         return BRUCE_ERR_INVALID_ARGUMENT;
     }
     if (event->action != BRUCE_INPUT_PRESS && event->action != BRUCE_INPUT_RELEASE &&
@@ -317,4 +318,52 @@ bruce_result_t input__inject(const bruce_input_event_t *event) {
     event_loop__unlock();
     process_registry__event_wake(owner);
     return sent == pdPASS ? BRUCE_OK : BRUCE_ERR_BUSY;
+}
+
+/* The process that captured the mouse; it has it while in the foreground. */
+static bruce_process_id_t s_mouse_owner = BRUCE_PROCESS_ID_INVALID;
+static bruce_resource_id_t s_mouse_resource = BRUCE_RESOURCE_ID_INVALID;
+static portMUX_TYPE s_mouse_lock = portMUX_INITIALIZER_UNLOCKED;
+
+/* Its process ended; a later owner's capture stays. */
+static void event_loop__mouse_cleanup(void *context) {
+    bruce_process_id_t process = (bruce_process_id_t)(intptr_t)context;
+    portENTER_CRITICAL(&s_mouse_lock);
+    if (s_mouse_owner == process) {
+        s_mouse_owner = BRUCE_PROCESS_ID_INVALID;
+        s_mouse_resource = BRUCE_RESOURCE_ID_INVALID;
+    }
+    portEXIT_CRITICAL(&s_mouse_lock);
+}
+
+bruce_result_t input__capture_mouse(bool capture) {
+    bruce_process_id_t self = process__current_id();
+    if (self == BRUCE_PROCESS_ID_INVALID) return BRUCE_ERR_INVALID_STATE;
+    portENTER_CRITICAL(&s_mouse_lock);
+    bool owner = s_mouse_owner == self;
+    bruce_resource_id_t resource = owner ? s_mouse_resource : BRUCE_RESOURCE_ID_INVALID;
+    if (!capture && owner) {
+        s_mouse_owner = BRUCE_PROCESS_ID_INVALID;
+        s_mouse_resource = BRUCE_RESOURCE_ID_INVALID;
+    }
+    portEXIT_CRITICAL(&s_mouse_lock);
+    if (!capture) {
+        if (resource != BRUCE_RESOURCE_ID_INVALID) (void)process_registry__resource_release(resource);
+        return BRUCE_OK;
+    }
+    if (owner) return BRUCE_OK;
+    resource = process_registry__resource_register(event_loop__mouse_cleanup, (void *)(intptr_t)self);
+    if (resource == BRUCE_RESOURCE_ID_INVALID) return BRUCE_ERR_NO_MEMORY;
+    portENTER_CRITICAL(&s_mouse_lock);
+    s_mouse_owner = self;
+    s_mouse_resource = resource;
+    portEXIT_CRITICAL(&s_mouse_lock);
+    return BRUCE_OK;
+}
+
+bool event_loop__mouse_captured(void) {
+    portENTER_CRITICAL(&s_mouse_lock);
+    bool captured = s_mouse_owner != BRUCE_PROCESS_ID_INVALID && s_mouse_owner == s_foreground_process_id;
+    portEXIT_CRITICAL(&s_mouse_lock);
+    return captured;
 }
