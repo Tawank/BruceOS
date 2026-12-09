@@ -4,12 +4,15 @@
 
 #if CONFIG_SOC_USB_OTG_SUPPORTED
 
+#include <stdio.h>
 #include <string.h>
 
 #include "core/hid/hid_keyboard.h"
 #include "core/pointer/pointer.h"
 #include "core/usb/usb_internal.h"
 #include "esp_intr_alloc.h"
+#include "esp_log.h"
+#include "core_sdk/notification.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hal/hal_charger.h"
@@ -28,6 +31,7 @@
 #define USB_HOST__HID_KEYBOARD 0x01
 #define USB_HOST__HID_MOUSE 0x02
 #define USB_HOST__HID_SET_PROTOCOL 0x0B
+#define TAG "bruce_usb_host"
 
 struct usb_host__session;
 
@@ -243,31 +247,22 @@ static void usb_host__serve(usb_host__session_t *session) {
     }
 }
 
+/* The stack and its client are up (device__usb_host_start()); this serves
+ * the session and takes them down. */
 static void usb_host__task(void *context) {
     const hal_device_t *charger = context;
     usb_host__session_t *session = &s_session;
-    memset(session, 0, sizeof(*session));
-    usb__console_detach();
-    const usb_host_config_t host_config = {.intr_flags = ESP_INTR_FLAG_LEVEL1};
-    if (usb_host_install(&host_config) == ESP_OK) {
-        const usb_host_client_config_t client_config = {
-            .max_num_event_msg = 4,
-            .async = {.client_event_callback = usb_host__client_event, .callback_arg = session},
-        };
-        if (usb_host_client_register(&client_config, &session->client) == ESP_OK) {
-            usb_host__serve(session);
-            usb_host__close(session);
-            (void)usb_host_client_deregister(session->client);
+    usb_host__serve(session);
+    usb_host__close(session);
+    (void)usb_host_client_deregister(session->client);
+    if (usb_host_device_free_all() == ESP_ERR_NOT_FINISHED) {
+        for (int waited = 0; waited < 1000; waited += USB_HOST__STEP_MS) {
+            uint32_t flags = 0;
+            (void)usb_host_lib_handle_events(pdMS_TO_TICKS(USB_HOST__STEP_MS), &flags);
+            if (flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) break;
         }
-        if (usb_host_device_free_all() == ESP_ERR_NOT_FINISHED) {
-            for (int waited = 0; waited < 1000; waited += USB_HOST__STEP_MS) {
-                uint32_t flags = 0;
-                (void)usb_host_lib_handle_events(pdMS_TO_TICKS(USB_HOST__STEP_MS), &flags);
-                if (flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) break;
-            }
-        }
-        (void)usb_host_uninstall();
     }
+    (void)usb_host_uninstall();
     usb__console_attach();
     (void)hal_charger_set_otg(charger, false);
     s_state = BRUCE_USB_HOST_OFF;
@@ -288,9 +283,42 @@ bruce_result_t device__usb_host_start(void) {
     if (power.input != BRUCE_POWER_INPUT_NONE && power.input != BRUCE_POWER_INPUT_OTG) return BRUCE_ERR_BUSY;
     result = hal_charger_set_otg(charger, true);
     if (result != BRUCE_OK) return result;
+    /* The stack comes up here, so a failure reaches the caller (the console,
+     * where its log goes, is off meanwhile). */
+    usb_host__session_t *session = &s_session;
+    memset(session, 0, sizeof(*session));
+    usb__console_detach();
+    /* Any low or medium level: level 1 alone runs out once the board's other
+     * drivers (RMT for the LEDs, GPIO interrupts) have taken their lines. */
+    const usb_host_config_t host_config = {.intr_flags = ESP_INTR_FLAG_LOWMED};
+    const char *step = "install";
+    esp_err_t err = usb_host_install(&host_config);
+    if (err == ESP_OK) {
+        const usb_host_client_config_t client_config = {
+            .max_num_event_msg = 4,
+            .async = {.client_event_callback = usb_host__client_event, .callback_arg = session},
+        };
+        step = "client";
+        err = usb_host_client_register(&client_config, &session->client);
+        if (err != ESP_OK) (void)usb_host_uninstall();
+    }
+    if (err != ESP_OK) {
+        usb__console_attach();
+        (void)hal_charger_set_otg(charger, false);
+        ESP_LOGW(TAG, "USB host could not start (%s): %s", step, esp_err_to_name(err));
+        char text[BRUCE_NOTIFICATION_TEXT_MAX];
+        snprintf(text, sizeof(text), "%s: %s", step, esp_err_to_name(err));
+        (void)notification__post(
+            &(bruce_notification_t){.icon = "usb", .title = "USB host failed", .text = text, .duration_ms = 8000}
+        );
+        return err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : err == ESP_ERR_INVALID_STATE ? BRUCE_ERR_INVALID_STATE : BRUCE_ERR_IO;
+    }
     s_stop = false;
     s_state = BRUCE_USB_HOST_WAITING;
     if (xTaskCreate(usb_host__task, "usb_host", USB_HOST__STACK, (void *)charger, 5, NULL) != pdPASS) {
+        (void)usb_host_client_deregister(session->client);
+        (void)usb_host_uninstall();
+        usb__console_attach();
         (void)hal_charger_set_otg(charger, false);
         s_state = BRUCE_USB_HOST_OFF;
         return BRUCE_ERR_NO_MEMORY;
