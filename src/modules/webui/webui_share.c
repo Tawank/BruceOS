@@ -2,13 +2,13 @@
  * sized to the device's screen, shown full screen by "webui share".
  *
  * POST /screenshare/start  begins a share (after Back on the device).
- * POST /screenshare        one frame: "BSP1", then parts, each x, y, w, h
- *                          (uint16) and a JPEG's length (uint32), little-
- *                          endian, then the JPEG. Only what changed is sent:
- *                          the rest of the screen stays; no parts keep the
+ * POST /screenshare        one frame: only the screen's 16x16 tiles that
+ *                          changed, packed side by side into one JPEG (an
+ *                          atlas). "BSP2", then uint16 tile size (16), tile
+ *                          count, atlas width in tiles, reserved; uint32 JPEG
+ *                          length; a byte column and row per tile, in atlas
+ *                          order; the JPEG. Little-endian. No tiles keep the
  *                          viewer open. Replies "WxH", the size to send.
- *                          The first starts the viewer. 410 once the viewer
- *                          was dismissed with Back: the browser stops.
  * POST /screenshare/stop   ends it; the viewer closes.
  *
  * The viewer owns all the memory: its picture buffer and two frame slots,
@@ -46,13 +46,8 @@
 #define WEBUI_SHARE_POLL_MS 10u   /* The viewer sees to the keys at least this often. */
 #define WEBUI_SHARE_PACE_MS 300u  /* How long a request waits for a free slot. */
 #define WEBUI_SHARE_STATS_MS 2000u
-#define WEBUI_SHARE_PARTS_MAX 64
-#define WEBUI_SHARE_PART_HEADER 12u
-
-typedef struct {
-    uint16_t x, y, width, height;
-    size_t offset; /* Into the scratch buffer, where its decoded pixels are. */
-} webui_share_part_t;
+#define WEBUI_SHARE_TILE 16 /* A JPEG block at 4:2:0: tiles don't bleed into each other. */
+#define WEBUI_SHARE_ATLAS_HEADER 16u
 
 enum { WEBUI_SHARE_OFF, WEBUI_SHARE_STARTING, WEBUI_SHARE_VIEWING };
 
@@ -93,7 +88,7 @@ static struct {
     atomic_ullong dropped, replaced;
 } s_stats;
 static atomic_ullong s_last_arrival_us;
-static unsigned s_screen_area; /* The viewer's, for the share of it a frame changed. */
+static unsigned s_screen_tiles; /* The viewer's, for the share of it a frame changed. */
 
 static uint64_t webui_share__us(void) { return (uint64_t)esp_timer_get_time(); }
 
@@ -141,7 +136,7 @@ static void webui_share__log_stats(uint64_t *since_us) {
         TAG,
         "%.1f fps | in: every %.1f ms, handler %.1f (auth %.1f, slot wait %.1f, receive %.1f, reply %.1f, "
         "%.1f KB) | "
-        "show: decode %.1f, begin %.1f, copy %.1f, present %.1f, idle %.1f ms | %.1f parts, %.0f%% of the "
+        "show: decode %.1f, begin %.1f, copy %.1f, present %.1f, idle %.1f ms | %.1f tiles, %.0f%% of the "
         "screen, %llu full | dropped %llu, replaced %llu",
         (double)shown / ((double)elapsed / 1e6),
         webui_share__avg_ms(arrival_gap_us, arrivals),
@@ -157,7 +152,7 @@ static void webui_share__log_stats(uint64_t *since_us) {
         webui_share__avg_ms(present_us, shown),
         webui_share__avg_ms(idle_us, shown),
         shown > 0 ? (double)parts / (double)shown : 0.0,
-        shown > 0 && s_screen_area > 0 ? 100.0 * (double)area / (double)shown / (double)s_screen_area : 0.0,
+        shown > 0 && s_screen_tiles > 0 ? 100.0 * (double)area / (double)shown / (double)s_screen_tiles : 0.0,
         full,
         dropped,
         replaced
@@ -336,94 +331,86 @@ static uint32_t webui_share__u32(const uint8_t *data) {
     return (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
 }
 
-/* Decodes a frame's parts, back to back into `scratch` (they don't overlap, so
- * a screen's worth holds them all) and into `picture`, the whole screen kept
- * for a full redraw. Returns how many; any out of bounds or undecodable is
- * skipped. */
-static int webui_share__decode_parts(
-    int slot, uint16_t *picture, uint16_t *scratch, int width, int height, webui_share_part_t *parts
+/* Decodes a frame's atlas into `scratch` and copies each tile into
+ * `picture`, the whole screen as last shown. Returns the tiles placed, and
+ * the rows they span in *top / *bottom; -1 for a frame that isn't one. */
+static int webui_share__decode_tiles(
+    int slot, uint16_t *picture, uint16_t *scratch, size_t scratch_pixels, int width, int height, int *top,
+    int *bottom
 ) {
     const uint8_t *data = s_slot_data[slot];
     size_t length = s_slot_length[slot];
-    if (length < 4 || memcmp(data, "BSP1", 4) != 0) return 0;
-    size_t at = 4, offset = 0;
-    int count = 0;
-    while (at + WEBUI_SHARE_PART_HEADER <= length && count < WEBUI_SHARE_PARTS_MAX) {
-        webui_share_part_t part = {
-            .x = webui_share__u16(data + at),
-            .y = webui_share__u16(data + at + 2),
-            .width = webui_share__u16(data + at + 4),
-            .height = webui_share__u16(data + at + 6),
-            .offset = offset,
-        };
-        uint32_t jpeg_length = webui_share__u32(data + at + 8);
-        at += WEBUI_SHARE_PART_HEADER;
-        if (jpeg_length > length - at) break;
-        const uint8_t *jpeg = data + at;
-        at += jpeg_length;
-        size_t area = (size_t)part.width * part.height;
-        if (part.width == 0 || part.height == 0 || part.x + part.width > width ||
-            part.y + part.height > height || offset + area > (size_t)width * height)
-            continue;
-        uint16_t w = 0, h = 0;
-        if (image__decode_jpeg_into(jpeg, jpeg_length, scratch + offset, part.width, part.height, &w, &h) !=
-                BRUCE_OK ||
-            w != part.width || h != part.height)
-            continue;
-        for (int row = 0; row < part.height; ++row) {
+    if (length < WEBUI_SHARE_ATLAS_HEADER || memcmp(data, "BSP2", 4) != 0) return -1;
+    unsigned tile = webui_share__u16(data + 4);
+    unsigned count = webui_share__u16(data + 6);
+    unsigned atlas_columns = webui_share__u16(data + 8);
+    uint32_t jpeg_length = webui_share__u32(data + 12);
+    if (count == 0) return 0; /* A keep-alive. */
+    if (tile != WEBUI_SHARE_TILE || atlas_columns == 0 || atlas_columns > count) return -1;
+    size_t positions = WEBUI_SHARE_ATLAS_HEADER;
+    size_t jpeg_at = positions + 2u * count;
+    if (jpeg_at > length || jpeg_length > length - jpeg_at) return -1;
+    unsigned atlas_rows = (count + atlas_columns - 1) / atlas_columns;
+    unsigned atlas_width = atlas_columns * tile, atlas_height = atlas_rows * tile;
+    if ((size_t)atlas_width * atlas_height > scratch_pixels || atlas_width > UINT16_MAX ||
+        atlas_height > UINT16_MAX)
+        return -1;
+    uint16_t w = 0, h = 0;
+    if (image__decode_jpeg_into(
+            data + jpeg_at, jpeg_length, scratch, (uint16_t)atlas_width, (uint16_t)atlas_height, &w, &h
+        ) != BRUCE_OK ||
+        w != atlas_width || h != atlas_height)
+        return -1;
+    int placed = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        int x = data[positions + 2u * i] * (int)tile, y = data[positions + 2u * i + 1] * (int)tile;
+        if (x >= width || y >= height) continue;
+        int tile_w = width - x < (int)tile ? width - x : (int)tile;
+        int tile_h = height - y < (int)tile ? height - y : (int)tile;
+        const uint16_t *source =
+            scratch + (size_t)(i / atlas_columns) * tile * atlas_width + (i % atlas_columns) * tile;
+        for (int row = 0; row < tile_h; ++row) {
             memcpy(
-                picture + (size_t)(part.y + row) * width + part.x,
-                scratch + offset + (size_t)row * part.width,
-                (size_t)part.width * sizeof(uint16_t)
+                picture + (size_t)(y + row) * width + x,
+                source + (size_t)row * atlas_width,
+                (size_t)tile_w * sizeof(uint16_t)
             );
         }
-        parts[count++] = part;
-        offset += area;
+        if (y < *top) *top = y;
+        if (y + tile_h > *bottom) *bottom = y + tile_h;
+        placed++;
     }
-    return count;
+    return placed;
 }
 
-/* Shows a frame: only its parts, drawn and sent as one full-width band, or
- * the whole picture when the screen needs it all (first frame, or the
- * viewer was covered). */
-static void
-webui_share__show(int slot, uint16_t *picture, uint16_t *scratch, int width, int height, bool *full) {
-    webui_share_part_t parts[WEBUI_SHARE_PARTS_MAX];
+/* Shows a frame: the rows its tiles span, copied from the picture as one
+ * block and sent as one full-width band; or the whole picture when the
+ * screen needs it all (first frame, or the viewer was covered). */
+static void webui_share__show(
+    int slot, uint16_t *picture, uint16_t *scratch, size_t scratch_pixels, int width, int height, bool *full
+) {
+    int top = height, bottom = 0;
     uint64_t started = webui_share__us();
-    int count = webui_share__decode_parts(slot, picture, scratch, width, height, parts);
+    int tiles =
+        webui_share__decode_tiles(slot, picture, scratch, scratch_pixels, width, height, &top, &bottom);
     uint64_t decoded_at = webui_share__us();
     /* The slot is free once decoded: the next frame can come in while this one is drawn. */
     atomic_store(&s_slot_state[slot], SLOT_FREE);
     webui_share__signal(s_slot_freed);
     if (display__viewport_changed()) *full = true;
-    if (count == 0 && !*full) return; /* Nothing changed: a keep-alive. */
+    if (tiles <= 0 && !*full) return; /* Nothing changed (a keep-alive), or not a frame. */
+    if (*full) {
+        top = 0;
+        bottom = height;
+    }
     if (display__begin_frame() != BRUCE_OK) {
         *full = true; /* Not shown: the next one redraws everything. */
         return;
     }
     uint64_t begun = webui_share__us();
-    int top = height, bottom = 0;
-    size_t area = 0;
-    if (*full) {
-        (void)display__draw_rgb_bitmap(0, 0, picture, (int16_t)width, (int16_t)height);
-        top = 0;
-        bottom = height;
-        area = (size_t)width * height;
-    } else {
-        for (int i = 0; i < count; ++i) {
-            const webui_share_part_t *part = &parts[i];
-            (void)display__draw_rgb_bitmap(
-                (int16_t)part->x,
-                (int16_t)part->y,
-                scratch + part->offset,
-                (int16_t)part->width,
-                (int16_t)part->height
-            );
-            if (part->y < top) top = part->y;
-            if (part->y + part->height > bottom) bottom = part->y + part->height;
-            area += (size_t)part->width * part->height;
-        }
-    }
+    (void)display__draw_rgb_bitmap(
+        0, (int16_t)top, picture + (size_t)top * width, (int16_t)width, (int16_t)(bottom - top)
+    );
     uint64_t copied = webui_share__us();
     (void)display__present_rect(0, (int16_t)top, (int16_t)width, (int16_t)(bottom - top));
     uint64_t presented = webui_share__us();
@@ -433,8 +420,8 @@ webui_share__show(int slot, uint16_t *picture, uint16_t *scratch, int width, int
     webui_share__add(&s_stats.begin_us, begun - decoded_at);
     webui_share__add(&s_stats.copy_us, copied - begun);
     webui_share__add(&s_stats.present_us, presented - copied);
-    webui_share__add(&s_stats.parts, (uint64_t)count);
-    webui_share__add(&s_stats.area, area);
+    webui_share__add(&s_stats.parts, (uint64_t)(tiles > 0 ? tiles : 0));
+    webui_share__add(&s_stats.area, (uint64_t)(tiles > 0 ? tiles : 0));
     atomic_fetch_add(&s_stats.shown, 1);
 }
 
@@ -480,9 +467,13 @@ int webui_share__view(void) {
     }
     int width = display__width(), height = display__height();
     size_t screen_bytes = (size_t)width * height * sizeof(uint16_t);
-    /* The whole screen as last shown, for a full redraw; and where a frame's parts decode. */
+    /* An atlas holds at most every tile: the screen rounded up to whole tiles. */
+    unsigned columns = (unsigned)(width + WEBUI_SHARE_TILE - 1) / WEBUI_SHARE_TILE;
+    unsigned rows = (unsigned)(height + WEBUI_SHARE_TILE - 1) / WEBUI_SHARE_TILE;
+    size_t scratch_pixels = (size_t)columns * rows * WEBUI_SHARE_TILE * WEBUI_SHARE_TILE;
+    /* The whole screen as last shown, drawn from; and where a frame's atlas decodes. */
     uint16_t *picture = width > 0 && height > 0 ? memory__malloc(screen_bytes) : NULL;
-    uint16_t *scratch = width > 0 && height > 0 ? memory__malloc(screen_bytes) : NULL;
+    uint16_t *scratch = width > 0 && height > 0 ? memory__malloc(scratch_pixels * sizeof(uint16_t)) : NULL;
     bool ok = picture != NULL && scratch != NULL;
     for (int i = 0; i < WEBUI_SHARE_SLOTS; ++i) {
         s_slot_data[i] = memory__malloc(WEBUI_SHARE_FRAME_MAX);
@@ -499,7 +490,7 @@ int webui_share__view(void) {
         return BRUCE_ERR_NO_MEMORY;
     }
     memset(picture, 0, screen_bytes);
-    s_screen_area = (unsigned)(width * height);
+    s_screen_tiles = columns * rows;
     bool full = true;
     for (int i = 0; i < WEBUI_SHARE_SLOTS; ++i) atomic_store(&s_slot_state[i], SLOT_FREE);
     atomic_store(&s_width, width);
@@ -516,7 +507,7 @@ int webui_share__view(void) {
         webui_share__log_stats(&stats_since);
         int slot = webui_share__next();
         if (slot >= 0) {
-            webui_share__show(slot, picture, scratch, width, height, &full);
+            webui_share__show(slot, picture, scratch, scratch_pixels, width, height, &full);
             last_frame = runtime__now();
         } else {
             /* Until a frame comes (or a tick, to see to the keys). */

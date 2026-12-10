@@ -130,12 +130,8 @@ static const char *http_server__reason_phrase(int status_code) {
 static esp_err_t http_server__open_socket(httpd_handle_t server, int socket) {
     (void)server;
     int on = 1;
-    int set = setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
-    int now = -1;
-    socklen_t size = sizeof(now);
-    int got = getsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &now, &size);
-    /* TEMPORARY: confirms the option took, while tuning screen sharing. */
-    ESP_LOGW(TAG, "socket %d: TCP_NODELAY set %d, reads %d (%d)", socket, set, now, got);
+    if (setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) != 0)
+        ESP_LOGW(TAG, "could not turn off Nagle on socket %d", socket);
     return ESP_OK;
 }
 

@@ -620,7 +620,8 @@ async function autoReloadScreen() {
 // JPEG frames; the device shows them full screen. The next frame goes once
 // the device has answered the last, so the link sets the pace (and no timer
 // is needed, which browsers slow down in a background tab).
-// Only what changed is sent, as JPEG parts in 16x16 tiles (a JPEG's blocks).
+// Only what changed is sent: the 16x16 tiles (a JPEG's blocks) that changed,
+// packed into one JPEG.
 // The device's decoding takes ~6 ms per KB (measured: 8 KB ~48 ms, 13 KB
 // ~78 ms), so a small change goes at a high quality and a big one (video) at
 // a lower one; once the screen holds still it is sent whole and sharp.
@@ -698,7 +699,7 @@ function shareLogStats() {
     `screen share: ${(s.requests / seconds).toFixed(1)} fps sent | per picture: ` +
       `grab ${avg(s.grab, s.prepared)}, scale ${avg(s.scale, s.prepared)}, ` +
       `readback ${avg(s.readback, s.prepared)}, compare ${avg(s.compare, s.prepared)}, ` +
-      `encode ${avg(s.encode, s.encoded)} ms, ${avg(s.parts, s.encoded)} parts, ` +
+      `encode ${avg(s.encode, s.encoded)} ms, ${avg(s.parts, s.encoded)} tiles, ` +
       `${avg(s.bytes / 1024, s.encoded)} KB (${s.same} unchanged) | ` +
       `request ${avg(s.request, s.requests)} ms (queued ${avg(s.queued, s.timed)}, ` +
       `new connection ${s.connects}x ${avg(s.connect, s.connects)}, first byte ${avg(s.firstByte, s.timed)}, ` +
@@ -846,9 +847,8 @@ async function stopScreenShare(tellDevice) {
 }
 
 // The current picture, letterboxed into the device's size, as a frame for
-// the device: "BSP1", then each changed part as x, y, w, h (uint16) and a
-// JPEG's length (uint32), little-endian, then the JPEG. "same" when nothing
-// needs sending, null when there is no picture yet.
+// the device: its changed tiles as one atlas (shareEncodeAtlas). "same" when
+// nothing needs sending, null when there is no picture yet.
 async function shareFrame() {
   const { width, height, canvas } = SHARE;
   if (!width || !height) return null;
@@ -869,114 +869,140 @@ async function shareFrame() {
   const scale = Math.min(width / sourceWidth, height / sourceHeight);
   const w = Math.round(sourceWidth * scale);
   const h = Math.round(sourceHeight * scale);
-  ctx.drawImage(source, Math.floor((width - w) / 2), Math.floor((height - h) / 2), w, h);
+  const scaled = shareHalve(source, sourceWidth, sourceHeight, w, h);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(
+    scaled.image, 0, 0, scaled.width, scaled.height,
+    Math.floor((width - w) / 2), Math.floor((height - h) / 2), w, h
+  );
   if (source.close) source.close();
   const t2 = performance.now();
   const pixels = new Uint32Array(ctx.getImageData(0, 0, width, height).data.buffer);
   const t3 = performance.now();
   const now = performance.now();
   const last = SHARE.last && SHARE.last.length === pixels.length ? SHARE.last : null;
-  const parts = last ? shareChangedParts(pixels, last, width, height) : [{ x: 0, y: 0, w: width, h: height }];
+  const tiles = last ? shareChangedTiles(pixels, last, width, height) : shareAllTiles(width, height);
   const t4 = performance.now();
   stats.prepared++;
   stats.grab += t1 - t0;
   stats.scale += t2 - t1;
   stats.readback += t3 - t2;
   stats.compare += t4 - t3;
-  let quality;
-  if (parts.length) {
+  let send = tiles;
+  let quality = SHARE_SHARP_QUALITY;
+  if (tiles.length) {
     SHARE.lastChangeAt = now;
     SHARE.sharp = false;
-    const changed = parts.reduce((sum, p) => sum + p.w * p.h, 0) / (width * height);
-    quality = shareQuality(changed);
+    quality = shareQuality(tiles.length / shareAllTiles(width, height).length);
   } else if (!SHARE.sharp && now - SHARE.lastChangeAt >= SHARE_SHARPEN_MS) {
     // Still: the whole screen once more, sharp.
-    parts.push({ x: 0, y: 0, w: width, h: height });
-    quality = SHARE_SHARP_QUALITY;
+    send = shareAllTiles(width, height);
     SHARE.sharp = true;
   } else if (now - SHARE.lastSentAt < SHARE_KEEPALIVE_MS) {
     stats.same++;
     return "same";
   }
   SHARE.last = pixels;
-  const frame = await shareEncodeParts(canvas, parts, quality);
+  const frame = await shareEncodeAtlas(canvas, send, quality, width);
   stats.encoded++;
   stats.encode += performance.now() - t4;
-  stats.parts += parts.length;
+  stats.parts += send.length;
   stats.bytes += frame.size;
   return frame;
 }
 
-// The changed 16x16 tiles, as rectangles: each tile row's changed span, and
-// rows below merged into it while that stays close to the area changed.
-function shareChangedParts(pixels, last, width, height) {
-  const columns = Math.ceil(width / SHARE_TILE);
-  const rows = Math.ceil(height / SHARE_TILE);
-  const bands = [];
-  for (let ty = 0; ty < rows; ty++) {
-    let first = -1;
-    let lastColumn = -1;
+// The picture halved step by step while it is still over twice the size it
+// is going to: one big shrink (a whole screen into the device's) samples only
+// a few of the pixels each one covers, losing thin lines and text edges; each
+// halving averages all of them.
+function shareHalve(source, width, height, toWidth, toHeight) {
+  let image = source;
+  const steps = SHARE.halves || (SHARE.halves = []);
+  for (let level = 0; width >= toWidth * 2 && height >= toHeight * 2; level++) {
+    const half = steps[level] || (steps[level] = document.createElement("canvas"));
+    const w = Math.ceil(width / 2);
+    const h = Math.ceil(height / 2);
+    if (half.width !== w || half.height !== h) {
+      half.width = w;
+      half.height = h;
+    }
+    const ctx = half.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(image, 0, 0, width, height, 0, 0, w, h);
+    image = half;
+    width = w;
+    height = h;
+  }
+  return { image, width, height };
+}
+
+// Every tile of the screen, as [column, row] pairs.
+function shareAllTiles(width, height) {
+  const tiles = [];
+  for (let ty = 0; ty < Math.ceil(height / SHARE_TILE); ty++)
+    for (let tx = 0; tx < Math.ceil(width / SHARE_TILE); tx++) tiles.push([tx, ty]);
+  return tiles;
+}
+
+// The 16x16 tiles with any pixel changed since the last frame sent.
+function shareChangedTiles(pixels, last, width, height) {
+  const tiles = [];
+  for (let ty = 0; ty < Math.ceil(height / SHARE_TILE); ty++) {
     const y0 = ty * SHARE_TILE;
     const y1 = Math.min(y0 + SHARE_TILE, height);
-    for (let tx = 0; tx < columns; tx++) {
+    for (let tx = 0; tx < Math.ceil(width / SHARE_TILE); tx++) {
       const x0 = tx * SHARE_TILE;
       const x1 = Math.min(x0 + SHARE_TILE, width);
-      let changed = false;
-      for (let y = y0; y < y1 && !changed; y++) {
+      search: for (let y = y0; y < y1; y++) {
         for (let i = y * width + x0, end = y * width + x1; i < end; i++) {
           if (pixels[i] !== last[i]) {
-            changed = true;
-            break;
+            tiles.push([tx, ty]);
+            break search;
           }
         }
       }
-      if (!changed) continue;
-      if (first < 0) first = tx;
-      lastColumn = tx;
     }
-    if (first < 0) continue;
-    const x = first * SHARE_TILE;
-    bands.push({ x, y: y0, w: Math.min((lastColumn + 1) * SHARE_TILE, width) - x, h: y1 - y0, area: 0 });
   }
-  const parts = [];
-  for (const band of bands) {
-    band.area = band.w * band.h;
-    const above = parts[parts.length - 1];
-    if (above && above.y + above.h === band.y) {
-      const x = Math.min(above.x, band.x);
-      const w = Math.max(above.x + above.w, band.x + band.w) - x;
-      const merged = w * (above.h + band.h);
-      if (merged <= 1.5 * (above.area + band.area)) {
-        above.x = x;
-        above.w = w;
-        above.h += band.h;
-        above.area += band.area;
-        continue;
-      }
-    }
-    parts.push(band);
-  }
-  return parts;
+  return tiles;
 }
 
-// Each part cut out of the picture and encoded as its own JPEG, into one frame.
-async function shareEncodeParts(canvas, parts, quality) {
-  const chunks = [new TextEncoder().encode("BSP1")];
-  for (const part of parts) {
-    const piece = SHARE.piece || (SHARE.piece = document.createElement("canvas"));
-    piece.width = part.w;
-    piece.height = part.h;
-    piece.getContext("2d").drawImage(canvas, part.x, part.y, part.w, part.h, 0, 0, part.w, part.h);
-    const jpeg = await new Promise((resolve) => piece.toBlob(resolve, "image/jpeg", quality));
-    const header = new DataView(new ArrayBuffer(12));
-    header.setUint16(0, part.x, true);
-    header.setUint16(2, part.y, true);
-    header.setUint16(4, part.w, true);
-    header.setUint16(6, part.h, true);
-    header.setUint32(8, jpeg.size, true);
-    chunks.push(header.buffer, jpeg);
-  }
-  return new Blob(chunks, { type: "application/octet-stream" });
+// The tiles packed side by side into one image at most a screen wide (an
+// atlas), as one JPEG, into a frame: "BSP2"; uint16 tile size, tile count,
+// atlas width in tiles, reserved; uint32 JPEG length; a byte column and row
+// per tile in atlas order; the JPEG. Little-endian. Each tile is one JPEG
+// block, so neighbours in the atlas don't bleed into each other.
+async function shareEncodeAtlas(canvas, tiles, quality, width) {
+  const columns = Math.min(tiles.length, Math.ceil(width / SHARE_TILE));
+  const header = new DataView(new ArrayBuffer(16 + 2 * tiles.length));
+  header.setUint8(0, 0x42); // "BSP2"
+  header.setUint8(1, 0x53);
+  header.setUint8(2, 0x50);
+  header.setUint8(3, 0x32);
+  header.setUint16(4, SHARE_TILE, true);
+  header.setUint16(6, tiles.length, true);
+  header.setUint16(8, columns, true);
+  if (!tiles.length) return new Blob([header.buffer], { type: "application/octet-stream" });
+  const atlas = SHARE.atlas || (SHARE.atlas = document.createElement("canvas"));
+  atlas.width = columns * SHARE_TILE;
+  atlas.height = Math.ceil(tiles.length / columns) * SHARE_TILE;
+  const ctx = atlas.getContext("2d");
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, atlas.width, atlas.height);
+  tiles.forEach(([tx, ty], i) => {
+    const x = tx * SHARE_TILE;
+    const y = ty * SHARE_TILE;
+    // A tile at the screen's edge is cut to the picture; the rest stays black.
+    const w = Math.min(SHARE_TILE, canvas.width - x);
+    const h = Math.min(SHARE_TILE, canvas.height - y);
+    ctx.drawImage(canvas, x, y, w, h, (i % columns) * SHARE_TILE, Math.floor(i / columns) * SHARE_TILE, w, h);
+    header.setUint8(16 + 2 * i, tx);
+    header.setUint8(17 + 2 * i, ty);
+  });
+  const jpeg = await new Promise((resolve) => atlas.toBlob(resolve, "image/jpeg", quality));
+  header.setUint32(12, jpeg.size, true);
+  return new Blob([header.buffer, jpeg], { type: "application/octet-stream" });
 }
 
 // Where the request's time went, from the browser's Resource Timing entry.
