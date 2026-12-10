@@ -1,0 +1,15 @@
+{
+  "appName": "IP Cameras",
+  "entryPoint": "app_main",
+  "appIcon": "icon:camera",
+  "coreAbiVersion": 4,
+  "permissions": [
+    "http"
+  ],
+  "stackSize": 8192,
+  "heapSize": 65536,
+  "singleInstance": true,
+  "targets": [
+    "elf"
+  ]
+}
