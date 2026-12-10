@@ -227,6 +227,7 @@ idf_component_register(SRCS
                     "hal/hal_touch.c"
                     "hal/drivers/battery/bq27220.c"
                     "hal/drivers/charger/sy6970.c"
+                    "hal/drivers/coprocessor/hosted.c"
                     "core/hid/hid_keyboard.c"
                     "core/hid/hid_text.c"
                     "core/pointer/pointer.c"
@@ -234,6 +235,7 @@ idf_component_register(SRCS
                     "core/usb/usb_device.c"
                     "core/usb/usb_host.c"
                     "hal/drivers/display/lcd.c"
+                    "hal/drivers/display/mipi_dsi.c"
                     "hal/drivers/display/uc8253.c"
                     "hal/drivers/gpio/aw9523.c"
                     "hal/drivers/gpio/xl9555.c"
@@ -243,9 +245,12 @@ idf_component_register(SRCS
                     "hal/drivers/led/pwm_led.c"
                     "hal/drivers/led/ws2812.c"
                     "hal/drivers/pmic/axp192.c"
+                    "hal/drivers/power/esp_ldo.c"
                     "hal/drivers/rf/cc1101.c"
                     "hal/drivers/rf/sx1262.c"
                     "hal/drivers/touch/cst3530.c"
+                    "hal/drivers/touch/gt9895.c"
+                    "hal/drivers/touch/hi8561_touch.c"
                     "modules/hal/hal_app.c"
                     "modules/clock/clock_app.c"
                     "modules/clock/clock_gui.c"
@@ -366,6 +371,7 @@ idf_component_register(SRCS
                     esp_http_client
                     esp_http_server
                     esp_lcd
+                    esp_driver_ppa
                     esp_lcd_ili9341
                     esp_lcd_touch
                     esp_lcd_touch_ft5x06
@@ -406,6 +412,12 @@ idf_component_register(SRCS
 # targets with USB OTG.
 if(CONFIG_SOC_USB_OTG_SUPPORTED)
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__usb idf::esp_tinyusb)
+endif()
+
+# Wi-Fi and Bluetooth through a coprocessor (hal/drivers/coprocessor/hosted.c) on
+# targets without a radio, such as the ESP32-P4 (src/idf_component.yml).
+if(CONFIG_ESP_HOSTED_ENABLED)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__esp_hosted)
 endif()
 
 # The board's HAL devices (src/hal/hal.h): boards/<id>/board.c, or none.

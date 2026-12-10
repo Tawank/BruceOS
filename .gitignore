@@ -14,5 +14,6 @@ __pycache__
 sdkconfig
 sdkconfig.old
 dependencies.lock
+dependencies.esp32p4-pre-v3.lock
 
 # nofrendo

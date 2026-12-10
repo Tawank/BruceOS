@@ -1129,7 +1129,9 @@ static int esp_elf_relocate_internal(esp_elf_t *elf, const uint8_t *pbuf) {
     esp_elf_arch_flush();
 #endif
 
-    /* elf->ptext == NULL here means every relocated byte was already streamed
+#if CONFIG_ELF_LOADER_BUS_ADDRESS_MIRROR
+    /* XIP needs the mirror (esp_elf_relocate_xip() is -ENOTSUP without it).
+     * elf->ptext == NULL here means every relocated byte was already streamed
      * straight to the xip target during esp_elf_load_section() (the
      * streaming-fallback path, see esp_elf_arch_relocate()'s doc comment in
      * esp_elf_xtensa.c) -- there is nothing left in RAM to write or verify,
@@ -1161,6 +1163,7 @@ static int esp_elf_relocate_internal(esp_elf_t *elf, const uint8_t *pbuf) {
         esp_elf_free(elf->ptext);
         elf->ptext = NULL;
     }
+#endif
 
     esp_elf_run_ctors(elf);
 

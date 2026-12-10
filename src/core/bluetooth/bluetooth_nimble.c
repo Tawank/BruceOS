@@ -29,6 +29,11 @@
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "nvs_flash.h"
+#include "sdkconfig.h"
+#if CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE
+#include "esp_hosted.h"
+#include "hal/hal.h"
+#endif
 
 #define BLUETOOTH__SYNC_DONE_BIT BIT0
 #define BLUETOOTH__SCAN_DONE_BIT BIT1
@@ -196,6 +201,23 @@ bruce_result_t bluetooth__stack_init(void) {
         return BRUCE_ERR_NO_MEMORY;
     }
 
+#if CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE
+    /* The controller is the coprocessor's, reached over ESP-Hosted's VHCI
+     * (hal/drivers/coprocessor/hosted.h). Held for good: Bluetooth is not
+     * shut down once started. */
+    const hal_device_t *coprocessor = hal_device_find("coprocessor");
+    if (hal_device_get(coprocessor) != BRUCE_OK) {
+        ESP_LOGE(TAG, "no coprocessor for Bluetooth");
+        bluetooth__unlock();
+        return BRUCE_ERR_IO;
+    }
+    if (esp_hosted_bt_controller_init() != ESP_OK || esp_hosted_bt_controller_enable() != ESP_OK) {
+        ESP_LOGE(TAG, "coprocessor Bluetooth controller did not start");
+        hal_device_put(coprocessor);
+        bluetooth__unlock();
+        return BRUCE_ERR_IO;
+    }
+#endif
     error = nimble_port_init();
     if (error != ESP_OK) {
         ESP_LOGE(TAG, "NimBLE port init failed: %s", esp_err_to_name(error));

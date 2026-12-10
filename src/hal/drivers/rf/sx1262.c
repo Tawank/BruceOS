@@ -170,7 +170,7 @@ static bruce_result_t sx1262__start(const hal_device_t *device) {
     chip->image_min_mhz = chip->image_max_mhz = 0;
     chip->rx_khz = 0;
     bool ok = sx1262__standby(chip);
-    if (ok && config != NULL && config->tcxo_code != 0) {
+    if (ok && config != NULL && config->tcxo_delay_us != 0) {
         uint32_t delay = (uint32_t)(config->tcxo_delay_us * 64u / 1000u); /* In 15.625 us steps. */
         uint8_t tcxo[] = {config->tcxo_code, (uint8_t)(delay >> 16), (uint8_t)(delay >> 8), (uint8_t)delay};
         ok = sx1262__command(chip, SX1262_SET_DIO3_AS_TCXO, tcxo, sizeof(tcxo));

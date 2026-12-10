@@ -1,6 +1,7 @@
 #include "pwm_led.h"
 
 #include "sdkconfig.h"
+#include "soc/soc_caps.h"
 
 #include "hal/hal_gpio.h"
 #include "hal/hal_led.h"
@@ -24,8 +25,10 @@ static bruce_result_t pwm_led__probe(const hal_device_t *device) {
         .freq_hz = config->freq_hz,
 #if CONFIG_FREERTOS_USE_TICKLESS_IDLE
         .clk_cfg = LEDC_USE_RC_FAST_CLK,
-#else
+#elif SOC_LEDC_SUPPORT_APB_CLOCK
         .clk_cfg = LEDC_USE_APB_CLK,
+#else
+        .clk_cfg = LEDC_USE_PLL_DIV_CLK, /* The ESP32-P4's 80 MHz; its LEDC has no APB clock. */
 #endif
     };
     ledc_channel_config_t channel = {

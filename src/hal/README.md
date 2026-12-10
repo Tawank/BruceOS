@@ -98,7 +98,11 @@ Core's display (`src/core/display`) and puts them on its panel
 (`hal_display.h`): `lcd.c`'s `st7789_driver` and `ili9341_driver` through
 ESP-IDF's esp_lcd, on an SPI bus or, with pins `wr` and `d0`..`d7` and no
 bus, the 8-bit parallel i80 bus; `uc8253.c` for the T-Deck MAX's e-paper,
-which keeps a 1-bit frame and refreshes it from its own task. The panel
+which keeps a 1-bit frame and refreshes it from its own task; `mipi_dsi.c`
+for an ESP32-P4's MIPI-DSI video-mode panel (the T-Display-P4's HI8561 and
+RM69A10), which sends the board's init table over DBI and copies each
+rectangle into the DPI framebuffer with the PPA, turned for the rotation in
+hardware. The panel
 comes up on the first `hal_device_get()`, when Core's display starts, and
 its rails (CoreS3's backlight enable) after it. Core gives the driver its
 callbacks first (`hal_display_set_callbacks()`): a transfer finished, and
@@ -114,7 +118,14 @@ with `hal_led_set()` and fades it with `hal_led_fade()`. Most boards use
 flickers at full duty, a `max` below 255. A light that is only switched
 (Core2's AXP192 LDO2, a hog; CoreS3's AW9523 pin, a rail on the display)
 has no `backlight` and doesn't dim. `drivers/gpio/aw9523.c` and
-`drivers/pmic/axp192.c` (its supplies as GPIO-class pins) switch those.
+`drivers/pmic/axp192.c` (its supplies as GPIO-class pins) switch those. An
+AMOLED has no backlight either: its `backlight` is
+`mipi_dsi_brightness_driver` on the display (`.bus`), which sets the
+panel's brightness register.
+
+Supplies the ESP32-P4 makes itself, such as the MIPI D-PHY's 2.5 V, are
+`drivers/power/esp_ldo.c` devices, which switch an on-chip LDO on at probe
+and hold it.
 
 ## Battery
 
@@ -150,7 +161,11 @@ the keyboard layout in `src/modules/input`. `CONFIG_BRUCE_TOUCH_HAL` and
 processes use the board's first touch and keypad devices.
 
 Both drivers pulse their `reset` pin at probe and set the chip up on the
-first read, so boot doesn't wait for the chips to start. With an
+first read, so boot doesn't wait for the chips to start. `gt9895.c`
+finds its report address in the firmware's runtime info then, and reads
+reports as events, as Linux's goodix_berlin does: a finger stays down until
+a report says it lifted. `hi8561_touch.c`, the touch half of a display
+driver, is reset on that first read too, once the display is up. With an
 `interrupt` pin on the SoC, they go to the chip only after it was active
 (`hal_pin_irq_enable()`, `hal_pin_irq_take()`), while a finger is down or
 key events are left, and once a second in case one was missed. The
@@ -180,6 +195,15 @@ one process at a time hold a module, or several listen through Core's task.
 `capture` skips re-tuning when the chip already receives on that frequency,
 so back-to-back captures follow on without a gap. The T-Deck MAX's SX1262 is board.c's
 `lora`, with its TCXO and antenna switch settings in `sx1262_config_t`.
+
+On an ESP without a radio (the ESP32-P4), Wi-Fi and Bluetooth come from a
+coprocessor over ESP-Hosted: board.c's `coprocessor` device with
+`drivers/coprocessor/hosted.c`. Wi-Fi and Bluetooth hold it with
+`hal_device_get()`/`put()`: `start` resets the coprocessor and brings the
+link up, `stop` takes the link down and holds the coprocessor in reset
+through its `enable` pin, which may be any HAL pin (the T-Display-P4's C6
+EN is on the XL9535). Swapping the coprocessor or its wiring is a board.c
+change.
 
 ## Using a device
 

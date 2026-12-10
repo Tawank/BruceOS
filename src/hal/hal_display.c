@@ -51,3 +51,8 @@ void hal_display_freeze(const hal_device_t *device, bool frozen) {
     const hal_display_api_t *api = hal_display__api(device);
     if (api != NULL && api->freeze != NULL) api->freeze(device, frozen);
 }
+
+uint32_t hal_display_transfer_caps(const hal_device_t *device) {
+    const hal_display_api_t *api = hal_display__api(device);
+    return api != NULL ? api->transfer_caps : 0;
+}

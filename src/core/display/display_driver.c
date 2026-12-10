@@ -97,3 +97,5 @@ bruce_result_t display_driver__wait_shown(uint32_t timeout_ms) {
 }
 
 void display_driver__freeze(bool frozen) { hal_display_freeze(s_display, frozen); }
+
+uint32_t display_driver__transfer_caps(void) { return hal_display_transfer_caps(s_display); }

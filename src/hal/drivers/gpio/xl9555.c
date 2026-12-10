@@ -41,16 +41,18 @@ static bruce_result_t xl9555__probe(const hal_device_t *device) {
     if (chip == NULL) return BRUCE_ERR_NO_MEMORY;
     chip->mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
     chip->levels = config != NULL ? config->levels : 0;
+    uint16_t inputs = config != NULL ? config->inputs : 0;
     bruce_result_t result = hal_i2c_open(device, XL9555_SPEED_HZ, &chip->i2c);
-    /* Every pin powers up as an input, so all outputs means an earlier boot
-     * set it up and only the ESP restarted: keep what it drives (a modem or a
-     * sensor's firmware stays up); their drivers reset what they need to. */
+    /* Every pin powers up as an input, so outputs where the board has them
+     * mean an earlier boot set it up and only the ESP restarted: keep what it
+     * drives (a modem or a sensor's firmware stays up); their drivers reset
+     * what they need to. */
     uint16_t direction = 0xFFFF;
-    chip->kept = result == BRUCE_OK && xl9555__read(chip, XL9555_DIRECTION, &direction) && direction == 0 &&
-                 xl9555__read(chip, XL9555_OUTPUT, &chip->levels);
+    chip->kept = result == BRUCE_OK && inputs != 0xFFFF && xl9555__read(chip, XL9555_DIRECTION, &direction) &&
+                 direction == inputs && xl9555__read(chip, XL9555_OUTPUT, &chip->levels);
     bool ok = result == BRUCE_OK;
     if (ok && !chip->kept) {
-        ok = xl9555__write(chip, XL9555_OUTPUT, 0) && xl9555__write(chip, XL9555_DIRECTION, 0);
+        ok = xl9555__write(chip, XL9555_OUTPUT, 0) && xl9555__write(chip, XL9555_DIRECTION, inputs);
         if (ok) {
             vTaskDelay(pdMS_TO_TICKS(20));
             ok = xl9555__write(chip, XL9555_OUTPUT, chip->levels);

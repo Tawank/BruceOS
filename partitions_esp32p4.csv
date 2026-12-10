@@ -1,0 +1,10 @@
+# partitions.csv with a 4 MB app: RISC-V code is larger than Xtensa's, and
+# ESP32-P4 builds add ESP-Hosted for their Wi-Fi coprocessor, which takes
+# them past 3 MB. Core registers all flash after the final static partition
+# as the LittleFS partition at runtime.
+# Name,          Type,            SubType, Offset,    Size,     Flags
+bootloader,      bootloader,      primary,  N/A,      N/A,
+partition_table, partition_table, primary,  N/A,      N/A,
+nvs,             data,            nvs,      ,         24K,
+coredump,        data,            coredump, ,         64K,
+factory,         app,             factory,  ,         4096K,

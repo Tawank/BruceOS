@@ -7,7 +7,19 @@ dependencies:
   # gmf_audio/gmf_io and their own deps (esp_audio_codec, esp_codec_dev,
   # esp_asrc, ...) transitively via the component manager, same as any
   # other registry dependency below.
-  espressif/esp_audio_simple_player: ^1.1.0
+  espressif/esp_audio_simple_player:
+    version: ^1.1.0
+    matches:
+      # ESP32-P4 chips before v3.0 (the T-Display-P4 V1.0's v1.0): 1.1
+      # pulls esp_audio_codec 2.6+ and esp_audio_effects 1.4+, whose P4
+      # libraries need a v3.0 chip and refuse to build for older ones. 1.0
+      # (1.0.0~2) pins their last versions without that, codec ~2.5 and
+      # effects ~1.3. BRUCE_ESP32P4_PRE_V3 comes from the root CMakeLists.txt
+      # (Kconfig isn't read yet when this is resolved on a fresh build dir).
+      - if: "$BRUCE_ESP32P4_PRE_V3 == 1"
+        version: "~1.0.0"
+      # Everything else: the version above.
+      - if: "idf_version >= 5.2"
   espressif/esp_jpeg: ^1.3.1
   # Configured only by core_sdk/lvgl/lv_conf.h (see the root CMakeLists.txt).
   lvgl/lvgl: "9.2.2"
@@ -45,3 +57,15 @@ dependencies:
     version: ^1.6.0
     rules:
       - if: target in [esp32s2, esp32s3, esp32p4]
+  # Wi-Fi and Bluetooth on an ESP32-P4 come from its ESP32-C6 coprocessor
+  # over SDIO through ESP-Hosted (hal/drivers/coprocessor/hosted.c); IDF's own
+  # Wi-Fi remote layer maps esp_wifi_* onto it. LilyGO's fork, at the commit
+  # their T-Display-P4 factory firmware uses: it lets the host reset the C6
+  # through a callback, as its EN is on the XL9535. Don't add
+  # espressif/esp_wifi_remote: it requires the registry's esp_hosted, which
+  # then replaces this one.
+  espressif/esp_hosted:
+    git: https://github.com/Llgok/esp-hosted-mcu.git
+    version: e823b6035e1855d6b4cdfaa4ba4794eb55e0fa33
+    rules:
+      - if: target in [esp32p4]

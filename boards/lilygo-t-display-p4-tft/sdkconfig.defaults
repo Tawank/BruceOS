@@ -1,0 +1,99 @@
+# LilyGO T-Display-P4 V1.0, 4.05" TFT (ESP32-P4, 16MB flash, 32MB hex
+# PSRAM, an ESP32-C6 for Wi-Fi and Bluetooth). HI8561 TFT with touch on MIPI-DSI.
+#
+# Pins from LilyGO's lilygo_device_driver (src/device/t_display_p4/v1/
+# config.h). The devices are boards/lilygo-t-display-p4-tft/board.c and
+# boards/lilygo-t-display-p4-common/t_display_p4.h; settings shared by
+# every ESP32-P4 board (ESP-Hosted, console) are sdkconfig.defaults.esp32p4.
+CONFIG_IDF_TARGET="esp32p4"
+# HAL devices from boards/lilygo-t-display-p4-tft/board.c, whatever the build dir.
+CONFIG_BRUCE_BOARD_ID="lilygo-t-display-p4-tft"
+
+# ---- Chip, flash and memory ----
+
+# The V1.0 board's ESP32-P4 is chip revision v1.0. IDF 6.1 builds for v3.x
+# by default, and one image can't run on both: v1.x needs this, as
+# LilyGO's firmware (built on IDF 5.x, which defaulted to v0.1) had.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+# A 4 MB app partition: the build is over partitions.csv's 3 MB.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_esp32p4.csv"
+
+# As LilyGO's lilygobox-espidf: 16-line PSRAM at 200 MHz, code run from a
+# PSRAM copy so flash writes don't stall it, and a 256 KB L2 cache with
+# 128-byte lines. With PSRAM, sdkconfig.defaults.psram applies.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_CACHE_L2_CACHE_256KB=y
+CONFIG_CACHE_L2_CACHE_LINE_128B=y
+# Internal DMA memory kept for ESP-Hosted's SDIO buffers (LilyGO's value),
+# and its tasks' stacks in PSRAM.
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=131072
+CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=y
+
+# ---- Board buses ----
+
+# XL9535, BQ27220, touch on board.c's i2c0; the ES8311 on i2c1 ("codec").
+CONFIG_BRUCE_BOARD_I2C_ENABLED=y
+CONFIG_BRUCE_BOARD_I2C_HAL=y
+
+# ---- Display ----
+
+# HI8561, 540x1168 portrait, on MIPI-DSI: board.c's "display", lit by "backlight".
+CONFIG_BRUCE_DISPLAY_WIDTH=540
+CONFIG_BRUCE_DISPLAY_HEIGHT=1168
+CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=0
+
+# ---- Audio ----
+
+# ES8311 codec and NS4150B amplifier. GPIO 10 is the ESP's data out (the
+# codec's DSDIN); 11, its microphone data, is unused.
+CONFIG_BRUCE_AUDIO_BACKEND_I2S=y
+CONFIG_BRUCE_AUDIO_I2S_BCLK_GPIO=12
+CONFIG_BRUCE_AUDIO_I2S_DATA_GPIO=10
+CONFIG_BRUCE_AUDIO_I2S_LRCLK_GPIO=9
+CONFIG_BRUCE_AUDIO_I2S_MCLK_GPIO=13
+CONFIG_BRUCE_AUDIO_ES8311_CODEC=y
+
+# ---- Battery ----
+
+# BQ27220 fuel gauge, board.c's "battery"; the LGS4056H charger has no bus.
+CONFIG_BRUCE_BATTERY_ENABLED=y
+CONFIG_BRUCE_BATTERY_BACKEND_HAL=y
+
+# ---- Storage ----
+
+# SD card in SPI mode on board.c's spi3, "sd".
+CONFIG_BRUCE_SD_ENABLED=y
+CONFIG_BRUCE_SD_HAL=y
+
+# ---- Input ----
+
+# BOOT is Select; the touch screen does the rest.
+CONFIG_BRUCE_BUTTON_SELECT_ENABLED=y
+CONFIG_BRUCE_BUTTON_SELECT_GPIO=35
+# CONFIG_BRUCE_BUTTON_A_ENABLED is not set
+# CONFIG_BRUCE_BUTTON_B_ENABLED is not set
+# CONFIG_BRUCE_BUTTON_C_ENABLED is not set
+# CONFIG_BRUCE_KEYBOARD_ENABLED is not set
+
+# HI8561's touch, board.c's "touch".
+CONFIG_BRUCE_TOUCH_ENABLED=y
+CONFIG_BRUCE_TOUCH_HAL=y
+
+# ---- Radios ----
+
+# GPS: Quectel L76K on UART1 at its default 9600 baud. LilyGO names the
+# pins from the module's side: its TX (22) is the ESP's RX.
+CONFIG_BRUCE_GPS_ENABLED=y
+CONFIG_BRUCE_GPS_UART_PORT=1
+CONFIG_BRUCE_GPS_RX_GPIO=22
+CONFIG_BRUCE_GPS_TX_GPIO=23
+CONFIG_BRUCE_GPS_BAUD=9600
+
+# LoRa: board.c's "lora". No infrared or NRF24 on the board itself; left
+# at the Kconfig defaults.

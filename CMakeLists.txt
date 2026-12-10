@@ -36,6 +36,49 @@ endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
+# ESP32-P4 chips before v3.0 (CONFIG_ESP32P4_SELECTS_REV_LESS_V3, e.g. the
+# T-Display-P4 V1.0) need older Espressif audio libraries than the rest, as
+# picked in src/idf_component.yml. The component manager resolves
+# dependencies before Kconfig runs on a fresh build dir, so that choice is
+# made here from the config files and handed over as
+# BRUCE_ESP32P4_PRE_V3 (0/1). Those builds keep their own lock file: one
+# lock solved for the other versions would otherwise be reused as is.
+if(DEFINED SDKCONFIG)
+    set(BRUCE_SDKCONFIG_FILE "${SDKCONFIG}")
+else()
+    set(BRUCE_SDKCONFIG_FILE "${CMAKE_CURRENT_LIST_DIR}/sdkconfig")
+endif()
+if(EXISTS "${BRUCE_SDKCONFIG_FILE}")
+    set(BRUCE_CONFIG_FILES "${BRUCE_SDKCONFIG_FILE}")
+else()
+    set(BRUCE_CONFIG_FILES "")
+    foreach(defaults ${SDKCONFIG_DEFAULTS})
+        if(NOT IS_ABSOLUTE "${defaults}")
+            set(defaults "${CMAKE_CURRENT_LIST_DIR}/${defaults}")
+        endif()
+        list(APPEND BRUCE_CONFIG_FILES "${defaults}")
+    endforeach()
+endif()
+set(BRUCE_ESP32P4_PRE_V3 0)
+foreach(config_file ${BRUCE_CONFIG_FILES})
+    if(EXISTS "${config_file}")
+        # The last file to set it wins, as in Kconfig's defaults.
+        file(STRINGS "${config_file}" pre_v3 REGEX "^(# )?CONFIG_ESP32P4_SELECTS_REV_LESS_V3[= ]")
+        if(pre_v3)
+            list(GET pre_v3 -1 pre_v3)
+        endif()
+        if(pre_v3 MATCHES "=y$")
+            set(BRUCE_ESP32P4_PRE_V3 1)
+        elseif(pre_v3)
+            set(BRUCE_ESP32P4_PRE_V3 0)
+        endif()
+    endif()
+endforeach()
+set(ENV{BRUCE_ESP32P4_PRE_V3} "${BRUCE_ESP32P4_PRE_V3}")
+if(BRUCE_ESP32P4_PRE_V3)
+    idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_CURRENT_LIST_DIR}/dependencies.esp32p4-pre-v3.lock")
+endif()
+
 # LVGL reads only src/core_sdk/lvgl/lv_conf.h, never ESP-IDF's Kconfig, so
 # apps built against the same file get the same configuration.
 idf_build_set_property(COMPILE_OPTIONS "-I${CMAKE_CURRENT_LIST_DIR}/src/core_sdk/lvgl" APPEND)

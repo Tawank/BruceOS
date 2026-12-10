@@ -13,3 +13,8 @@ RAM-backed.
 BruceOS also skips `R_XTENSA_NONE` relocations, which ld can leave as
 padding in a shared object's `.rela.dyn` (seen in the LC3 codec library
 built by `tools/build_libs.py`).
+
+`esp_elf_relocate_internal()`'s final XIP commit is compiled only with
+`CONFIG_ELF_LOADER_BUS_ADDRESS_MIRROR`, like the rest of the XIP mode:
+RISC-V targets (ESP32-P4) have no `elf->ptext`, and
+`esp_elf_relocate_xip()` is `-ENOTSUP` there.

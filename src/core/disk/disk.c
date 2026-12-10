@@ -128,6 +128,13 @@ static bool disk__sd_mount_default(void) {
         .sck_gpio = bus->sck,
         .cs_gpio = cs,
     };
+    /* The card's own supply, on boards that switch it (none: no-op). */
+    if (hal_device_power(sd, true) != BRUCE_OK) return false;
+    if (!storage__sd_mount_spi(&config)) {
+        (void)hal_device_power(sd, false);
+        return false;
+    }
+    return true;
 #else
     const storage__sdspi_config_t config = {
         .host = (spi_host_device_t)CONFIG_BRUCE_SD_SPI_HOST,
@@ -136,8 +143,8 @@ static bool disk__sd_mount_default(void) {
         .sck_gpio = CONFIG_BRUCE_SD_PIN_SCK,
         .cs_gpio = CONFIG_BRUCE_SD_PIN_CS,
     };
-#endif
     return storage__sd_mount_spi(&config);
+#endif
 #endif
 }
 #endif
@@ -183,7 +190,11 @@ bruce_result_t disk__unmount(const char *name_or_mount_point) {
     if (name_or_mount_point == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
     if (!disk__caller_is_built_in()) return BRUCE_ERR_PERMISSION;
     if (strcmp(name_or_mount_point, "sd0") == 0 || strcmp(name_or_mount_point, "/sdcard") == 0) {
-        return storage__sd_unmount();
+        bruce_result_t result = storage__sd_unmount();
+#if CONFIG_BRUCE_SD_HAL
+        if (result == BRUCE_OK) (void)hal_device_power(hal_device_find("sd"), false);
+#endif
+        return result;
     }
     return storage__unmount_partition(name_or_mount_point);
 }

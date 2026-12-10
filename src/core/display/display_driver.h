@@ -24,3 +24,5 @@ void display_driver__frame_ready(void);
 void display_driver__full_refresh(void);
 bruce_result_t display_driver__wait_shown(uint32_t timeout_ms);
 void display_driver__freeze(bool frozen);
+/* Heap capabilities draw_bitmap()'s pixels may come from; 0: the default. */
+uint32_t display_driver__transfer_caps(void);

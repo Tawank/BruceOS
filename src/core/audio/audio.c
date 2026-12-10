@@ -33,6 +33,7 @@
 #if CONFIG_BRUCE_AUDIO_BACKEND_I2S
 #if CONFIG_BRUCE_AUDIO_ES8311_CODEC
 #include "core/device/board_i2c.h"
+#include "hal/hal_i2c.h"
 #endif
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
@@ -43,6 +44,7 @@
 #define AUDIO__I2S_MCLK_GPIO ((gpio_num_t)CONFIG_BRUCE_AUDIO_I2S_MCLK_GPIO)
 #elif CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER
 #include "driver/ledc.h"
+#include "soc/soc_caps.h"
 #define AUDIO__OUTPUT_GPIO CONFIG_BRUCE_AUDIO_BUZZER_GPIO
 #define AUDIO__LEDC_MODE LEDC_LOW_SPEED_MODE
 #define AUDIO__LEDC_TIMER LEDC_TIMER_1
@@ -141,14 +143,21 @@ static bruce_result_t audio__es8311_enable(void) {
         {0x32, 0xBF}, /* DAC volume: 0 dB. */
         {0x31, 0x00}, /* Unmute. */
     };
-    i2c_master_bus_handle_t bus = board_i2c__acquire();
-    i2c_device_config_t device_config = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = 0x18,
-        .scl_speed_hz = board_i2c__speed_hz(),
-    };
+    /* board.c's "codec", on whichever of its buses it sits; else 0x18 on the board I2C bus. */
+    const hal_device_t *codec = hal_device_find("codec");
     i2c_master_dev_handle_t dev = NULL;
-    if (bus == NULL || i2c_master_bus_add_device(bus, &device_config, &dev) != ESP_OK) {
+    if (codec != NULL) {
+        if (hal_i2c_open(codec, board_i2c__speed_hz(), &dev) != BRUCE_OK) dev = NULL;
+    } else {
+        i2c_master_bus_handle_t bus = board_i2c__acquire();
+        i2c_device_config_t device_config = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = 0x18,
+            .scl_speed_hz = board_i2c__speed_hz(),
+        };
+        if (bus == NULL || i2c_master_bus_add_device(bus, &device_config, &dev) != ESP_OK) dev = NULL;
+    }
+    if (dev == NULL) {
         ESP_LOGW(TAG, "es8311: board I2C bus unavailable");
         return BRUCE_ERR_NOT_INITIALIZED;
     }
@@ -156,7 +165,7 @@ static bruce_result_t audio__es8311_enable(void) {
     uint8_t id[2] = {0};
     esp_err_t error = i2c_master_transmit_receive(dev, &id_reg, 1, id, sizeof(id), 100);
     if (error != ESP_OK) {
-        ESP_LOGW(TAG, "es8311: no answer at 0x18 (%s)", esp_err_to_name(error));
+        ESP_LOGW(TAG, "es8311: no answer (%s)", esp_err_to_name(error));
     } else {
         ESP_LOGI(TAG, "es8311: chip id %02X%02X", id[0], id[1]);
     }
@@ -429,7 +438,11 @@ static bruce_result_t audio__play(const audio__tone_params_t *params) {
         .duty_resolution = resolution,
         .timer_num = AUDIO__LEDC_TIMER,
         .freq_hz = params->frequency_hz,
+#if SOC_LEDC_SUPPORT_APB_CLOCK
         .clk_cfg = LEDC_USE_APB_CLK,
+#else
+        .clk_cfg = LEDC_USE_PLL_DIV_CLK, /* The ESP32-P4's 80 MHz; its LEDC has no APB clock. */
+#endif
     };
     ledc_channel_config_t channel = {
         .gpio_num = AUDIO__OUTPUT_GPIO,

@@ -42,6 +42,10 @@ typedef struct {
     void (*full_refresh)(const hal_device_t *device);
     bruce_result_t (*wait_shown)(const hal_device_t *device, uint32_t timeout_ms);
     void (*freeze)(const hal_device_t *device, bool frozen);
+    /* Heap capabilities (MALLOC_CAP_*) draw's pixels may be allocated
+     * with; 0: internal DMA-capable RAM, which any panel takes. A driver
+     * that copies them itself, or whose DMA reaches PSRAM, names PSRAM. */
+    uint32_t transfer_caps;
 } hal_display_api_t;
 
 /* Each does nothing for a NULL or not-ready device (BRUCE_ERR_NOT_FOUND), or
@@ -56,3 +60,5 @@ void hal_display_frame_ready(const hal_device_t *device);
 void hal_display_full_refresh(const hal_device_t *device);
 bruce_result_t hal_display_wait_shown(const hal_device_t *device, uint32_t timeout_ms);
 void hal_display_freeze(const hal_device_t *device, bool frozen);
+/* The driver's transfer_caps; 0 for a NULL or not-ready device. */
+uint32_t hal_display_transfer_caps(const hal_device_t *device);

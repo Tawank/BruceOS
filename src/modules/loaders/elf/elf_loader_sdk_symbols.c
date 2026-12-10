@@ -206,14 +206,24 @@ extern double __adddf3(double left, double right);
 extern long long __divdi3(long long dividend, long long divisor);
 extern int *__errno(void);
 extern float __divsf3(float left, float right);
+/* With hardware single precision (RISC-V's F extension, the ESP32-P4) GCC
+ * does these inline, and that toolchain's libgcc and libc don't have them. */
+#if defined(__riscv_flen)
+#define ELF_SDK_SOFT_SINGLE_FLOAT 0
+#else
+#define ELF_SDK_SOFT_SINGLE_FLOAT 1
+#endif
+#if ELF_SDK_SOFT_SINGLE_FLOAT
 extern float __addsf3(float left, float right);
 extern float __subsf3(float left, float right);
 extern float __mulsf3(float left, float right);
 extern float __floatsisf(int value);
 extern int __fixsfsi(float value);
-extern unsigned int __fixunssfsi(float value);
 extern int __gesf2(float left, float right);
 extern int __ltsf2(float left, float right);
+extern float __ieee754_sqrtf(float value);
+#endif
+extern unsigned int __fixunssfsi(float value);
 extern long long __fixdfdi(double value);
 extern double __floatsidf(int value);
 extern float __floatdisf(long long value);
@@ -240,7 +250,6 @@ extern double __muldf3(double left, double right);
 extern double __subdf3(double left, double right);
 extern float __truncdfsf2(double value);
 extern unsigned long long __udivdi3(unsigned long long dividend, unsigned long long divisor);
-extern float __ieee754_sqrtf(float value);
 /* This build's own <ctype.h> (see the isalpha/isdigit/etc. block below)
  * uses picolibc's "small" ctype variant, where is*()/toupper()/tolower()
  * are real out-of-line functions and the header never declares this raw
@@ -2144,7 +2153,9 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(bsearch),
     ESP_ELFSYM_EXPORT(qsort),
     ESP_ELFSYM_EXPORT(__errno),
+#if ELF_SDK_SOFT_SINGLE_FLOAT
     ESP_ELFSYM_EXPORT(__ieee754_sqrtf),
+#endif
 
     /* Argument parser */
     ESP_ELFSYM_EXPORT(ap_new_parser),
@@ -2928,14 +2939,16 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(__adddf3),
     ESP_ELFSYM_EXPORT(__divdi3),
     ESP_ELFSYM_EXPORT(__divsf3),
+#if ELF_SDK_SOFT_SINGLE_FLOAT
     ESP_ELFSYM_EXPORT(__addsf3),
     ESP_ELFSYM_EXPORT(__subsf3),
     ESP_ELFSYM_EXPORT(__mulsf3),
     ESP_ELFSYM_EXPORT(__floatsisf),
     ESP_ELFSYM_EXPORT(__fixsfsi),
-    ESP_ELFSYM_EXPORT(__fixunssfsi),
     ESP_ELFSYM_EXPORT(__gesf2),
     ESP_ELFSYM_EXPORT(__ltsf2),
+#endif
+    ESP_ELFSYM_EXPORT(__fixunssfsi),
     ESP_ELFSYM_EXPORT(__fixdfdi),
     ESP_ELFSYM_EXPORT(__floatsidf),
     ESP_ELFSYM_EXPORT(__floatdisf),

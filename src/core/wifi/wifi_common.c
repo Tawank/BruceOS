@@ -20,6 +20,7 @@
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hal/hal.h"
 #include "lwip/inet.h"
 #include "nvs_flash.h"
 
@@ -196,10 +197,18 @@ bruce_result_t wifi__init(void) {
         xSemaphoreGive(s_wifi_mutex);
         return BRUCE_ERR_NO_MEMORY;
     }
+    /* On an ESP without Wi-Fi, esp_wifi_* reach the coprocessor's
+     * (hal/drivers/coprocessor/hosted.h); held until wifi__disconnect(). */
+    const hal_device_t *coprocessor = hal_device_find("coprocessor");
+    if (coprocessor != NULL && hal_device_get(coprocessor) != BRUCE_OK) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_IO;
+    }
     wifi_init_config_t init_config = WIFI_INIT_CONFIG_DEFAULT();
     err = esp_wifi_init(&init_config);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "could not initialize Wi-Fi: %s", esp_err_to_name(err));
+        hal_device_put(coprocessor);
         xSemaphoreGive(s_wifi_mutex);
         return BRUCE_ERR_IO;
     }
@@ -238,6 +247,7 @@ bruce_result_t wifi__disconnect(void) {
         s_started = false;
     }
     esp_err_t deinit_err = esp_wifi_deinit();
+    hal_device_put(hal_device_find("coprocessor"));
     if (s_sta_netif != NULL) {
         esp_netif_destroy_default_wifi(s_sta_netif);
         s_sta_netif = NULL;
