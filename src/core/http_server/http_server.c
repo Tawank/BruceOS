@@ -12,6 +12,7 @@
 #include "core/process/process.h"
 
 #include "esp_http_server.h"
+#include "lwip/sockets.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -114,10 +115,28 @@ static const char *http_server__reason_phrase(int status_code) {
         case 403: return "Forbidden";
         case 404: return "Not Found";
         case 409: return "Conflict";
+        case 410: return "Gone";
+        case 413: return "Payload Too Large";
         case 500: return "Internal Server Error";
         case 503: return "Service Unavailable";
         default: return "Status";
     }
+}
+
+/* Each connection without Nagle: the server sends a reply's headers and body
+ * in two writes, and Nagle held the body until the client acknowledged the
+ * headers, which clients delay by ~40 ms. Measured as ~46 ms on every reply
+ * of a screen share's frames, a third of each frame's time. */
+static esp_err_t http_server__open_socket(httpd_handle_t server, int socket) {
+    (void)server;
+    int on = 1;
+    int set = setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+    int now = -1;
+    socklen_t size = sizeof(now);
+    int got = getsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &now, &size);
+    /* TEMPORARY: confirms the option took, while tuning screen sharing. */
+    ESP_LOGW(TAG, "socket %d: TCP_NODELAY set %d, reads %d (%d)", socket, set, now, got);
+    return ESP_OK;
 }
 
 static httpd_method_t http_server__method(bruce_http_server_method_t method) {
@@ -558,6 +577,7 @@ bruce_result_t http_server__start(const bruce_http_server_options_t *options) {
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = port;
+    config.open_fn = http_server__open_socket;
     config.max_uri_handlers = BRUCE_HTTP_SERVER_MAX_ROUTES;
     config.max_open_sockets = HTTP_SERVER__WORKER_COUNT + HTTP_SERVER__WORKER_QUEUE_LENGTH + 2u;
     config.lru_purge_enable = true;

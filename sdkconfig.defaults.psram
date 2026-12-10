@@ -24,3 +24,11 @@ CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
 
 # memory__malloc() and friends always use PSRAM; see BRUCE_MEMORY_FORCE_PSRAM.
 CONFIG_BRUCE_MEMORY_FORCE_PSRAM=y
+
+# JPEG decoding (esp_jpeg) from its own TJpgDec, built for 32-bit cores,
+# rather than the ROM copy. Not its table mode: that rebuilds 64 KB of
+# tables in PSRAM for every image, which made screen sharing's small frames
+# (webui_share.c) decode slower, not faster. Only RGB565 output is used.
+CONFIG_JD_USE_ROM=n
+CONFIG_JD_FORMAT_RGB565=y
+CONFIG_JD_FASTDECODE_32BIT=y

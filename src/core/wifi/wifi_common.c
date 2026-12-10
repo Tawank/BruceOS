@@ -107,6 +107,30 @@ static void wifi__event_handler(void *arg, esp_event_base_t event_base, int32_t 
     xSemaphoreGive(s_wifi_mutex);
 }
 
+/* wifi__hold_awake() holders: while any, the radio doesn't sleep between
+ * beacons (ESP-IDF's default modem sleep, which delays each packet up to a
+ * beacon interval: ~55 ms more per request measured in screen sharing). */
+static int s_awake_holders;
+
+static void wifi__apply_power_save_locked(void) {
+    if (!s_started) return;
+    esp_err_t err = esp_wifi_set_ps(s_awake_holders > 0 ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+    /* Refused while Bluetooth shares the radio: it needs modem sleep. */
+    if (err != ESP_OK) ESP_LOGW(TAG, "could not set Wi-Fi power save: %s", esp_err_to_name(err));
+}
+
+bruce_result_t wifi__hold_awake(bool awake) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_WIFI);
+    if (permission != BRUCE_OK) return permission;
+    if (s_wifi_mutex == NULL) return BRUCE_ERR_NOT_INITIALIZED;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    if (awake) s_awake_holders++;
+    else if (s_awake_holders > 0) s_awake_holders--;
+    wifi__apply_power_save_locked();
+    xSemaphoreGive(s_wifi_mutex);
+    return BRUCE_OK;
+}
+
 static bool wifi__start_locked(wifi_mode_t mode) {
     esp_err_t err = esp_wifi_set_mode(mode);
     if (err != ESP_OK) {
@@ -120,6 +144,7 @@ static bool wifi__start_locked(wifi_mode_t mode) {
             return false;
         }
         s_started = true;
+        wifi__apply_power_save_locked();
     }
     return true;
 }

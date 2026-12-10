@@ -168,6 +168,21 @@ static bruce_result_t image__jpeg_resample_to_fit(
     return BRUCE_OK;
 }
 
+/* esp_jpeg sizes the decoder's work area (3100 bytes) for TJpgDec's basic
+ * mode only; the 32-bit mode (sdkconfig.defaults.psram) keeps its MCU and
+ * quantisation tables at twice the width and fails a 4:2:0 image with
+ * JDR_MEM1. So the decoder gets this much, from internal RAM if it can. */
+#define IMAGE__JPEG_WORK_SIZE 6144u
+
+static void *image__jpeg_work_area(esp_jpeg_image_cfg_t *config) {
+    void *area = heap_caps_malloc(IMAGE__JPEG_WORK_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (area == NULL) area = heap_caps_malloc(IMAGE__JPEG_WORK_SIZE, MALLOC_CAP_8BIT);
+    if (area == NULL) return NULL; /* esp_jpeg then tries its own. */
+    config->advanced.working_buffer = area;
+    config->advanced.working_buffer_size = IMAGE__JPEG_WORK_SIZE;
+    return area;
+}
+
 static bruce_result_t image__decode_jpeg_baseline(
     const uint8_t *data, size_t size, const bruce_image_draw_options_t *options, image_bitmap_t *bitmap
 ) {
@@ -199,7 +214,9 @@ static bruce_result_t image__decode_jpeg_baseline(
     if (pixels == NULL) return BRUCE_ERR_NO_MEMORY;
     config.outbuf = (uint8_t *)pixels;
     config.outbuf_size = output_size;
+    void *area = image__jpeg_work_area(&config);
     esp_err_t error = esp_jpeg_decode(&config, &output);
+    heap_caps_free(area);
     if (error != ESP_OK) {
         memory__free(pixels);
         return error == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
@@ -452,7 +469,9 @@ bruce_result_t image__decode_jpeg_into(
     }
     config.outbuf = (uint8_t *)pixels;
     config.outbuf_size = (uint32_t)((size_t)max_width * max_height * sizeof(uint16_t));
+    void *area = image__jpeg_work_area(&config);
     esp_err_t error = esp_jpeg_decode(&config, &output);
+    heap_caps_free(area);
     if (error != ESP_OK) return error == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
     *out_width = output.width;
     *out_height = output.height;

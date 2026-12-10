@@ -111,6 +111,20 @@ int wifi__scan_poll(wifi__network_t *networks, size_t capacity, uint32_t timeout
  */
 bruce_result_t wifi__scan_cancel(void);
 
+/**
+ * @brief Keeps the Wi-Fi radio awake (no modem sleep) while held.
+ *
+ * By default the radio sleeps between the access point's beacons, which
+ * delays each packet by up to a beacon interval (~100 ms). For an app that
+ * exchanges data continuously (screen sharing, streaming), at the cost of
+ * power. Counted: each true needs a false; not released when a process ends.
+ * Bluetooth sharing the radio may refuse it (then logged, still BRUCE_OK).
+ *
+ * @param awake true to take a hold, false to give one back.
+ * @permission wifi
+ */
+bruce_result_t wifi__hold_awake(bool awake);
+
 /** @brief Whether Wi-Fi is currently connected to a network. Returns false when unavailable or denied. */
 bool wifi__is_connected(void);
 

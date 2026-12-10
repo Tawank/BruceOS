@@ -85,7 +85,7 @@ static const lcd_init_cmd_t display_init[] = {
     {0xC0, 1, {0x0C}}, /* LCMCTRL */
 };
 static const lcd_config_t display_config = {
-    .pclk_hz = 40000000,
+    .pclk_hz = 80000000, /* As the legacy TFT_eSPI SPI_FREQUENCY: a frame goes in half the time. */
     .gap = {{35, 0}, {0, 35}, {35, 0}, {0, 35}},
     .bgr = true,
     .init = display_init,

@@ -1445,6 +1445,38 @@ bruce_result_t display__present(void) {
     return result;
 }
 
+bruce_result_t display__present_rect(int16_t x, int16_t y, int16_t width, int16_t height) {
+    bruce_process_id_t caller = process__current_id();
+    display__lock();
+    display__process_context_t *context = display__find_context_locked(caller);
+    bool buffered = s_initialized && s_buffered_rendering && context != NULL && context->frame_active &&
+                    !context->frame_noop && context->frame_generation == context->viewport_generation;
+    if (!buffered) {
+        display__unlock();
+        return display__present(); /* Its own checks and errors; direct mode has nothing retained. */
+    }
+    /* Viewport coordinates, clipped to it, into screen ones. */
+    bruce_display_rect_t viewport = context->viewport;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = (int)x + width, y1 = (int)y + height;
+    if (x1 > viewport.width) x1 = viewport.width;
+    if (y1 > viewport.height) y1 = viewport.height;
+    bruce_result_t result = BRUCE_OK;
+    if (x1 > x0 && y1 > y0) {
+        bruce_display_rect_t rect = {
+            .x = (int16_t)(viewport.x + x0),
+            .y = (int16_t)(viewport.y + y0),
+            .width = (int16_t)(x1 - x0),
+            .height = (int16_t)(y1 - y0),
+        };
+        bool fullscreen = rect.x == 0 && rect.y == 0 && rect.width == s_fb_width && rect.height == s_fb_height;
+        result = display__transfer_locked(rect, fullscreen);
+    }
+    display__finish_frame_locked(context);
+    display__unlock();
+    return result;
+}
+
 bool display_internal__frame_pixels(bruce_display_color_t **out_origin, int *out_stride) {
     bruce_process_id_t caller = process__current_id();
     display__lock();

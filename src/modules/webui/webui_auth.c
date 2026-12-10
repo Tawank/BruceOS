@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "esp_random.h"
+#include "freertos/FreeRTOS.h"
 
 #include "core_sdk/app_config.h"
 #include "core_sdk/memory.h"
@@ -42,14 +43,48 @@ static bool webui__cookie_token(bruce_http_server_request_t *request, char *toke
     return found;
 }
 
-/* Reads the "sessions" string array from /config/webui.conf into a fixed
- * WEBUI_MAX_SESSIONS x (WEBUI_SESSION_TOKEN_LEN + 1) buffer. */
+/* The "sessions" array of /config/webui.conf, kept in memory once read:
+ * every request checks its session, and reading the file each time took
+ * ~16 ms (a screen share's frame waited on it). Logins and logouts write
+ * the file and this together. HTTP workers read it at once, so a lock. */
+static char s_sessions[WEBUI_MAX_SESSIONS][WEBUI_SESSION_TOKEN_LEN + 1u];
+static size_t s_session_count;
+static bool s_sessions_loaded;
+static portMUX_TYPE s_sessions_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static void webui__cache_sessions(char sessions[][WEBUI_SESSION_TOKEN_LEN + 1u], size_t count) {
+    taskENTER_CRITICAL(&s_sessions_lock);
+    memcpy(s_sessions, sessions, sizeof(s_sessions[0]) * count);
+    s_session_count = count;
+    s_sessions_loaded = true;
+    taskEXIT_CRITICAL(&s_sessions_lock);
+}
+
+/* The session list into a fixed WEBUI_MAX_SESSIONS x (WEBUI_SESSION_TOKEN_LEN + 1) buffer. */
 static size_t webui__load_sessions(char sessions[][WEBUI_SESSION_TOKEN_LEN + 1u]) {
+    taskENTER_CRITICAL(&s_sessions_lock);
+    bool loaded = s_sessions_loaded;
+    size_t count = s_session_count;
+    if (loaded) memcpy(sessions, s_sessions, sizeof(s_sessions[0]) * count);
+    taskEXIT_CRITICAL(&s_sessions_lock);
+    if (loaded) return count;
     char *slots[WEBUI_MAX_SESSIONS];
     for (size_t i = 0; i < WEBUI_MAX_SESSIONS; ++i) slots[i] = sessions[i];
-    return app_config__get_string_array(
+    count = app_config__get_string_array(
         WEBUI_CONFIG_APP_NAME, "sessions", slots, WEBUI_SESSION_TOKEN_LEN + 1u, WEBUI_MAX_SESSIONS
     );
+    webui__cache_sessions(sessions, count);
+    return count;
+}
+
+/* Writes the list to the file and, once that worked, to memory. */
+static bruce_result_t webui__save_sessions(const char *const *values, size_t count) {
+    bruce_result_t result = app_config__set_string_array(WEBUI_CONFIG_APP_NAME, "sessions", values, count);
+    if (result != BRUCE_OK) return result;
+    char sessions[WEBUI_MAX_SESSIONS][WEBUI_SESSION_TOKEN_LEN + 1u];
+    for (size_t i = 0; i < count; ++i) snprintf(sessions[i], sizeof(sessions[i]), "%s", values[i]);
+    webui__cache_sessions(sessions, count);
+    return BRUCE_OK;
 }
 
 static bool webui__is_valid_session(const char *token) {
@@ -78,7 +113,7 @@ static bruce_result_t webui__create_session(char *out_token, size_t capacity) {
     size_t new_count = 0;
     for (size_t i = start; i < count; ++i) values[new_count++] = sessions[i];
     values[new_count++] = out_token;
-    return app_config__set_string_array(WEBUI_CONFIG_APP_NAME, "sessions", values, new_count);
+    return webui__save_sessions(values, new_count);
 }
 
 static void webui__remove_session(const char *token) {
@@ -94,7 +129,7 @@ static void webui__remove_session(const char *token) {
         }
         values[new_count++] = sessions[i];
     }
-    if (removed) (void)app_config__set_string_array(WEBUI_CONFIG_APP_NAME, "sessions", values, new_count);
+    if (removed) (void)webui__save_sessions(values, new_count);
 }
 
 bool webui__authenticated(bruce_http_server_request_t *request) {

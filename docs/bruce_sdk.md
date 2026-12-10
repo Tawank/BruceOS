@@ -292,6 +292,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `udp__send_to` (udp.h)
 - `udp__receive_from` (udp.h)
 - `udp__close` (udp.h)
+- `wifi__hold_awake` (wifi.h)
 
 ## Header Reference
 
@@ -10019,6 +10020,34 @@ Present an active frame and wait until its LCD transfer completes.
 
 Direct mode has no retained frame to transfer, but still completes the
 lease and draws an active notification over the caller's viewport.
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## display__present_rect()
+
+```c
+bruce_result_t display__present_rect(int16_t x, int16_t y, int16_t width, int16_t height);
+```
+
+Present an active frame, sending only part of the viewport to the panel.
+
+For a caller that redrew only that part: the rest of the panel keeps what
+it showed. Full-width rectangles transfer fastest (their rows are one
+block of the framebuffer). Direct mode behaves as display__present().
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `x` | `int16_t` | Left edge, in viewport pixels. |
+| `y` | `int16_t` | Top edge, in viewport pixels. |
+| `width` | `int16_t` | Width; clipped to the viewport. |
+| `height` | `int16_t` | Height; clipped to the viewport. |
 
 ### Returns
 
@@ -21178,6 +21207,37 @@ Best-effort and safe to call with no scan in flight.
 ### Returns
 
 `bruce_result_t`
+
+
+---
+
+## wifi__hold_awake()
+
+```c
+bruce_result_t wifi__hold_awake(bool awake);
+```
+
+Keeps the Wi-Fi radio awake (no modem sleep) while held.
+
+By default the radio sleeps between the access point's beacons, which
+delays each packet by up to a beacon interval (~100 ms). For an app that
+exchanges data continuously (screen sharing, streaming), at the cost of
+power. Counted: each true needs a false; not released when a process ends.
+Bluetooth sharing the radio may refuse it (then logged, still BRUCE_OK).
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `awake` | `bool` | true to take a hold, false to give one back. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `wifi`
 
 
 ---

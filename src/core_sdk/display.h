@@ -608,6 +608,20 @@ bruce_result_t display__begin_frame(void);
  */
 bruce_result_t display__present(void);
 
+/**
+ * @brief Present an active frame, sending only part of the viewport to the panel.
+ *
+ * For a caller that redrew only that part: the rest of the panel keeps what
+ * it showed. Full-width rectangles transfer fastest (their rows are one
+ * block of the framebuffer). Direct mode behaves as display__present().
+ *
+ * @param x Left edge, in viewport pixels.
+ * @param y Top edge, in viewport pixels.
+ * @param width Width; clipped to the viewport.
+ * @param height Height; clipped to the viewport.
+ */
+bruce_result_t display__present_rect(int16_t x, int16_t y, int16_t width, int16_t height);
+
 /** @brief True when the caller's visible viewport moved or reappeared since its last frame. */
 bool display__viewport_changed(void);
 

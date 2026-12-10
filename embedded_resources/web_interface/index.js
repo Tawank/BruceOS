@@ -620,8 +620,22 @@ async function autoReloadScreen() {
 // JPEG frames; the device shows them full screen. The next frame goes once
 // the device has answered the last, so the link sets the pace (and no timer
 // is needed, which browsers slow down in a background tab).
-const SHARE_QUALITY = 0.6;
+// Only what changed is sent, as JPEG parts in 16x16 tiles (a JPEG's blocks).
+// The device's decoding takes ~6 ms per KB (measured: 8 KB ~48 ms, 13 KB
+// ~78 ms), so a small change goes at a high quality and a big one (video) at
+// a lower one; once the screen holds still it is sent whole and sharp.
+const SHARE_TILE = 16;
+const SHARE_SHARPEN_MS = 300; // still this long: the whole screen at SHARE_SHARP_QUALITY
+const SHARE_SHARP_QUALITY = 0.9;
+function shareQuality(changed) {
+  if (changed <= 0.1) return 0.85;
+  if (changed <= 0.3) return 0.7;
+  if (changed <= 0.6) return 0.55;
+  return 0.45;
+}
 const SHARE_MAX_FAILURES = 5;
+const SHARE_KEEPALIVE_MS = 2000; // an unchanged screen is still sent this often; the device closes after 5 s without frames
+const SHARE_IDLE_MS = 30; // the wait when there is nothing new to send
 const btnShare = $("#screen-share");
 const SHARE = {
   running: false,
@@ -631,7 +645,86 @@ const SHARE = {
   canvas: document.createElement("canvas"),
   width: 0,
   height: 0,
+  last: null, // the pixels last sent, to skip a frame where nothing changed
+  lastSentAt: 0,
+  lastChangeAt: 0,
+  sharp: false, // the whole screen went out at SHARE_SHARP_QUALITY since it last changed
+  sent: 0, // frames the device took in the current second
 };
+
+function shareSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Where the browser's time goes, summed and logged to the console as
+// averages every 2 s (the device logs its side the same way).
+const SHARE_STATS_MS = 2000;
+function shareNewStats() {
+  return {
+    since: performance.now(),
+    prepared: 0, // pictures grabbed and scaled
+    grab: 0,
+    scale: 0,
+    readback: 0,
+    compare: 0,
+    same: 0, // unchanged, not sent
+    encoded: 0,
+    encode: 0,
+    parts: 0,
+    bytes: 0,
+    requests: 0,
+    request: 0, // POST until the reply's text
+    waits: 0,
+    wait: 0, // for the previous request before sending
+    sends: 0,
+    gap: 0, // between one send and the next
+    // The browser's own timing of each request (Resource Timing):
+    timed: 0,
+    queued: 0, // before the request went out (connection, queueing)
+    connects: 0, // requests that opened a new connection
+    connect: 0,
+    firstByte: 0, // request sent until the reply's first byte
+    download: 0, // the rest of the reply
+    lastSend: 0,
+  };
+}
+let SHARE_STATS = shareNewStats();
+
+function shareLogStats() {
+  const s = SHARE_STATS;
+  const avg = (sum, count) => (count ? (sum / count).toFixed(1) : "0.0");
+  const seconds = (performance.now() - s.since) / 1000;
+  console.log(
+    `screen share: ${(s.requests / seconds).toFixed(1)} fps sent | per picture: ` +
+      `grab ${avg(s.grab, s.prepared)}, scale ${avg(s.scale, s.prepared)}, ` +
+      `readback ${avg(s.readback, s.prepared)}, compare ${avg(s.compare, s.prepared)}, ` +
+      `encode ${avg(s.encode, s.encoded)} ms, ${avg(s.parts, s.encoded)} parts, ` +
+      `${avg(s.bytes / 1024, s.encoded)} KB (${s.same} unchanged) | ` +
+      `request ${avg(s.request, s.requests)} ms (queued ${avg(s.queued, s.timed)}, ` +
+      `new connection ${s.connects}x ${avg(s.connect, s.connects)}, first byte ${avg(s.firstByte, s.timed)}, ` +
+      `download ${avg(s.download, s.timed)}), waiting for the previous ${avg(s.wait, s.waits)} ms, ` +
+      `sent every ${avg(s.gap, s.sends)} ms`,
+  );
+  SHARE_STATS = shareNewStats();
+}
+
+// Frames the device took per second, on the button; the timings to the console.
+let SHARE_FPS_TIMER = null;
+let SHARE_STATS_TIMER = null;
+function shareShowFps(running) {
+  clearInterval(SHARE_FPS_TIMER);
+  clearInterval(SHARE_STATS_TIMER);
+  SHARE_FPS_TIMER = SHARE_STATS_TIMER = null;
+  btnShare.textContent = running ? "Stop Share" : "Screen Share";
+  if (!running) return;
+  SHARE.sent = 0;
+  SHARE_STATS = shareNewStats();
+  SHARE_FPS_TIMER = setInterval(() => {
+    btnShare.textContent = `Stop Share · ${SHARE.sent} fps`;
+    SHARE.sent = 0;
+  }, 1000);
+  SHARE_STATS_TIMER = setInterval(shareLogStats, SHARE_STATS_MS);
+}
 
 function shareUrl(path) {
   return (IS_DEV ? "/bruce" : "") + path;
@@ -641,7 +734,7 @@ async function sharePost(path, body) {
   const options = { method: "POST", cache: "no-store" };
   if (body) {
     options.body = body;
-    options.headers = { "Content-Type": "image/jpeg" };
+    options.headers = { "Content-Type": "application/octet-stream" };
   }
   const response = await fetch(shareUrl(path), options);
   if (response.status === 401) {
@@ -693,8 +786,10 @@ async function startScreenShare() {
   }
   let stream;
   try {
+    // The capture's own rate caps the share: ask for more than the device
+    // shows (around 20 fps), so the device is the limit, not the capture.
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 15 },
+      video: { frameRate: { ideal: 30, max: 30 } },
       audio: false,
     });
   } catch (error) {
@@ -725,8 +820,12 @@ async function startScreenShare() {
   SHARE.running = true;
   // The browser's own "Stop sharing" button ends the track.
   track.addEventListener("ended", () => stopScreenShare(true));
+  SHARE.last = null;
+  SHARE.lastSentAt = 0;
+  SHARE.lastChangeAt = 0;
+  SHARE.sharp = false;
   btnShare.classList.add("active");
-  btnShare.textContent = "Stop Share";
+  shareShowFps(true);
   shareLoop();
 }
 
@@ -737,7 +836,7 @@ async function stopScreenShare(tellDevice) {
   if (SHARE.video) SHARE.video.srcObject = null;
   SHARE.stream = SHARE.capture = SHARE.video = null;
   btnShare.classList.remove("active");
-  btnShare.textContent = "Screen Share";
+  shareShowFps(false);
   if (!tellDevice) return;
   try {
     await sharePost("/screenshare/stop");
@@ -746,19 +845,25 @@ async function stopScreenShare(tellDevice) {
   }
 }
 
-// The current picture, letterboxed into the device's size, as a JPEG blob.
+// The current picture, letterboxed into the device's size, as a frame for
+// the device: "BSP1", then each changed part as x, y, w, h (uint16) and a
+// JPEG's length (uint32), little-endian, then the JPEG. "same" when nothing
+// needs sending, null when there is no picture yet.
 async function shareFrame() {
   const { width, height, canvas } = SHARE;
   if (!width || !height) return null;
+  const stats = SHARE_STATS;
+  const t0 = performance.now();
   let source = null;
   if (SHARE.capture) source = await SHARE.capture.grabFrame();
   else if (SHARE.video && SHARE.video.videoWidth) source = SHARE.video;
   if (!source) return null;
+  const t1 = performance.now();
   const sourceWidth = source.videoWidth || source.width;
   const sourceHeight = source.videoHeight || source.height;
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, width, height);
   const scale = Math.min(width / sourceWidth, height / sourceHeight);
@@ -766,38 +871,202 @@ async function shareFrame() {
   const h = Math.round(sourceHeight * scale);
   ctx.drawImage(source, Math.floor((width - w) / 2), Math.floor((height - h) / 2), w, h);
   if (source.close) source.close();
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", SHARE_QUALITY));
+  const t2 = performance.now();
+  const pixels = new Uint32Array(ctx.getImageData(0, 0, width, height).data.buffer);
+  const t3 = performance.now();
+  const now = performance.now();
+  const last = SHARE.last && SHARE.last.length === pixels.length ? SHARE.last : null;
+  const parts = last ? shareChangedParts(pixels, last, width, height) : [{ x: 0, y: 0, w: width, h: height }];
+  const t4 = performance.now();
+  stats.prepared++;
+  stats.grab += t1 - t0;
+  stats.scale += t2 - t1;
+  stats.readback += t3 - t2;
+  stats.compare += t4 - t3;
+  let quality;
+  if (parts.length) {
+    SHARE.lastChangeAt = now;
+    SHARE.sharp = false;
+    const changed = parts.reduce((sum, p) => sum + p.w * p.h, 0) / (width * height);
+    quality = shareQuality(changed);
+  } else if (!SHARE.sharp && now - SHARE.lastChangeAt >= SHARE_SHARPEN_MS) {
+    // Still: the whole screen once more, sharp.
+    parts.push({ x: 0, y: 0, w: width, h: height });
+    quality = SHARE_SHARP_QUALITY;
+    SHARE.sharp = true;
+  } else if (now - SHARE.lastSentAt < SHARE_KEEPALIVE_MS) {
+    stats.same++;
+    return "same";
+  }
+  SHARE.last = pixels;
+  const frame = await shareEncodeParts(canvas, parts, quality);
+  stats.encoded++;
+  stats.encode += performance.now() - t4;
+  stats.parts += parts.length;
+  stats.bytes += frame.size;
+  return frame;
 }
 
-async function shareLoop() {
-  let failures = 0;
-  while (SHARE.running) {
-    try {
-      const blob = await shareFrame();
-      if (!SHARE.running) break;
-      if (!blob) {
-        await new Promise((resolve) => requestAnimationFrame(resolve));
+// The changed 16x16 tiles, as rectangles: each tile row's changed span, and
+// rows below merged into it while that stays close to the area changed.
+function shareChangedParts(pixels, last, width, height) {
+  const columns = Math.ceil(width / SHARE_TILE);
+  const rows = Math.ceil(height / SHARE_TILE);
+  const bands = [];
+  for (let ty = 0; ty < rows; ty++) {
+    let first = -1;
+    let lastColumn = -1;
+    const y0 = ty * SHARE_TILE;
+    const y1 = Math.min(y0 + SHARE_TILE, height);
+    for (let tx = 0; tx < columns; tx++) {
+      const x0 = tx * SHARE_TILE;
+      const x1 = Math.min(x0 + SHARE_TILE, width);
+      let changed = false;
+      for (let y = y0; y < y1 && !changed; y++) {
+        for (let i = y * width + x0, end = y * width + x1; i < end; i++) {
+          if (pixels[i] !== last[i]) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (!changed) continue;
+      if (first < 0) first = tx;
+      lastColumn = tx;
+    }
+    if (first < 0) continue;
+    const x = first * SHARE_TILE;
+    bands.push({ x, y: y0, w: Math.min((lastColumn + 1) * SHARE_TILE, width) - x, h: y1 - y0, area: 0 });
+  }
+  const parts = [];
+  for (const band of bands) {
+    band.area = band.w * band.h;
+    const above = parts[parts.length - 1];
+    if (above && above.y + above.h === band.y) {
+      const x = Math.min(above.x, band.x);
+      const w = Math.max(above.x + above.w, band.x + band.w) - x;
+      const merged = w * (above.h + band.h);
+      if (merged <= 1.5 * (above.area + band.area)) {
+        above.x = x;
+        above.w = w;
+        above.h += band.h;
+        above.area += band.area;
         continue;
       }
-      const response = await sharePost("/screenshare", blob);
-      const text = await response.text();
-      if (response.status === 410) {
-        // Closed with Back on the device.
-        await stopScreenShare(false);
-        break;
-      }
-      if (!response.ok) throw new Error(text);
-      shareSetSize(text);
-      failures = 0;
-    } catch (error) {
-      console.error("Screen share frame failed:", error);
-      if (++failures >= SHARE_MAX_FAILURES) {
-        await stopScreenShare(true);
-        alert("Screen sharing stopped: " + error.message);
-        break;
-      }
     }
+    parts.push(band);
   }
+  return parts;
+}
+
+// Each part cut out of the picture and encoded as its own JPEG, into one frame.
+async function shareEncodeParts(canvas, parts, quality) {
+  const chunks = [new TextEncoder().encode("BSP1")];
+  for (const part of parts) {
+    const piece = SHARE.piece || (SHARE.piece = document.createElement("canvas"));
+    piece.width = part.w;
+    piece.height = part.h;
+    piece.getContext("2d").drawImage(canvas, part.x, part.y, part.w, part.h, 0, 0, part.w, part.h);
+    const jpeg = await new Promise((resolve) => piece.toBlob(resolve, "image/jpeg", quality));
+    const header = new DataView(new ArrayBuffer(12));
+    header.setUint16(0, part.x, true);
+    header.setUint16(2, part.y, true);
+    header.setUint16(4, part.w, true);
+    header.setUint16(6, part.h, true);
+    header.setUint32(8, jpeg.size, true);
+    chunks.push(header.buffer, jpeg);
+  }
+  return new Blob(chunks, { type: "application/octet-stream" });
+}
+
+// Where the request's time went, from the browser's Resource Timing entry.
+function shareTimeRequest(stats) {
+  const entries = performance.getEntriesByName(new URL(shareUrl("/screenshare"), location.href).href);
+  const entry = entries[entries.length - 1];
+  performance.clearResourceTimings(); // the buffer holds only a few hundred
+  if (!entry || !entry.requestStart) return;
+  stats.timed++;
+  stats.queued += entry.requestStart - entry.startTime;
+  if (entry.connectEnd > entry.connectStart) {
+    stats.connects++;
+    stats.connect += entry.connectEnd - entry.connectStart;
+  }
+  stats.firstByte += entry.responseStart - entry.requestStart;
+  stats.download += entry.responseEnd - entry.responseStart;
+}
+
+// Sends one frame; resolves true to go on, false once sharing stopped.
+async function shareSend(blob, state) {
+  try {
+    const stats = SHARE_STATS;
+    const started = performance.now();
+    const response = await sharePost("/screenshare", blob);
+    const text = await response.text();
+    stats.requests++;
+    stats.request += performance.now() - started;
+    shareTimeRequest(stats);
+    if (response.status === 410) {
+      // Closed with Back on the device.
+      await stopScreenShare(false);
+      return false;
+    }
+    if (!response.ok) throw new Error(text);
+    shareSetSize(text);
+    state.failures = 0;
+    if (response.status === 202) {
+      // Dropped (the viewer was still opening): send the picture again.
+      SHARE.last = null;
+      return true;
+    }
+    SHARE.lastSentAt = performance.now();
+    SHARE.sent++;
+    return true;
+  } catch (error) {
+    console.error("Screen share frame failed:", error);
+    if (++state.failures < SHARE_MAX_FAILURES) return true;
+    await stopScreenShare(true);
+    alert("Screen sharing stopped: " + error.message);
+    return false;
+  }
+}
+
+// The next frame is grabbed and encoded while the last one is on its way:
+// one request in flight at a time (so frames keep their order), but the
+// browser's work overlaps the network's instead of waiting for it.
+async function shareLoop() {
+  const state = { failures: 0 };
+  let inflight = null;
+  while (SHARE.running) {
+    let blob = null;
+    try {
+      blob = await shareFrame();
+    } catch (error) {
+      console.error("Screen share capture failed:", error);
+    }
+    if (!SHARE.running) break;
+    // Nothing new: a short wait (a timer still runs in a background tab,
+    // where animation frames stop).
+    if (!blob || blob === "same") {
+      await shareSleep(SHARE_IDLE_MS);
+      continue;
+    }
+    const waitStarted = performance.now();
+    if (inflight && !(await inflight)) break;
+    if (!SHARE.running) break;
+    const now = performance.now();
+    const stats = SHARE_STATS;
+    if (inflight) {
+      stats.waits++;
+      stats.wait += now - waitStarted;
+    }
+    if (stats.lastSend) {
+      stats.sends++;
+      stats.gap += now - stats.lastSend;
+    }
+    stats.lastSend = now;
+    inflight = shareSend(blob, state);
+  }
+  if (inflight) await inflight;
 }
 
 window.addEventListener("pagehide", () => {
