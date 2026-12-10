@@ -136,6 +136,7 @@ extern process__record_t *s_process_tail;
 extern process__environment_t s_global_environment;
 extern process__record_t *s_fg_tail;
 extern bruce_process_id_t s_effective_foreground;
+extern bruce_process_id_t s_effective_shown;
 
 #define PROCESS__EVT_WAKE (1u << 0)
 #define PROCESS__EVT_EXITED (1u << 1)

@@ -10,8 +10,12 @@ bruce_result_t event_loop__init(void);
 void event_loop__deinit(void);
 
 /* Process-registry hook. Called with the process registry locked; this function must
- * not call back into process APIs. */
-void event_loop__foreground_changed(bruce_process_id_t process_id);
+ * not call back into process APIs. `process_id` gets the input. `shown_id` is the
+ * process whose screen shows: the same one, or the app under an overlay-only
+ * process (OVERLAY=1, e.g. the system menu). That app keeps running: its
+ * input__read() waits without events instead of returning
+ * BRUCE_ERR_NOT_FOREGROUND, so it needn't redraw when the overlay goes. */
+void event_loop__foreground_changed(bruce_process_id_t process_id, bruce_process_id_t shown_id);
 
 /* While true, injected input is dropped: the press that wakes the device from
  * sleep must not reach the app. */

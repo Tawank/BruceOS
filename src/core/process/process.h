@@ -51,8 +51,11 @@ typedef struct {
      * BRUCE_PROCESS_FOREGROUND, displacing the current top; true => becomes
      * BRUCE_PROCESS_BACKGROUND without touching the stack. */
     bool start_in_background;
-    /* Starts over the currently visible framebuffer instead of clearing it.
-     * Used by system UI that renders exclusively through display overlays. */
+    /* System UI that draws only through display overlays (OVERLAY=1, the
+     * system menu). On top of the foreground stack it gets the input but
+     * stays BRUCE_PROCESS_BACKGROUND: the process under it stays
+     * BRUCE_PROCESS_FOREGROUND and keeps running and drawing beneath the
+     * overlay, its input__read() waiting without events meanwhile. */
     bool preserve_display;
     /* When set on a GUI launch and a live GUI process with the same `name`
      * already exists, that process is brought to the foreground and its id is

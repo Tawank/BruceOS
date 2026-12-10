@@ -76,7 +76,8 @@ static bruce_result_t process__switch_relative(int direction) {
     process__lock();
     process__record_t *self = process__find_by_handle_locked(xTaskGetCurrentTaskHandle());
     bruce_process_id_t self_id = self != NULL ? self->id : BRUCE_PROCESS_ID_INVALID;
-    bruce_process_id_t anchor_id = s_effective_foreground;
+    /* The app shown, not an overlay process (the menu) over it. */
+    bruce_process_id_t anchor_id = s_effective_shown;
     process__record_t *anchor = process__find_by_id_locked(anchor_id);
     if (anchor == NULL || !anchor->presentable) {
         anchor_id = BRUCE_PROCESS_ID_INVALID;
@@ -99,7 +100,8 @@ static bruce_result_t process__switch_relative(int direction) {
         if (start == NULL) start = candidate;
         else if (candidate == start) break;
         if (candidate->in_use && candidate->id != self_id && candidate->presentable &&
-            candidate->state == BRUCE_PROCESS_BACKGROUND && !candidate->blocked_on_wait) {
+            candidate->state == BRUCE_PROCESS_BACKGROUND && !candidate->blocked_on_wait &&
+            !candidate->preserve_display) {
             process__foreground_push_locked(candidate->id);
             process__unlock();
             return BRUCE_OK;
@@ -156,7 +158,10 @@ bruce_result_t process__to_background(void) {
         process__unlock();
         return BRUCE_ERR_NOT_FOUND;
     }
-    if (self->state != BRUCE_PROCESS_FOREGROUND) {
+    /* An overlay process (the system menu) has the input while BACKGROUND,
+     * the process under it staying shown; it leaves the same way. */
+    bool has_input = self->id == s_effective_foreground;
+    if (self->state != BRUCE_PROCESS_FOREGROUND && !has_input) {
         process__unlock();
         return BRUCE_ERR_INVALID_STATE;
     }

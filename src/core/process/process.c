@@ -49,7 +49,8 @@ static uint64_t s_next_completion_sequence = 1;
 
 static process__record_t *s_fg_head;
 process__record_t *s_fg_tail;
-bruce_process_id_t s_effective_foreground;
+bruce_process_id_t s_effective_foreground; /* Has the input. */
+bruce_process_id_t s_effective_shown;      /* Is shown: the same, or the app under an overlay process. */
 
 static uint32_t s_last_total_runtime;
 process__environment_t s_global_environment;
@@ -387,8 +388,10 @@ void process__detach_wait_locked(process__record_t *waiter) {
 /* Removes `id` from the foreground stack if (and only if) it is currently on
  * top, restoring the process beneath it (if any) to BRUCE_PROCESS_FOREGROUND.
  * Caller must hold the lock. */
-static void process__foreground_notify_locked(bruce_process_id_t previous, bruce_process_id_t current) {
-    event_loop__foreground_changed(current);
+static void process__foreground_notify_locked(
+    bruce_process_id_t previous, bruce_process_id_t current, bruce_process_id_t shown
+) {
+    event_loop__foreground_changed(current, shown);
     if (previous != BRUCE_PROCESS_ID_INVALID) {
         process__record_t *record = process__find_by_id_locked(previous);
         if (record != NULL) { xEventGroupSetBits(record->events, PROCESS__EVT_EVENT_WAKE); }
@@ -399,10 +402,20 @@ static void process__foreground_notify_locked(bruce_process_id_t previous, bruce
     }
 }
 
+static bool process__fg_eligible(const process__record_t *record) {
+    return record->state != BRUCE_PROCESS_PAUSED && record->state != BRUCE_PROCESS_STARTING;
+}
+
 /* Compact the stack and derive all runnable foreground/background states from
- * it. Paused processes retain their position but are temporarily ineligible. */
+ * it. Paused processes retain their position but are temporarily ineligible.
+ *
+ * The top process gets the input. One that draws only overlays
+ * (preserve_display, e.g. the system menu) stays BACKGROUND, and the process
+ * under it keeps BRUCE_PROCESS_FOREGROUND, so it goes on running and drawing
+ * beneath the overlay instead of freezing behind it. */
 void process__foreground_recompute_locked(void) {
     bruce_process_id_t next = BRUCE_PROCESS_ID_INVALID;
+    process__record_t *top = NULL;
     for (process__record_t *record = s_fg_head; record != NULL;) {
         process__record_t *following = record->fg_next;
         if (!record->in_use || record->state == BRUCE_PROCESS_STOPPING) {
@@ -412,10 +425,20 @@ void process__foreground_recompute_locked(void) {
             else s_fg_tail = record->fg_previous;
             record->fg_previous = NULL;
             record->fg_next = NULL;
-        } else if (record->state != BRUCE_PROCESS_PAUSED && record->state != BRUCE_PROCESS_STARTING) {
+        } else if (process__fg_eligible(record)) {
             next = record->id;
+            top = record;
         }
         record = following;
+    }
+    bruce_process_id_t shown = next;
+    if (top != NULL && top->preserve_display) {
+        for (process__record_t *below = top->fg_previous; below != NULL; below = below->fg_previous) {
+            if (process__fg_eligible(below) && !below->preserve_display) {
+                shown = below->id;
+                break;
+            }
+        }
     }
 
     for (process__record_t *record = s_processes; record != NULL; record = record->next) {
@@ -424,24 +447,25 @@ void process__foreground_recompute_locked(void) {
             continue;
         }
         bruce_process_state_t new_state =
-            record->id == next ? BRUCE_PROCESS_FOREGROUND : BRUCE_PROCESS_BACKGROUND;
+            record->id == shown ? BRUCE_PROCESS_FOREGROUND : BRUCE_PROCESS_BACKGROUND;
+        /* The overlay process has the input, so it runs as foreground does. */
+        bool foreground_priority = record->id == shown || record->id == next;
+        if (record->configured_priority == 0 && record->handle != NULL) {
+            UBaseType_t priority = foreground_priority ? tskIDLE_PRIORITY + 2 : tskIDLE_PRIORITY + 1;
+            if (uxTaskPriorityGet(record->handle) != priority) vTaskPrioritySet(record->handle, priority);
+        }
         if (record->state != new_state) {
             record->state = new_state;
-            if (record->configured_priority == 0 && record->handle != NULL) {
-                vTaskPrioritySet(
-                    record->handle,
-                    new_state == BRUCE_PROCESS_FOREGROUND ? tskIDLE_PRIORITY + 2 : tskIDLE_PRIORITY + 1
-                );
-            }
             process__wake_locked(record);
             display__process_state_changed(record->id, new_state);
         }
     }
 
-    if (next != s_effective_foreground) {
+    if (next != s_effective_foreground || shown != s_effective_shown) {
         bruce_process_id_t previous = s_effective_foreground;
         s_effective_foreground = next;
-        process__foreground_notify_locked(previous, next);
+        s_effective_shown = shown;
+        process__foreground_notify_locked(previous, next, shown);
     }
 }
 

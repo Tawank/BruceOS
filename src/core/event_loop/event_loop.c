@@ -22,8 +22,9 @@ static StaticQueue_t s_queue_storage;
 static uint8_t s_queue_buffer[EVENT_LOOP__QUEUE_LENGTH * sizeof(bruce_input_event_t)];
 static QueueHandle_t s_queue;
 static bool s_initialized;
-static bruce_process_id_t s_foreground_process_id;
-static uint32_t s_foreground_epoch;
+static bruce_process_id_t s_foreground_process_id; /* Gets the input. */
+static bruce_process_id_t s_shown_process_id;      /* Its screen shows; see event_loop__foreground_changed(). */
+static uint32_t s_foreground_epoch;                /* Counts changes of the shown process. */
 
 static void event_loop__lock(void) { xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY); }
 
@@ -33,6 +34,13 @@ static uint64_t event_loop__now_ms(void) { return runtime__now(); }
 
 static bool event_loop__caller_is_foreground_locked(bruce_process_id_t caller) {
     return caller != BRUCE_PROCESS_ID_INVALID && caller == s_foreground_process_id;
+}
+
+/* The foreground process, or the one shown under an overlay process, which
+ * reads no events meanwhile. */
+static bool event_loop__caller_is_shown_locked(bruce_process_id_t caller) {
+    return event_loop__caller_is_foreground_locked(caller) ||
+           (caller != BRUCE_PROCESS_ID_INVALID && caller == s_shown_process_id);
 }
 
 bruce_result_t event_loop__init(void) {
@@ -69,20 +77,25 @@ void event_loop__deinit(void) {
     s_initialized = false;
     bruce_process_id_t owner = s_foreground_process_id;
     s_foreground_process_id = BRUCE_PROCESS_ID_INVALID;
+    s_shown_process_id = BRUCE_PROCESS_ID_INVALID;
     s_foreground_epoch++;
     event_loop__unlock();
     process_registry__event_wake(owner);
 }
 
-void event_loop__foreground_changed(bruce_process_id_t process_id) {
+void event_loop__foreground_changed(bruce_process_id_t process_id, bruce_process_id_t shown_id) {
     if (s_mutex == NULL) {
         s_foreground_process_id = process_id;
+        s_shown_process_id = shown_id;
         s_foreground_epoch++;
         return;
     }
     event_loop__lock();
-    if (s_foreground_process_id != process_id) {
-        s_foreground_process_id = process_id;
+    s_foreground_process_id = process_id;
+    /* Only a change of the shown process makes readers redraw: the app
+     * under an overlay keeps its screen while the overlay has the input. */
+    if (s_shown_process_id != shown_id) {
+        s_shown_process_id = shown_id;
         s_foreground_epoch++;
     }
     event_loop__unlock();
@@ -97,7 +110,7 @@ bruce_result_t input__read(bruce_input_event_t *out_event, uint32_t timeout_ms) 
         event_loop__unlock();
         return BRUCE_ERR_NOT_INITIALIZED;
     }
-    if (!event_loop__caller_is_foreground_locked(caller)) {
+    if (!event_loop__caller_is_shown_locked(caller)) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_FOREGROUND;
     }
@@ -111,11 +124,13 @@ bruce_result_t input__read(bruce_input_event_t *out_event, uint32_t timeout_ms) 
             event_loop__unlock();
             return BRUCE_ERR_NOT_INITIALIZED;
         }
-        if (!event_loop__caller_is_foreground_locked(caller) || s_foreground_epoch != epoch) {
+        if (!event_loop__caller_is_shown_locked(caller) || s_foreground_epoch != epoch) {
             event_loop__unlock();
             return BRUCE_ERR_NOT_FOREGROUND;
         }
-        BaseType_t received = xQueueReceive(s_queue, out_event, 0);
+        /* Under an overlay: no events until it closes. */
+        BaseType_t received =
+            event_loop__caller_is_foreground_locked(caller) ? xQueueReceive(s_queue, out_event, 0) : pdFAIL;
         event_loop__unlock();
         if (received == pdPASS) { return BRUCE_OK; }
         if (timeout_ms == 0) { return BRUCE_ERR_TIMEOUT; }
@@ -136,12 +151,13 @@ bruce_result_t input__flush(void) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_INITIALIZED;
     }
-    if (!event_loop__caller_is_foreground_locked(caller)) {
+    if (!event_loop__caller_is_shown_locked(caller)) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_FOREGROUND;
     }
+    /* The overlay's events aren't the app's to drop. */
     bruce_input_event_t event;
-    while (xQueueReceive(s_queue, &event, 0) == pdPASS) {}
+    while (event_loop__caller_is_foreground_locked(caller) && xQueueReceive(s_queue, &event, 0) == pdPASS) {}
     event_loop__unlock();
     return BRUCE_OK;
 }
@@ -154,11 +170,12 @@ bruce_result_t input__peek(bruce_input_event_t *out_event) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_INITIALIZED;
     }
-    if (!event_loop__caller_is_foreground_locked(caller)) {
+    if (!event_loop__caller_is_shown_locked(caller)) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_FOREGROUND;
     }
-    BaseType_t received = xQueuePeek(s_queue, out_event, 0);
+    BaseType_t received =
+        event_loop__caller_is_foreground_locked(caller) ? xQueuePeek(s_queue, out_event, 0) : pdFAIL;
     event_loop__unlock();
     return received == pdPASS ? BRUCE_OK : BRUCE_ERR_TIMEOUT;
 }

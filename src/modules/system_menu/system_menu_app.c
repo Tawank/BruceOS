@@ -202,7 +202,7 @@ static bruce_result_t system_menu__draw(
     bruce_result_t result = display__overlay_begin(overlay);
     if (result != BRUCE_OK) return result;
 
-    int width = display__width();
+    int width = display__screen_width();
     int height = rows * SYSTEM_MENU__ROW_H;
     uint16_t primary = config__get_color_primary();
     uint16_t background = config__get_color_background();
@@ -304,11 +304,11 @@ int system_menu_app_main(int argc, char **argv) {
         memory__free(items);
         return BRUCE_ERR_NOT_FOUND;
     }
-    int rows = system_menu__layout(items, count, display__width());
+    int rows = system_menu__layout(items, count, display__screen_width());
     int height = rows * SYSTEM_MENU__ROW_H;
 
     bruce_display_overlay_id_t overlay = BRUCE_DISPLAY_OVERLAY_ID_INVALID;
-    bruce_result_t overlay_result = display__overlay_create(0, 0, display__width(), height, &overlay);
+    bruce_result_t overlay_result = display__overlay_create(0, 0, display__screen_width(), height, &overlay);
     if (overlay_result != BRUCE_OK) {
         memory__free(items);
         return overlay_result;
