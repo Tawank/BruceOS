@@ -104,3 +104,7 @@ CONFIG_BRUCE_GPS_BAUD=9600
 
 # LoRa: board.c's "lora". No infrared or NRF24 on the board itself; left
 # at the Kconfig defaults.
+
+# DEBUG (hosted hunt): ESP-Hosted's connect sequence logs at INFO, which
+# the WARN maximum compiles out; main.c sets every tag to INFO after boot.
+CONFIG_LOG_MAXIMUM_LEVEL_INFO=y

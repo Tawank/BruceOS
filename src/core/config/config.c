@@ -171,7 +171,8 @@ static void config__set_defaults(config__t *cfg) {
     cfg->hotkeys.count++;
 #if CONFIG_BRUCE_TOUCH_EDGE_GESTURES
     /* A touchscreen with no Esc or launcher key: a swipe in from either side
-     * is Esc, one up from the bottom opens the launcher. */
+     * is Esc, one up from the bottom opens the launcher, and one up that
+     * holds opens the process preview. */
     config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "SWIPE_LEFT");
     config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].action, "bind BACK");
     cfg->hotkeys.count++;
@@ -180,6 +181,10 @@ static void config__set_defaults(config__t *cfg) {
     cfg->hotkeys.count++;
     config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "SWIPE_UP");
     config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].action, "launcher");
+    cfg->hotkeys.count++;
+    /* Swipe up and keep the finger down for a second: the running apps. */
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "1s SWIPE_UP");
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].action, "process preview");
     cfg->hotkeys.count++;
 #endif
 #endif

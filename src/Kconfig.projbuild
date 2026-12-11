@@ -642,10 +642,11 @@ menu "Bruce hardware configuration"
             help
                 For a touchscreen with no Esc or launcher key: the default
                 hotkeys add a swipe in from the left or right edge as Esc
-                and a swipe up from the bottom edge as the launcher, next
-                to the swipe down from the top that opens the system menu.
-                They are ordinary hotkeys (SWIPE_LEFT, SWIPE_RIGHT,
-                SWIPE_UP), rebound in the hotkey settings.
+                and a swipe up from the bottom edge as the launcher (held
+                for a second, the process preview), next to the swipe down
+                from the top that opens the system menu. They are ordinary
+                hotkeys (SWIPE_LEFT, SWIPE_RIGHT, SWIPE_UP, 1s SWIPE_UP),
+                rebound in the hotkey settings.
 
         choice BRUCE_TOUCH_CONTROLLER
             prompt "Touch controller"

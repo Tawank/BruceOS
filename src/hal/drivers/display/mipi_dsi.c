@@ -320,8 +320,8 @@ mipi_dsi__draw(const hal_device_t *device, int x0, int y0, int x1, int y1, const
         .user_data = dsi,
     };
     esp_err_t error = ppa_do_scale_rotate_mirror(dsi->ppa, &operation);
-    /* DEBUG (flash hunt): large draws and any the PPA refuses. */
-    if (error != ESP_OK || w * h >= width * height / 8) {
+    /* DEBUG (flash hunt): draws the PPA refuses. */
+    if (error != ESP_OK) {
         ESP_LOGW(TAG, "DBG draw %d,%d-%d,%d rot %u out %d,%d: %s", x0, y0, x1, y1, dsi->rotation, out_x, out_y,
                  esp_err_to_name(error));
     }

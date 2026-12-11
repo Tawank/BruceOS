@@ -35,7 +35,7 @@ typedef struct {
 } bruce_config_wifi_credential_t;
 
 #define BRUCE_CONFIG_STARTUP_APP_MAX_COUNT 8
-#define BRUCE_CONFIG_HOTKEY_MAX_COUNT 8
+#define BRUCE_CONFIG_HOTKEY_MAX_COUNT 16
 #define BRUCE_CONFIG_HOTKEY_MAX_LEN 32
 #define BRUCE_CONFIG_HOTKEY_ACTION_MAX_LEN 64
 

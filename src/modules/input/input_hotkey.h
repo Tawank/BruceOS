@@ -29,8 +29,9 @@
  *
  * On touchscreens, SWIPE_DOWN, SWIPE_UP, SWIPE_RIGHT and SWIPE_LEFT are
  * swipes in from the top, bottom, left and right edge of the screen, named
- * by the direction the finger moves (input_touch.c); they take no duration
- * prefix.
+ * by the direction the finger moves (input_touch.c). With a duration prefix
+ * ("1s SWIPE_UP") the finger stays down that long after the swipe; lifting
+ * it sooner runs the plain swipe's action instead.
  *
  * A hotkey `action` may be either an AppRunner command line (launched the
  * same way a launcher entry is, e.g. "process preview") or "bind <NAME>",

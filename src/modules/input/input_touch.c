@@ -61,6 +61,17 @@ static input_touch__edge_t s_edge; /* The edge the current touch started at, unt
 static bool s_swallow;             /* The swipe fired; the rest of this touch is not the app's. */
 static int32_t s_edge_x, s_edge_y;
 
+/* A swipe with held bindings ("1s SWIPE_UP") waits for the finger: lifting
+ * it runs the longest binding whose time has passed (the plain swipe's
+ * action before any), and still holding when the longest one's time comes
+ * runs that one right away (input_touch__poll()). The time counts from the
+ * moment the swipe was recognized. */
+#define INPUT_TOUCH__MAX_TIERS 3
+static input_hotkey__tier_t s_tiers[INPUT_TOUCH__MAX_TIERS];
+static size_t s_tier_count;
+static bool s_holding;
+static uint64_t s_hold_start_ms;
+
 static int32_t input_touch__short_side(void) {
     int32_t width = display__screen_width(), height = display__screen_height();
     return width < height ? width : height;
@@ -90,9 +101,21 @@ static const char *input_touch__swipe_name(input_touch__edge_t edge, int32_t dx,
     }
 }
 
+/* Ends a held swipe: runs the longest binding held for, if it has an action. */
+static void input_touch__end_hold(uint64_t now_ms) {
+    if (!s_holding) return;
+    s_holding = false;
+    uint64_t held_ms = now_ms - s_hold_start_ms;
+    size_t tier = 0;
+    while (tier + 1 < s_tier_count && s_tiers[tier + 1].hold_ms <= held_ms) tier++;
+    if (s_tiers[tier].action[0] != '\0') input_hotkey__run_action(s_tiers[tier].action);
+}
+
 /* True when the touch event is part of an edge swipe and must not reach the app. */
 static bool input_touch__edge_swipe(const bruce_device_touch_message_t *touch) {
+    if (touch->action == BRUCE_INPUT_RELEASE) input_touch__end_hold(input__now_ms());
     if (touch->action == BRUCE_INPUT_PRESS) {
+        s_holding = false; /* A lost release: drop the old swipe's hold. */
         s_edge = input_touch__edge_at(touch->x, touch->y);
         s_swallow = false;
         s_edge_x = touch->x;
@@ -109,10 +132,9 @@ static bool input_touch__edge_swipe(const bruce_device_touch_message_t *touch) {
     const char *name = input_touch__swipe_name(edge, touch->x - s_edge_x, touch->y - s_edge_y);
     if (name == NULL) return false;
 
-    uint32_t hold_ms = 0;
-    char action[BRUCE_CONFIG_HOTKEY_ACTION_MAX_LEN + 1];
     s_edge = INPUT_TOUCH__EDGE_NONE;
-    if (!input_hotkey__find(name, &hold_ms, action, sizeof(action), NULL)) return false;
+    s_tier_count = input_hotkey__find_tiers(name, s_tiers, INPUT_TOUCH__MAX_TIERS);
+    if (s_tier_count == 1 && s_tiers[0].action[0] == '\0') return false;
     /* End the app's touch here, so it doesn't also scroll. */
     bruce_input_event_t release = {
         .type = BRUCE_INPUT_TOUCH, .action = BRUCE_INPUT_RELEASE, .code = BRUCE_INPUT_CODE_TOUCH,
@@ -120,7 +142,10 @@ static bool input_touch__edge_swipe(const bruce_device_touch_message_t *touch) {
     };
     (void)input__inject(&release);
     s_swallow = touch->action != BRUCE_INPUT_RELEASE;
-    input_hotkey__run_action(action);
+    s_holding = true;
+    s_hold_start_ms = input__now_ms();
+    /* No held bindings, or the finger already lifted: the plain swipe, now. */
+    if (s_tier_count == 1 || touch->action == BRUCE_INPUT_RELEASE) input_touch__end_hold(s_hold_start_ms);
     return true;
 }
 
@@ -161,6 +186,10 @@ void input_touch__poll(void) {
         } else if (touch.action == BRUCE_INPUT_PRESS) {
             input_touch__key_pressed(touch.key);
         }
+    }
+    /* Still holding when the longest held binding's time comes. */
+    if (s_holding && input__now_ms() - s_hold_start_ms >= s_tiers[s_tier_count - 1].hold_ms) {
+        input_touch__end_hold(input__now_ms());
     }
 }
 
