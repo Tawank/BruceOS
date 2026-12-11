@@ -7,6 +7,12 @@ CONFIG_ESP_HOSTED_ENABLED=y
 CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=y
 # Started by the HAL driver for its first user (Wi-Fi or Bluetooth).
 CONFIG_ESP_HOSTED_AUTO_INIT=n
+# A link failure is the driver's to handle, not a reason to reboot: with
+# this on, ESP-Hosted restarts the whole ESP when the coprocessor stops
+# answering, as it does with the wrong firmware on it (a C6 still running
+# ESP-AT answers the reset with "ready"). Off, connecting fails, the driver
+# holds the coprocessor in reset and Wi-Fi or Bluetooth just doesn't start.
+CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE=n
 
 # BLE: the NimBLE host here, the controller on the coprocessor, reached
 # over ESP-Hosted's virtual HCI (as LilyGO's lilygobox-espidf).

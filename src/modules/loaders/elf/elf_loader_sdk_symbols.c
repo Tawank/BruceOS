@@ -44,6 +44,7 @@
 #include "core_sdk/clock.h"
 #include "core_sdk/compress.h"
 #include "core_sdk/config.h"
+#include "core_sdk/coprocessor.h"
 #include "core_sdk/device.h"
 #include "core_sdk/usb.h"
 #include "core_sdk/dialog.h"
@@ -2485,6 +2486,15 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(spi__open),
     ESP_ELFSYM_EXPORT(spi__transfer),
     ESP_ELFSYM_EXPORT(spi__close),
+
+    /* The radio coprocessor's ROM loader, to flash it */
+    ESP_ELFSYM_EXPORT(coprocessor__claim),
+    ESP_ELFSYM_EXPORT(coprocessor__release),
+    ESP_ELFSYM_EXPORT(coprocessor__has_boot_pin),
+    ESP_ELFSYM_EXPORT(coprocessor__reset),
+    ESP_ELFSYM_EXPORT(coprocessor__sdio_init),
+    ESP_ELFSYM_EXPORT(coprocessor__sdio_read),
+    ESP_ELFSYM_EXPORT(coprocessor__sdio_write),
 
     /* Named-topic pub/sub (e.g. BRUCE_DEVICE_TOPIC_TOUCH) */
     ESP_ELFSYM_EXPORT(pubsub__publish),

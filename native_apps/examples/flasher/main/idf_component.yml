@@ -1,0 +1,6 @@
+dependencies:
+  idf: '>=5.1'
+  # Its sources are compiled into main (main/CMakeLists.txt); the component
+  # is only fetched here.
+  espressif/esp-serial-flasher: "2.1.0"
+  espressif/elf_loader: ^1.3.1

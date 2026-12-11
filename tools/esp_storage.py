@@ -191,10 +191,26 @@ def connect(port: str, baud: int, timeout: float) -> tuple["serial.Serial", byte
     time.sleep(0.3)
     ser.reset_input_buffer()
 
+    # The shell only starts on a first byte (serial_commands_app.c), and a
+    # board whose USB-serial bridge resets it when the port opens (the
+    # T-Display P4) is still booting now: a byte sent then is lost. Keep
+    # waking it until a prompt comes back.
     buf = bytearray()
-    ser.write(b"\n")
-    ser.flush()
-    _read_until(ser, PROMPT, time.monotonic() + timeout, buf)
+    deadline = time.monotonic() + timeout
+    while PROMPT not in buf:
+        if time.monotonic() >= deadline:
+            raise StorageError(f"timed out waiting for {PROMPT!r}; got so far: {bytes(buf)!r}")
+        ser.write(b"\n")
+        ser.flush()
+        wake_end = min(deadline, time.monotonic() + 0.5)
+        while PROMPT not in buf and time.monotonic() < wake_end:
+            _read_chunk(ser, CHUNK_SIZE, buf)
+    # Later newlines each print another prompt: let them all arrive and
+    # drop them, so the first command's reply starts clean.
+    settle_end = time.monotonic() + 0.6
+    while time.monotonic() < settle_end:
+        _read_chunk(ser, CHUNK_SIZE, buf)
+    buf.clear()
     return ser, buf
 
 

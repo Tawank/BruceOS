@@ -37,6 +37,7 @@ typedef enum {
     HAL_CLASS_RF,
     HAL_CLASS_DISPLAY,
     HAL_CLASS_LED_STRIP, /* Addressable RGB LEDs; HAL_CLASS_LED is one dimmable light. */
+    HAL_CLASS_COPROCESSOR, /* A radio chip of its own the ESP talks to (hal_coprocessor.h). */
     HAL_CLASS_COUNT,
 } hal_class_t;
 

@@ -18,6 +18,7 @@
 | [`clock.h`](#clockh) | Clock, time zone, and NTP settings. |
 | [`compress.h`](#compressh) | DEFLATE compression/decompression (zlib-backed). |
 | [`config.h`](#configh) | Global Bruce Config API. |
+| [`coprocessor.h`](#coprocessorh) | The board's Wi-Fi/Bluetooth coprocessor's ROM loader, to flash it. |
 | [`curses.h`](#cursesh) | Text-based UI windows, colors, and keyboard input (ncurses). |
 | [`device.h`](#deviceh) | Battery, power, and device sensors. |
 | [`dialog.h`](#dialogh) | Messages, menus, input dialogs, and text viewers. |
@@ -136,6 +137,15 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `config__get_dev_mode` (config.h)
 - `config__set_dev_mode` (config.h)
 - `device__set_keyboard_light` (device.h)
+
+### `coprocessor`
+
+- `coprocessor__claim` (coprocessor.h)
+- `coprocessor__release` (coprocessor.h)
+- `coprocessor__reset` (coprocessor.h)
+- `coprocessor__sdio_init` (coprocessor.h)
+- `coprocessor__sdio_read` (coprocessor.h)
+- `coprocessor__sdio_write` (coprocessor.h)
 
 ### `execute`
 
@@ -7339,6 +7349,184 @@ Sets the developer-mode flag.
 #### Permissions
 
 - `config`
+
+
+---
+
+# `coprocessor.h`
+
+**The board's Wi-Fi/Bluetooth coprocessor's ROM loader, to flash it.**
+
+On a board whose radio is a coprocessor (an ESP32-C6 on an ESP32-P4's
+SDIO bus, reached through ESP-Hosted), these hand its SDIO slot and reset
+line to the calling process, as a flasher such as esp-serial-flasher's
+SDIO port needs them. Wi-Fi and Bluetooth can't start meanwhile.
+
+---
+
+## coprocessor__claim()
+
+```c
+bruce_result_t coprocessor__claim(void);
+```
+
+Takes the coprocessor for its ROM loader.
+
+Sets up the SDIO slot the coprocessor is on and holds it until
+coprocessor__release() or the calling process ends. Fails with
+BRUCE_ERR_BUSY while Wi-Fi or Bluetooth use the coprocessor or another
+process holds it, BRUCE_ERR_NOT_FOUND on a board without one and
+BRUCE_ERR_UNSUPPORTED when it isn't on SDIO.
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `coprocessor`
+
+
+---
+
+## coprocessor__release()
+
+```c
+bruce_result_t coprocessor__release(void);
+```
+
+Lets the coprocessor go, held in reset until its next user.
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `coprocessor`
+
+
+---
+
+## coprocessor__has_boot_pin()
+
+```c
+bool coprocessor__has_boot_pin(void);
+```
+
+Whether coprocessor__reset(true) selects download mode by itself.
+
+False when the board wires the coprocessor's boot strap only to a
+button: then that button must be held through coprocessor__reset(true).
+
+### Returns
+
+`bool`
+
+
+---
+
+## coprocessor__reset()
+
+```c
+bruce_result_t coprocessor__reset(bool download);
+```
+
+Resets the coprocessor, into its ROM loader if `download`.
+
+Holds its enable line low 100 ms; with a boot pin, that pin selects
+download mode across the reset.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `download` | `bool` | Whether to select download mode. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `coprocessor`
+
+
+---
+
+## coprocessor__sdio_init()
+
+```c
+bruce_result_t coprocessor__sdio_init(void);
+```
+
+Initializes the SDIO card (the coprocessor's ROM loader).
+
+After coprocessor__reset(true); BRUCE_ERR_TIMEOUT when nothing answers.
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `coprocessor`
+
+
+---
+
+## coprocessor__sdio_read()
+
+```c
+bruce_result_t coprocessor__sdio_read(uint8_t function, uint32_t address, void *data, size_t size);
+```
+
+Reads from an SDIO function's register space (CMD52/CMD53).
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `function` | `uint8_t` | SDIO function number. |
+| `address` | `uint32_t` | Register address in that function. |
+| `data` | `void *` | Receives `size` bytes. |
+| `size` | `size_t` | Bytes to read. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `coprocessor`
+
+
+---
+
+## coprocessor__sdio_write()
+
+```c
+bruce_result_t coprocessor__sdio_write(uint8_t function, uint32_t address, const void *data, size_t size);
+```
+
+Writes to an SDIO function's register space (CMD52/CMD53).
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `function` | `uint8_t` | SDIO function number. |
+| `address` | `uint32_t` | Register address in that function. |
+| `data` | `const void *` | Bytes to write. |
+| `size` | `size_t` | Bytes to write. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `coprocessor`
 
 
 ---
@@ -16687,6 +16875,7 @@ typedef enum {
     BRUCE_PERMISSION_SERIAL,
     BRUCE_PERMISSION_SSH,
     BRUCE_PERMISSION_PHONE,
+    BRUCE_PERMISSION_COPROCESSOR,
     BRUCE_PERMISSION_COUNT,
 } bruce_permission_t;
 ```

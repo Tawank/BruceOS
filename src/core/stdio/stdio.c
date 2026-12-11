@@ -112,6 +112,11 @@ bruce_result_t stdio__init(void) {
         (void)uart_flush_input(CONFIG_ESP_CONSOLE_UART_NUM);
     }
     uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
+    /* Input byte for byte, as USB Serial/JTAG's driver reads it: the VFS
+     * would turn every '\r' into '\n' (CONFIG_LIBC_STDIN_LINE_ENDING_CR),
+     * corrupting binary uploads (storage write, tools/esp_storage.py). Enter
+     * still works: line readers take '\r' as well as '\n'. */
+    (void)uart_vfs_dev_port_set_rx_line_endings(CONFIG_ESP_CONSOLE_UART_NUM, ESP_LINE_ENDINGS_LF);
 #endif
     return BRUCE_OK;
 }

@@ -171,6 +171,7 @@ idf_component_register(SRCS
                     "core/rf/rf_rcswitch.c"
                     "core/stdio/stdio.c"
                      "core/spi/spi.c"
+                     "core/coprocessor/coprocessor.c"
                      "core/ssh/ssh.c"
                     "core/storage/storage.c"
                     "core/status_icon/status_icon.c"
@@ -212,6 +213,7 @@ idf_component_register(SRCS
                     "hal/hal.c"
                     "hal/hal_battery.c"
                     "hal/hal_charger.c"
+                    "hal/hal_coprocessor.c"
                     "hal/hal_display.c"
                     "hal/hal_gpio.c"
                     "hal/hal_haptic.c"
@@ -417,7 +419,8 @@ endif()
 # Wi-Fi and Bluetooth through a coprocessor (hal/drivers/coprocessor/hosted.c) on
 # targets without a radio, such as the ESP32-P4 (src/idf_component.yml).
 if(CONFIG_ESP_HOSTED_ENABLED)
-    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__esp_hosted)
+    # SDMMC too: the driver hands its SDIO slot to the coprocessor's flasher.
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__esp_hosted idf::esp_driver_sdmmc idf::sdmmc)
 endif()
 
 # The board's HAL devices (src/hal/hal.h): boards/<id>/board.c, or none.

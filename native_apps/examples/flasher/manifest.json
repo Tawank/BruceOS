@@ -1,0 +1,10 @@
+{
+  "appName": "Flasher",
+  "entryPoint": "app_main",
+  "appIcon": "icon:expansion-card",
+  "coreAbiVersion": 5,
+  "permissions": ["coprocessor", "storage"],
+  "stackSize": 8192,
+  "terminal": true,
+  "targets": ["elf"]
+}
