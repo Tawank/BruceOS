@@ -27,8 +27,10 @@
  *   BTN_A BTN_B BTN_C BTN_X BTN_Y BTN_L1 BTN_R1 BTN_L2 BTN_R2
  *   BTN_START BTN_SELECT BTN_THUMB_L BTN_THUMB_R
  *
- * On touchscreens, SWIPE_DOWN is a swipe down from the top edge of the
- * screen (input_touch.c); it takes no duration prefix.
+ * On touchscreens, SWIPE_DOWN, SWIPE_UP, SWIPE_RIGHT and SWIPE_LEFT are
+ * swipes in from the top, bottom, left and right edge of the screen, named
+ * by the direction the finger moves (input_touch.c); they take no duration
+ * prefix.
  *
  * A hotkey `action` may be either an AppRunner command line (launched the
  * same way a launcher entry is, e.g. "process preview") or "bind <NAME>",

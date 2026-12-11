@@ -24,10 +24,17 @@ static const mipi_dsi_init_cmd_t rm69a10_init[] = {
     MIPI_DSI_CMD0(0x29, 0),
 };
 
+/* The glass's corners are rounded: the screen is drawn this far in on every
+ * side so none of it is cut off (at least 0.3 x the corner radius; 16 covers
+ * a radius up to 54). CONFIG_BRUCE_DISPLAY_WIDTH/HEIGHT in sdkconfig.defaults
+ * are 568 and 1232 less twice this. Not measured yet on the panel. */
+#define AMOLED_MARGIN 16
+
 /* 2 lanes at 1 Gbps, 60 MHz pixel clock; timing from lilygo_device_driver. */
 static const mipi_dsi_config_t display_config = {
     .width = 568,
     .height = 1232,
+    .margin = AMOLED_MARGIN,
     .lanes = 2,
     .lane_mbps = 1000,
     .dpi_clock_mhz = 60,
@@ -52,7 +59,7 @@ HAL_DEVICE(backlight, .driver = &mipi_dsi_brightness_driver, .bus = &display);
 
 /* Reports in a 1060x2400 range over the panel. */
 static const gt9895_config_t touch_config = {
-    .raw_width = 1060, .raw_height = 2400, .width = 568, .height = 1232
+    .raw_width = 1060, .raw_height = 2400, .width = 568, .height = 1232, .margin = AMOLED_MARGIN
 };
 HAL_DEVICE(
     touch, .driver = &gt9895_driver, .bus = &i2c0, .address = 0x5D, .config = &touch_config,

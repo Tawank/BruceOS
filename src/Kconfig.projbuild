@@ -625,6 +625,18 @@ menu "Bruce hardware configuration"
                 for BRUCE_INPUT_TOUCH themselves, same as
                 BRUCE_INPUT_BUTTON/KEY are handled today.
 
+        config BRUCE_TOUCH_EDGE_GESTURES
+            bool "Edge swipes for Esc and the launcher by default"
+            depends on BRUCE_TOUCH_ENABLED
+            default n
+            help
+                For a touchscreen with no Esc or launcher key: the default
+                hotkeys add a swipe in from the left or right edge as Esc
+                and a swipe up from the bottom edge as the launcher, next
+                to the swipe down from the top that opens the system menu.
+                They are ordinary hotkeys (SWIPE_LEFT, SWIPE_RIGHT,
+                SWIPE_UP), rebound in the hotkey settings.
+
         choice BRUCE_TOUCH_CONTROLLER
             prompt "Touch controller"
             depends on BRUCE_TOUCH_ENABLED

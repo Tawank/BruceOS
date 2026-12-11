@@ -43,9 +43,11 @@ CONFIG_BRUCE_BOARD_I2C_HAL=y
 
 # ---- Display ----
 
-# RM69A10, 568x1232 portrait, on MIPI-DSI: board.c's "display", dimmed through "backlight".
-CONFIG_BRUCE_DISPLAY_WIDTH=568
-CONFIG_BRUCE_DISPLAY_HEIGHT=1232
+# RM69A10, 568x1232 portrait, on MIPI-DSI: board.c's "display", dimmed through
+# "backlight". The screen is drawn inside board.c's AMOLED_MARGIN (16) on
+# every side, clear of the rounded corners: 568 - 32 by 1232 - 32.
+CONFIG_BRUCE_DISPLAY_WIDTH=536
+CONFIG_BRUCE_DISPLAY_HEIGHT=1200
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=0
 
 # ---- Audio ----
@@ -84,6 +86,9 @@ CONFIG_BRUCE_BUTTON_SELECT_GPIO=35
 # GT9895, board.c's "touch".
 CONFIG_BRUCE_TOUCH_ENABLED=y
 CONFIG_BRUCE_TOUCH_HAL=y
+# No Esc or launcher key: swipes in from the sides are Esc, up from the
+# bottom the launcher (down from the top is the system menu).
+CONFIG_BRUCE_TOUCH_EDGE_GESTURES=y
 
 # ---- Radios ----
 

@@ -13,6 +13,9 @@ typedef struct {
     uint16_t raw_width, raw_height;
     uint16_t width, height;
     hal_touch_orientation_t orientation;
+    /* The display's margin (mipi_dsi_config_t): taken off after
+     * `orientation`, so points land on the screen drawn inside it. */
+    uint16_t margin;
 } gt9895_config_t;
 
 extern const hal_driver_t gt9895_driver;

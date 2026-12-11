@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "esp_heap_caps.h"
 #include "hal/hal_display.h"
@@ -45,6 +46,7 @@ typedef struct {
     uint16_t *framebuffer;
     size_t framebuffer_size;
     ppa_client_handle_t ppa;
+    bool streaming; /* DEBUG (flash hunt): set once the video stream runs. */
 } mipi_dsi_t;
 
 /* From the PPA's ISR, which may run while flash is busy. */
@@ -55,9 +57,49 @@ static IRAM_ATTR bool mipi_dsi__on_ppa_done(ppa_client_handle_t client, ppa_even
     return dsi->callbacks.draw_done != NULL && dsi->callbacks.draw_done(dsi->callbacks.context);
 }
 
+/* DEBUG (flash hunt): IDF's bridge ISR clears the DSI underrun flag and only
+ * logs it through the ROM; this masks that interrupt and polls the raw flag
+ * instead, logging each underrun with the last draw before it. */
+#include "esp_timer.h"
+#include "soc/mipi_dsi_bridge_struct.h"
+static volatile int64_t mipi_dsi__dbg_draw_us;
+static volatile int mipi_dsi__dbg_draw_x, mipi_dsi__dbg_draw_y, mipi_dsi__dbg_draw_w, mipi_dsi__dbg_draw_h;
+static volatile uint32_t mipi_dsi__dbg_draws;
+static void mipi_dsi__dbg_monitor(void *arg) {
+    (void)arg;
+    uint32_t underruns = 0;
+    uint32_t min_depth = UINT32_MAX;
+    int64_t last_report = esp_timer_get_time();
+    MIPI_DSI_BRIDGE.int_ena.underrun_int_ena = 0;
+    MIPI_DSI_BRIDGE.int_clr.underrun_int_clr = 1;
+    ESP_LOGW(TAG, "DBG monitor running, fifo depth %lu", (unsigned long)MIPI_DSI_BRIDGE.fifo_flow_status.raw_buf_depth);
+    for (;;) {
+        uint32_t depth = MIPI_DSI_BRIDGE.fifo_flow_status.raw_buf_depth;
+        if (depth < min_depth) min_depth = depth;
+        if (MIPI_DSI_BRIDGE.int_raw.underrun_int_raw) {
+            MIPI_DSI_BRIDGE.int_clr.underrun_int_clr = 1;
+            int64_t now = esp_timer_get_time();
+            ++underruns;
+            ESP_LOGW(TAG, "DBG UNDERRUN #%lu at %lld ms; last draw %lld ms before, %d,%d %dx%d, draws %lu",
+                     (unsigned long)underruns, now / 1000, (now - mipi_dsi__dbg_draw_us) / 1000, mipi_dsi__dbg_draw_x,
+                     mipi_dsi__dbg_draw_y, mipi_dsi__dbg_draw_w, mipi_dsi__dbg_draw_h,
+                     (unsigned long)mipi_dsi__dbg_draws);
+        }
+        int64_t now = esp_timer_get_time();
+        if (now - last_report >= 10 * 1000 * 1000) {
+            ESP_LOGW(TAG, "DBG monitor: %lu underruns, min fifo depth %lu, draws %lu", (unsigned long)underruns,
+                     (unsigned long)min_depth, (unsigned long)mipi_dsi__dbg_draws);
+            min_depth = UINT32_MAX;
+            last_report = now;
+        }
+        vTaskDelay(1);
+    }
+}
+
 static bruce_result_t mipi_dsi__probe(const hal_device_t *device) {
     const mipi_dsi_config_t *config = device->config;
-    if (config == NULL || config->width == 0 || config->height == 0 || config->lanes == 0)
+    if (config == NULL || config->width <= 2 * config->margin || config->height <= 2 * config->margin ||
+        config->lanes == 0)
         return BRUCE_ERR_INVALID_ARGUMENT;
     mipi_dsi_t *dsi = calloc(1, sizeof(*dsi));
     if (dsi == NULL) return BRUCE_ERR_NO_MEMORY;
@@ -72,11 +114,14 @@ static void mipi_dsi__set_callbacks(const hal_device_t *device, const hal_displa
 }
 
 static bool mipi_dsi__command(mipi_dsi_t *dsi, uint8_t cmd, const uint8_t *data, size_t len) {
+    /* DEBUG (flash hunt): commands sent while the video stream runs. */
+    if (dsi->streaming) ESP_LOGW(TAG, "DBG cmd 0x%02X len %u data0 0x%02X", cmd, (unsigned)len, len ? data[0] : 0);
     return dsi->io != NULL && esp_lcd_panel_io_tx_param(dsi->io, cmd, data, len) == ESP_OK;
 }
 
 static void mipi_dsi__stop(const hal_device_t *device) {
     mipi_dsi_t *dsi = device->state->data;
+    dsi->streaming = false; /* DEBUG (flash hunt) */
     (void)hal_device_power(device, false);
     if (dsi->ppa != NULL) {
         ppa_unregister_client(dsi->ppa);
@@ -176,6 +221,8 @@ static bruce_result_t mipi_dsi__setup(const hal_device_t *device, mipi_dsi_t *ds
     if (esp_lcd_dpi_panel_get_frame_buffer(dsi->panel, 1, &framebuffer) != ESP_OK) return BRUCE_ERR_IO;
     dsi->framebuffer = framebuffer;
     dsi->framebuffer_size = (size_t)config->width * config->height * sizeof(uint16_t);
+    /* esp_lcd allocates it zeroed and written back: black, so the margin
+     * around the screen stays dark (an AMOLED's off). */
 
     /* Direct rendering ping-pongs two buffers and queues both, as for lcd.c's panel IO. */
     ppa_client_config_t ppa_config = {.oper_type = PPA_OPERATION_SRM, .max_pending_trans_num = 2};
@@ -183,6 +230,12 @@ static bruce_result_t mipi_dsi__setup(const hal_device_t *device, mipi_dsi_t *ds
     ppa_event_callbacks_t ppa_callbacks = {.on_trans_done = mipi_dsi__on_ppa_done};
     if (ppa_client_register_event_callbacks(dsi->ppa, &ppa_callbacks) != ESP_OK) return BRUCE_ERR_IO;
 
+    dsi->streaming = true; /* DEBUG (flash hunt) */
+    static bool dbg_monitor_started; /* DEBUG (flash hunt) */
+    if (!dbg_monitor_started) {
+        dbg_monitor_started = true;
+        xTaskCreate(mipi_dsi__dbg_monitor, "dsi_dbg", 3072, NULL, 2, NULL);
+    }
     /* The init table leaves a self-dimming panel dark; bring back its level. */
     if (dsi->brightness >= 0) {
         uint8_t level = (uint8_t)dsi->brightness;
@@ -207,15 +260,17 @@ static bruce_result_t mipi_dsi__start(const hal_device_t *device) {
 /* Copies a block into the framebuffer, turned for the rotation. Core's
  * rotation r shows the frame turned r quarter turns clockwise from the
  * panel's own orientation: its point (x, y) lands at (W-1-y, x) for 1,
- * (W-1-x, H-1-y) for 2 and (y, H-1-x) for 3, W and H being the panel's. The
- * PPA turns counter-clockwise, so 1 is its 270 degrees and 3 its 90. */
+ * (W-1-x, H-1-y) for 2 and (y, H-1-x) for 3, W and H being the screen's
+ * (the panel's less the margin), then moved in by the margin. The PPA
+ * turns counter-clockwise, so 1 is its 270 degrees and 3 its 90. */
 static bruce_result_t
 mipi_dsi__draw(const hal_device_t *device, int x0, int y0, int x1, int y1, const uint16_t *pixels) {
     mipi_dsi_t *dsi = device->state->data;
     const mipi_dsi_config_t *config = device->config;
     if (dsi->ppa == NULL) return BRUCE_ERR_NOT_INITIALIZED;
     int w = x1 - x0, h = y1 - y0;
-    int width = config->width, height = config->height;
+    int margin = config->margin;
+    int width = config->width - 2 * margin, height = config->height - 2 * margin;
     bool swapped = (dsi->rotation & 1) != 0;
     if (w <= 0 || h <= 0 || x0 < 0 || y0 < 0 || x1 > (swapped ? height : width) || y1 > (swapped ? width : height))
         return BRUCE_ERR_INVALID_ARGUMENT;
@@ -230,6 +285,15 @@ mipi_dsi__draw(const hal_device_t *device, int x0, int y0, int x1, int y1, const
         case 3: out_x = y0; out_y = height - x1; break;
         default: out_x = x0; out_y = y0; break;
     }
+    out_x += margin;
+    out_y += margin;
+    /* DEBUG (flash hunt): the last draw, for the underrun monitor. */
+    mipi_dsi__dbg_draw_x = out_x;
+    mipi_dsi__dbg_draw_y = out_y;
+    mipi_dsi__dbg_draw_w = w;
+    mipi_dsi__dbg_draw_h = h;
+    mipi_dsi__dbg_draw_us = esp_timer_get_time();
+    ++mipi_dsi__dbg_draws;
     ppa_srm_oper_config_t operation = {
         .in = {
             .buffer = pixels,
@@ -242,8 +306,8 @@ mipi_dsi__draw(const hal_device_t *device, int x0, int y0, int x1, int y1, const
         .out = {
             .buffer = dsi->framebuffer,
             .buffer_size = (uint32_t)dsi->framebuffer_size,
-            .pic_w = (uint32_t)width,
-            .pic_h = (uint32_t)height,
+            .pic_w = config->width,
+            .pic_h = config->height,
             .block_offset_x = (uint32_t)out_x,
             .block_offset_y = (uint32_t)out_y,
             .srm_cm = PPA_SRM_COLOR_MODE_RGB565,
@@ -255,7 +319,13 @@ mipi_dsi__draw(const hal_device_t *device, int x0, int y0, int x1, int y1, const
         /* mipi_dsi__on_ppa_done()'s context: the PPA takes it per transaction. */
         .user_data = dsi,
     };
-    return ppa_do_scale_rotate_mirror(dsi->ppa, &operation) == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
+    esp_err_t error = ppa_do_scale_rotate_mirror(dsi->ppa, &operation);
+    /* DEBUG (flash hunt): large draws and any the PPA refuses. */
+    if (error != ESP_OK || w * h >= width * height / 8) {
+        ESP_LOGW(TAG, "DBG draw %d,%d-%d,%d rot %u out %d,%d: %s", x0, y0, x1, y1, dsi->rotation, out_x, out_y,
+                 esp_err_to_name(error));
+    }
+    return error == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
 }
 
 static void mipi_dsi__set_rotation(const hal_device_t *device, uint8_t rotation) {

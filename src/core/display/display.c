@@ -832,6 +832,9 @@ bruce_result_t display__init(void) {
 #endif
     s_buffered_rendering = config__get_display_buffered_rendering();
     s_dma_framebuffer = s_buffered_rendering && config__get_display_dma_framebuffer();
+    /* DEBUG (flash hunt): the render mode and where transfer buffers go. */
+    ESP_LOGW(TAG, "DBG init: buffered %d dma_fb %d transfer_caps 0x%lx", s_buffered_rendering, s_dma_framebuffer,
+             (unsigned long)display__transfer_caps());
     if (s_buffered_rendering) {
         s_framebuffer = display__alloc_framebuffer(&s_dma_framebuffer);
         if (s_framebuffer == NULL) {
@@ -863,6 +866,7 @@ bruce_result_t display__init(void) {
     s_rotation = DISPLAY__DEFAULT_ROTATION;
     display__configure_rotation();
     if (!display__reset_context_slot(&s_system_context)) {
+        ESP_LOGE(TAG, "failed to create the system context's lock");
         display__release_resources_locked();
         display__unlock();
         return BRUCE_ERR_NO_MEMORY;
@@ -877,6 +881,7 @@ bruce_result_t display__init(void) {
      * the renderer next needs either DMA buffer. */
     s_transfer_done = xSemaphoreCreateCounting(2, 0);
     if (s_transfer_done == NULL) {
+        ESP_LOGE(TAG, "failed to create the transfer semaphore");
         display__release_resources_locked();
         display__unlock();
         return BRUCE_ERR_NO_MEMORY;
@@ -903,6 +908,7 @@ bruce_result_t display__init(void) {
     }
     if (s_buffered_rendering) {
         bruce_result_t flush_result = display__flush();
+        if (flush_result != BRUCE_OK) ESP_LOGE(TAG, "DBG first flush failed: %d", (int)flush_result); /* DEBUG */
         if (flush_result == BRUCE_OK) display__fade_in();
         return flush_result;
     }

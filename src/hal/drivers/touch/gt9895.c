@@ -138,6 +138,15 @@ static void gt9895__report(const hal_device_t *device, const gt9895_t *chip, hal
         if (y >= config->height) y = config->height - 1;
     }
     hal_touch_orient(config != NULL ? &config->orientation : NULL, &x, &y);
+    if (config != NULL && config->margin > 0) {
+        bool swapped = config->orientation.swap_xy;
+        int32_t screen_w = (swapped ? config->height : config->width) - 2 * config->margin;
+        int32_t screen_h = (swapped ? config->width : config->height) - 2 * config->margin;
+        x -= config->margin;
+        y -= config->margin;
+        x = x < 0 ? 0 : x >= screen_w ? screen_w - 1 : x;
+        y = y < 0 ? 0 : y >= screen_h ? screen_h - 1 : y;
+    }
     out->pressed = true;
     out->x = x;
     out->y = y;

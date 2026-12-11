@@ -26,6 +26,12 @@ typedef struct {
 
 typedef struct {
     uint16_t width, height; /* The panel's own resolution, at rotation 0. */
+    /* Pixels left black on every side, inside which the screen is drawn:
+     * a panel with rounded corners shows all of a rectangle inset by at
+     * least 0.3 x the corner radius. The screen is then width - 2 * margin
+     * by height - 2 * margin (CONFIG_BRUCE_DISPLAY_WIDTH/HEIGHT). The same
+     * on every side, so the same at every rotation. */
+    uint16_t margin;
     uint8_t lanes;
     uint16_t lane_mbps;
     uint8_t dpi_clock_mhz;

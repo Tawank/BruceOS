@@ -84,6 +84,9 @@ CONFIG_BRUCE_BUTTON_SELECT_GPIO=35
 # HI8561's touch, board.c's "touch".
 CONFIG_BRUCE_TOUCH_ENABLED=y
 CONFIG_BRUCE_TOUCH_HAL=y
+# No Esc or launcher key: swipes in from the sides are Esc, up from the
+# bottom the launcher (down from the top is the system menu).
+CONFIG_BRUCE_TOUCH_EDGE_GESTURES=y
 
 # ---- Radios ----
 

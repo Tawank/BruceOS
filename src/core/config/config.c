@@ -168,6 +168,19 @@ static void config__set_defaults(config__t *cfg) {
     config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "SWIPE_DOWN");
     config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].action, "GUI=1 OVERLAY=1 menu");
     cfg->hotkeys.count++;
+#if CONFIG_BRUCE_TOUCH_EDGE_GESTURES
+    /* A touchscreen with no Esc or launcher key: a swipe in from either side
+     * is Esc, one up from the bottom opens the launcher. */
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "SWIPE_LEFT");
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].action, "bind BACK");
+    cfg->hotkeys.count++;
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "SWIPE_RIGHT");
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].action, "bind BACK");
+    cfg->hotkeys.count++;
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "SWIPE_UP");
+    config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].action, "launcher");
+    cfg->hotkeys.count++;
+#endif
 #endif
 
     cfg->ledBrightness = 50;

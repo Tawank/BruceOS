@@ -18,6 +18,9 @@
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
+#elif CONFIG_ESP_CONSOLE_UART
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
 #endif
 
 #include "core/process/process.h"
@@ -98,6 +101,13 @@ bruce_result_t stdio__init(void) {
         if (usb_serial_jtag_driver_install(&config) != ESP_OK) return BRUCE_ERR_IO;
     }
     usb_serial_jtag_vfs_use_driver();
+#elif CONFIG_ESP_CONSOLE_UART
+    /* A UART console (the ESP32-P4's UART0): its default VFS polls and
+     * can't wait for input (select() on stdin), so reads need the driver. */
+    if (!uart_is_driver_installed(CONFIG_ESP_CONSOLE_UART_NUM)) {
+        if (uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 1024, 0, 0, NULL, 0) != ESP_OK) return BRUCE_ERR_IO;
+    }
+    uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
 #endif
     return BRUCE_OK;
 }

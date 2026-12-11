@@ -1,5 +1,7 @@
 #include "system_menu_app.h"
 
+#include "sdkconfig.h"
+
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +33,7 @@
 
 /* Items whose action is "volume" or "brightness" are drawn as a slider filling
  * a row of its own; every run of other items shares one row of buttons. */
+#if !CONFIG_BRUCE_TOUCH_EDGE_GESTURES
 static const char *const SYSTEM_MENU__DEFAULT_ITEMS_JSON =
     "["
     "{\"icon\":\"cancel\",\"label\":\"Cancel\",\"action\":\"cancel\"},"
@@ -40,6 +43,7 @@ static const char *const SYSTEM_MENU__DEFAULT_ITEMS_JSON =
     "{\"icon\":\"apps\",\"label\":\"Launcher\",\"action\":\"launcher\"},"
     "{\"icon\":\"power\",\"label\":\"Off\",\"action\":\"shutdown now\"}"
     "]";
+#endif
 
 static const char *const SYSTEM_MENU__DEFAULT_EPAPER_ITEMS_JSON =
     "["
@@ -50,6 +54,20 @@ static const char *const SYSTEM_MENU__DEFAULT_EPAPER_ITEMS_JSON =
     "{\"icon\":\"sleep\",\"label\":\"Sleep\",\"action\":\"suspend\"},"
     "{\"icon\":\"power\",\"label\":\"Off\",\"action\":\"shutdown now\"}"
     "]";
+
+#if CONFIG_BRUCE_TOUCH_EDGE_GESTURES
+/* Touchscreens, as the T-Deck MAX's minus dithering: the screen's own edge
+ * swipes are Esc and the launcher (input_touch.c), so the menu keeps the
+ * settings and power. */
+static const char *const SYSTEM_MENU__DEFAULT_TOUCH_ITEMS_JSON =
+    "["
+    "{\"icon\":\"volume-high\",\"action\":\"volume\"},"
+    "{\"icon\":\"brightness\",\"action\":\"brightness\"},"
+    "{\"icon\":\"rotate\",\"label\":\"Rotate\",\"action\":\"display.rotate\"},"
+    "{\"icon\":\"sleep\",\"label\":\"Sleep\",\"action\":\"suspend\"},"
+    "{\"icon\":\"power\",\"label\":\"Off\",\"action\":\"shutdown now\"}"
+    "]";
+#endif
 
 static const char *const s_dither_names[BRUCE_DISPLAY_DITHER_COUNT] = {
     "Threshold", "Bayer 2", "Bayer 4", "Noise", "Blue", "Atkinson"};
@@ -72,8 +90,12 @@ static void system_menu__copy_json_string(cJSON *object, const char *key, char *
 }
 
 static size_t system_menu__load_items(system_menu__item_t *items, size_t capacity) {
-    const char *defaults =
-        display__is_epaper() ? SYSTEM_MENU__DEFAULT_EPAPER_ITEMS_JSON : SYSTEM_MENU__DEFAULT_ITEMS_JSON;
+    const char *defaults = display__is_epaper() ? SYSTEM_MENU__DEFAULT_EPAPER_ITEMS_JSON
+#if CONFIG_BRUCE_TOUCH_EDGE_GESTURES
+                                                : SYSTEM_MENU__DEFAULT_TOUCH_ITEMS_JSON;
+#else
+                                                : SYSTEM_MENU__DEFAULT_ITEMS_JSON;
+#endif
     char *json = memory__malloc(SYSTEM_MENU__CONFIG_MAX);
     if (json == NULL) return 0;
     bool configured =
