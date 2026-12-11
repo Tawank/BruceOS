@@ -25,10 +25,10 @@ static const mipi_dsi_init_cmd_t rm69a10_init[] = {
 };
 
 /* The glass's corners are rounded: the screen is drawn this far in on every
- * side so none of it is cut off (at least 0.3 x the corner radius; 16 covers
- * a radius up to 54). CONFIG_BRUCE_DISPLAY_WIDTH/HEIGHT in sdkconfig.defaults
+ * side so none of it is cut off (at least 0.3 x the corner radius; 24 covers
+ * a radius up to 80). CONFIG_BRUCE_DISPLAY_WIDTH/HEIGHT in sdkconfig.defaults
  * are 568 and 1232 less twice this. Not measured yet on the panel. */
-#define AMOLED_MARGIN 16
+#define AMOLED_MARGIN 24
 
 /* 2 lanes at 1 Gbps, 60 MHz pixel clock; timing from lilygo_device_driver. */
 static const mipi_dsi_config_t display_config = {

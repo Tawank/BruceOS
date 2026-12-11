@@ -44,12 +44,12 @@ CONFIG_BRUCE_BOARD_I2C_HAL=y
 # ---- Display ----
 
 # RM69A10, 568x1232 portrait, on MIPI-DSI: board.c's "display", dimmed through
-# "backlight". The screen is drawn inside board.c's AMOLED_MARGIN (16) on
-# every side, clear of the rounded corners: 568 - 32 by 1232 - 32.
-CONFIG_BRUCE_DISPLAY_WIDTH=536
-CONFIG_BRUCE_DISPLAY_HEIGHT=1200
+# "backlight". The screen is drawn inside board.c's AMOLED_MARGIN (24) on
+# every side, clear of the rounded corners: 568 - 48 by 1232 - 48.
+CONFIG_BRUCE_DISPLAY_WIDTH=520
+CONFIG_BRUCE_DISPLAY_HEIGHT=1184
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=0
-# 536 px across: text at the size of a 268 px screen.
+# 520 px across: text at the size of a 260 px screen.
 CONFIG_BRUCE_DISPLAY_UI_SCALE=2
 
 # ---- Audio ----
