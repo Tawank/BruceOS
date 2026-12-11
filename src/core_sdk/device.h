@@ -73,15 +73,18 @@ typedef enum {
 } bruce_usb_host_state_t;
 
 /**
- * @brief Powers the USB port from the battery and takes input from a USB device.
+ * @brief Powers the USB port (from the battery through the charger, or as the
+ * board wires its host port) and takes input from a USB device.
  *
  * Supported so far: boot-protocol keyboards and mice, and both at once on one
  * combo receiver (a mouse moves an on-screen
  * pointer and its left button touches where it points). The port stops being the USB
  * serial console. It goes back, and the power off, when the device is
- * unplugged, when none is plugged in within 15 s, or on device__usb_host_stop().
+ * unplugged, when none is plugged in within 15 s, or on device__usb_host_stop();
+ * where usb__host_by_default() (core_sdk/usb.h), only on device__usb_host_stop().
  *
- * @return BRUCE_ERR_BUSY while a computer or charger is plugged in;
+ * @return BRUCE_ERR_BUSY while a computer or charger is plugged in (boards
+ *         whose charger powers the port);
  *         BRUCE_ERR_UNSUPPORTED on boards that can't power the port.
  */
 bruce_result_t device__usb_host_start(void);

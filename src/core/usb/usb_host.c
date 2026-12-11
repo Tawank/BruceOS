@@ -15,6 +15,7 @@
 #include "core_sdk/notification.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/hal.h"
 #include "hal/hal_charger.h"
 #include "usb/usb_host.h"
 
@@ -59,9 +60,63 @@ typedef struct usb_host__session {
     usb_host__input_t inputs[USB_HOST__MAX_INPUTS];
 } usb_host__session_t;
 
+/* What powers the port's 5 V: a charger's OTG boost, or the board's
+ * "usb_host" device (its rails, if any). */
+typedef struct {
+    const hal_device_t *charger;
+    const hal_device_t *port;
+} usb_host__power_t;
+
 static volatile bruce_usb_host_state_t s_state = BRUCE_USB_HOST_OFF;
 static volatile bool s_stop;
+static bool s_stays_on; /* This session: usb_host__stays_on(). */
 static usb_host__session_t s_session;
+static usb_host__power_t s_power;
+
+static usb_host__power_t usb_host__power_source(void) {
+    return (usb_host__power_t){
+        .charger = hal_device_first(HAL_CLASS_CHARGER), .port = hal_device_find("usb_host")
+    };
+}
+
+bool usb_host__supported(void) {
+    usb_host__power_t power = usb_host__power_source();
+    return power.charger != NULL || power.port != NULL;
+}
+
+/* A port the board powers itself, on a PHY of its own (the P4's high-speed
+ * one; the console is elsewhere): nothing to save by stopping, so Host waits
+ * for devices for good. A charger's boost drains the battery, and the S3's
+ * port is its console's, so those stop once their device is gone. */
+bool usb_host__stays_on(void) {
+#if CONFIG_SOC_USB_UTMI_PHY_NUM > 0
+    usb_host__power_t power = usb_host__power_source();
+    return power.charger == NULL && power.port != NULL;
+#else
+    return false;
+#endif
+}
+
+/* Never 5 V from a charger against a computer or charger: the chip wouldn't
+ * notice them. OTG is the chip's own 5 V already on the port. A board's
+ * port is powered however the board wires it. */
+static bruce_result_t usb_host__power_on(const usb_host__power_t *power) {
+    if (power->charger == NULL) return hal_device_power(power->port, true);
+    bruce_device_power_t input;
+    bruce_result_t result = hal_charger_read(power->charger, false, &input);
+    if (result != BRUCE_OK) return result;
+    if (input.input != BRUCE_POWER_INPUT_NONE && input.input != BRUCE_POWER_INPUT_OTG) return BRUCE_ERR_BUSY;
+    return hal_charger_set_otg(power->charger, true);
+}
+
+static void usb_host__power_off(const usb_host__power_t *power) {
+    if (power->charger != NULL) {
+        (void)hal_charger_set_otg(power->charger, false);
+    } else {
+        (void)hal_device_power(power->port, false);
+    }
+}
+
 static void usb_host__pump(usb_host__session_t *session) {
     uint32_t flags = 0;
     (void)usb_host_lib_handle_events(pdMS_TO_TICKS(USB_HOST__STEP_MS), &flags);
@@ -231,11 +286,18 @@ static void usb_host__open(usb_host__session_t *session, uint8_t address) {
     s_state = BRUCE_USB_HOST_CONNECTED;
 }
 
-/* Until the device is unplugged, none comes within USB_HOST__WAIT_MS, or a stop.
+/* Until the device is unplugged, none comes within USB_HOST__WAIT_MS, or a
+ * stop; with s_stays_on, until a stop, taking each device plugged in.
  * Boot keyboards and mice (also both on one combo receiver) are the devices taken so far. */
 static void usb_host__serve(usb_host__session_t *session) {
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(USB_HOST__WAIT_MS);
-    while (!s_stop && !session->gone) {
+    while (!s_stop) {
+        if (session->gone) {
+            if (!s_stays_on) break;
+            usb_host__close(session);
+            session->gone = false;
+            s_state = BRUCE_USB_HOST_WAITING;
+        }
         usb_host__pump(session);
         if (session->mouse) pointer__poll();
         if (session->new_address != 0) {
@@ -243,14 +305,14 @@ static void usb_host__serve(usb_host__session_t *session) {
             session->new_address = 0;
             usb_host__open(session, address);
         }
-        if (session->device == NULL && (int32_t)(xTaskGetTickCount() - deadline) >= 0) break;
+        if (!s_stays_on && session->device == NULL && (int32_t)(xTaskGetTickCount() - deadline) >= 0) break;
     }
 }
 
 /* The stack and its client are up (device__usb_host_start()); this serves
  * the session and takes them down. */
 static void usb_host__task(void *context) {
-    const hal_device_t *charger = context;
+    const usb_host__power_t *power = context;
     usb_host__session_t *session = &s_session;
     usb_host__serve(session);
     usb_host__close(session);
@@ -264,24 +326,20 @@ static void usb_host__task(void *context) {
     }
     (void)usb_host_uninstall();
     usb__console_attach();
-    (void)hal_charger_set_otg(charger, false);
+    usb_host__power_off(power);
     s_state = BRUCE_USB_HOST_OFF;
     vTaskDelete(NULL);
 }
 
 bruce_result_t device__usb_host_start(void) {
-    const hal_device_t *charger = hal_device_first(HAL_CLASS_CHARGER);
-    if (charger == NULL) return BRUCE_ERR_UNSUPPORTED;
+    if (!usb_host__supported()) return BRUCE_ERR_UNSUPPORTED;
     if (s_state != BRUCE_USB_HOST_OFF) return BRUCE_OK;
     /* A device mode holds the port; core/usb/usb.c switches between them. */
     if (usb__mode() != BRUCE_USB_MODE_CONSOLE) return BRUCE_ERR_BUSY;
-    bruce_device_power_t power;
-    bruce_result_t result = hal_charger_read(charger, false, &power);
-    if (result != BRUCE_OK) return result;
-    /* Never 5 V against a computer or charger: the chip wouldn't notice them.
-     * OTG is the chip's own 5 V already on the port, not something plugged in. */
-    if (power.input != BRUCE_POWER_INPUT_NONE && power.input != BRUCE_POWER_INPUT_OTG) return BRUCE_ERR_BUSY;
-    result = hal_charger_set_otg(charger, true);
+    usb_host__power_t *power = &s_power;
+    *power = usb_host__power_source();
+    s_stays_on = usb_host__stays_on();
+    bruce_result_t result = usb_host__power_on(power);
     if (result != BRUCE_OK) return result;
     /* The stack comes up here, so a failure reaches the caller (the console,
      * where its log goes, is off meanwhile). */
@@ -289,7 +347,9 @@ bruce_result_t device__usb_host_start(void) {
     memset(session, 0, sizeof(*session));
     usb__console_detach();
     /* Any low or medium level: level 1 alone runs out once the board's other
-     * drivers (RMT for the LEDs, GPIO interrupts) have taken their lines. */
+     * drivers (RMT for the LEDs, GPIO interrupts) have taken their lines.
+     * Peripheral 0, the default: the S3's only OTG, the P4's high-speed one
+     * (the port the device modes use too). */
     const usb_host_config_t host_config = {.intr_flags = ESP_INTR_FLAG_LOWMED};
     const char *step = "install";
     esp_err_t err = usb_host_install(&host_config);
@@ -304,7 +364,7 @@ bruce_result_t device__usb_host_start(void) {
     }
     if (err != ESP_OK) {
         usb__console_attach();
-        (void)hal_charger_set_otg(charger, false);
+        usb_host__power_off(power);
         ESP_LOGW(TAG, "USB host could not start (%s): %s", step, esp_err_to_name(err));
         char text[BRUCE_NOTIFICATION_TEXT_MAX];
         snprintf(text, sizeof(text), "%s: %s", step, esp_err_to_name(err));
@@ -315,11 +375,11 @@ bruce_result_t device__usb_host_start(void) {
     }
     s_stop = false;
     s_state = BRUCE_USB_HOST_WAITING;
-    if (xTaskCreate(usb_host__task, "usb_host", USB_HOST__STACK, (void *)charger, 5, NULL) != pdPASS) {
+    if (xTaskCreate(usb_host__task, "usb_host", USB_HOST__STACK, power, 5, NULL) != pdPASS) {
         (void)usb_host_client_deregister(session->client);
         (void)usb_host_uninstall();
         usb__console_attach();
-        (void)hal_charger_set_otg(charger, false);
+        usb_host__power_off(power);
         s_state = BRUCE_USB_HOST_OFF;
         return BRUCE_ERR_NO_MEMORY;
     }
@@ -334,6 +394,10 @@ bruce_result_t device__usb_host_stop(void) {
 bruce_usb_host_state_t device__usb_host_state(void) { return s_state; }
 
 #else
+
+bool usb_host__supported(void) { return false; }
+
+bool usb_host__stays_on(void) { return false; }
 
 bruce_result_t device__usb_host_start(void) { return BRUCE_ERR_UNSUPPORTED; }
 

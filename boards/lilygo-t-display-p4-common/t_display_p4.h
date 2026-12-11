@@ -106,6 +106,17 @@ HAL_DEVICE(
  * through its enable while Wi-Fi and Bluetooth are off. */
 HAL_DEVICE(coprocessor, .driver = &esp_hosted_driver, HAL_PINS({"enable", HAL_PIN(xl9535, 12)}));
 
+/* USB Host mode (core/usb/usb_host.c) on the P4's high-speed OTG port (pins
+ * DM/DP), wired in parallel to the USB-A and the left USB-C; the right
+ * USB-C is a USB-serial chip on UART0. One device at a time, on either.
+ * No rails: the USB-A's TPS2051 switch is always enabled, fed from VCC_5V,
+ * which only USB-C input supplies (the battery's boost doesn't reach it), so
+ * a device on the USB-A is powered only while a USB-C cable is plugged in.
+ * The left USB-C is a sink (5.1 k CC pull-downs) and never gives 5 V: a
+ * device on it needs its own power, e.g. a powered hub. The PHY's supply
+ * is XL9535 pin 8, on from boot. */
+HAL_DEVICE(usb_host);
+
 #define T_DISPLAY_P4_DEVICES                                                                      \
     &dphy_power, &io_power, &spi2_quiet, &i2c0, &i2c1, &xl9535, &battery, &codec, &spi2, &spi3, &sd_power, &sd, &lora,     \
-        &coprocessor
+        &coprocessor, &usb_host

@@ -8,7 +8,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "hal/hal.h"
 
 #if CONFIG_SOC_USB_OTG_SUPPORTED
 #include "esp_private/usb_phy.h"
@@ -52,12 +51,7 @@ static void usb__unlock(void) { xSemaphoreGive(s_lock); }
 bool usb__mode_supported(bruce_usb_mode_t mode) {
     switch (mode) {
         case BRUCE_USB_MODE_CONSOLE: return true;
-        case BRUCE_USB_MODE_HOST:
-#if CONFIG_SOC_USB_OTG_SUPPORTED
-            return hal_device_first(HAL_CLASS_CHARGER) != NULL;
-#else
-            return false;
-#endif
+        case BRUCE_USB_MODE_HOST: return usb_host__supported();
         default: return usb_device__supported(mode);
     }
 }
@@ -97,9 +91,14 @@ bruce_result_t usb__set_mode(bruce_usb_mode_t mode) {
     return result;
 }
 
+bool usb__host_by_default(void) { return usb_host__stays_on(); }
+
+/* The setting stores Console for Host: Host by default where it stays on. */
 bruce_usb_mode_t usb__boot_mode(void) {
     int mode = config__get_usb_boot_mode();
-    if (mode <= BRUCE_USB_MODE_HOST || mode >= BRUCE_USB_MODE_COUNT) return BRUCE_USB_MODE_CONSOLE;
+    if (mode <= BRUCE_USB_MODE_HOST || mode >= BRUCE_USB_MODE_COUNT) {
+        return usb__host_by_default() ? BRUCE_USB_MODE_HOST : BRUCE_USB_MODE_CONSOLE;
+    }
     return (bruce_usb_mode_t)mode;
 }
 

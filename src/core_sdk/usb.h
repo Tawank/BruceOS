@@ -22,18 +22,20 @@ typedef enum {
 
 /**
  * @brief Whether this board can use `mode`. Host also needs a charger able to
- * power the port; Drive and MTP need PSRAM and the usb_storage library in /lib.
+ * power the port or a host port the board powers itself (T-Display-P4); Drive
+ * and MTP need PSRAM and the usb_storage library in /lib.
  */
 bool usb__mode_supported(bruce_usb_mode_t mode);
 
-/** @brief The mode in use now. Host falls back to Console once its device is gone. */
+/** @brief The mode in use now. Host falls back to Console once its device is gone, unless usb__host_by_default(). */
 bruce_usb_mode_t usb__mode(void);
 
 /**
  * @brief Switches the port to `mode` now. Not remembered; see usb__set_boot_mode().
  *
  * @return BRUCE_ERR_UNSUPPORTED if the board can't;
- *         BRUCE_ERR_BUSY for Host while a computer or charger is plugged in,
+ *         BRUCE_ERR_BUSY for Host while a computer or charger is plugged in
+ *         (boards whose charger powers the port),
  *         and for Drive while a file on the SD card is open;
  *         BRUCE_ERR_NOT_FOUND for Drive without an SD card;
  *         BRUCE_ERR_NOT_INITIALIZED for Drive and MTP while the usb_storage
@@ -42,10 +44,18 @@ bruce_usb_mode_t usb__mode(void);
  */
 bruce_result_t usb__set_mode(bruce_usb_mode_t mode);
 
-/** @brief The mode applied at boot (Console unless set). */
+/**
+ * @brief Whether Host is the port's default mode, in place of Console: the
+ * board powers its host port itself and the console isn't on it (T-Display-P4).
+ * There Host keeps waiting for devices, taking each one plugged in, until
+ * another mode is chosen.
+ */
+bool usb__host_by_default(void);
+
+/** @brief The mode applied at boot (Console, or Host where usb__host_by_default(), unless set). */
 bruce_usb_mode_t usb__boot_mode(void);
 
-/** @brief Remembers `mode` for the next boots. Host is never remembered: it becomes Console. */
+/** @brief Remembers `mode` for the next boots. Host is stored as the default: Console, or Host where usb__host_by_default(). */
 bruce_result_t usb__set_boot_mode(bruce_usb_mode_t mode);
 
 /**

@@ -2078,6 +2078,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(usb__mode),
     ESP_ELFSYM_EXPORT(usb__set_mode),
     ESP_ELFSYM_EXPORT(usb__boot_mode),
+    ESP_ELFSYM_EXPORT(usb__host_by_default),
     ESP_ELFSYM_EXPORT(usb__set_boot_mode),
     ESP_ELFSYM_EXPORT(usb__connected),
     ESP_ELFSYM_EXPORT(usb__hid_keyboard),

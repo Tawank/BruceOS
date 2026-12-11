@@ -12,6 +12,13 @@ void usb__console_detach(void);
 /* Gives the PHY back to the console once the OTG controller let go of it. */
 void usb__console_attach(void);
 
+/* core/usb/usb_host.c: whether the board can power a device on the port,
+ * through a charger's OTG boost or its "usb_host" HAL device. */
+bool usb_host__supported(void);
+/* Host keeps waiting for devices instead of stopping, and is the port's
+ * default mode (usb__host_by_default()). */
+bool usb_host__stays_on(void);
+
 /* core/usb/usb_device.c: Drive, MTP and HID. One at a time; the caller
  * (core/usb/usb.c) serializes them and stops Host first. */
 bool usb_device__supported(bruce_usb_mode_t mode);

@@ -896,13 +896,13 @@ typedef struct {
     bruce_usb_mode_t mode;
     const char *name;  /* For "config usb mode <name>". */
     const char *label;
-    const char *hint;
+    const char *hint; /* Printed by "config usb mode <name>". */
 } config_app__usb_mode_info_t;
 
 static const config_app__usb_mode_info_t s_usb_modes[] = {
     {BRUCE_USB_MODE_CONSOLE, "console", "Serial", "Default: the USB port is Bruce's serial console."},
     {BRUCE_USB_MODE_HOST, "host", "Host",
-     "Bruce powers the port: plug a keyboard or mouse in within 15 s to control Bruce with it. Not remembered."},
+     "Plug a keyboard or mouse in to control Bruce with it."},
     {BRUCE_USB_MODE_DRIVE, "drive", "USB Drive (SD Card)",
      "Plug Bruce into a computer: the SD card shows up as a drive. Bruce can't use the card meanwhile; eject it "
      "on the computer before switching back."},
@@ -945,23 +945,19 @@ static bruce_result_t config_app__usb_switch(bruce_usb_mode_t mode) {
 static int config_app__usb_gui(void) {
     for (;;) {
         bruce_usb_mode_t current = usb__mode();
-        bruce_usb_mode_t boot = usb__boot_mode();
-        const config_app__usb_mode_info_t *info = config_app__usb_mode_info(current);
-        const char *status = config_app__usb_status(current);
-        char message[320];
-        snprintf(message, sizeof(message), "%s%s%s\n%s", info->label, status[0] != '\0' ? ": " : "", status,
-                 info->hint);
+        char title[64];
+        snprintf(title, sizeof(title), "USB Mode (selected: %s)", config_app__usb_mode_info(current)->label);
         bruce_dialog_choice_t choices[CONFIG_APP__USB_MODE_COUNT + 1];
         size_t count = 0;
         for (size_t i = 0; i < CONFIG_APP__USB_MODE_COUNT; ++i) {
             if (!usb__mode_supported(s_usb_modes[i].mode)) continue;
-            const char *right = s_usb_modes[i].mode == current ? "on" : s_usb_modes[i].mode == boot ? "boot" : NULL;
-            choices[count++] = (bruce_dialog_choice_t){
-                .label = s_usb_modes[i].label, .value = s_usb_modes[i].name, .right_text = right};
+            /* Host takes Serial's place as the default: the console isn't on this port. */
+            if (s_usb_modes[i].mode == BRUCE_USB_MODE_CONSOLE && usb__host_by_default()) continue;
+            choices[count++] = (bruce_dialog_choice_t){.label = s_usb_modes[i].label, .value = s_usb_modes[i].name};
         }
         choices[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_ex("USB Mode", message, choices, count, &selected, BRUCE_DIALOG_WINDOW);
+        bruce_result_t result = dialog__choice_ex(title, NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == count - 1)) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         bruce_usb_mode_t mode = BRUCE_USB_MODE_CONSOLE;
