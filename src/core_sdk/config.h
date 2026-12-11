@@ -453,6 +453,23 @@ int config__get_display_dither(void);
 bruce_result_t config__set_display_dither(int value);
 
 /**
+ * @brief The UI scale, 1-4: what the system UI multiplies its text, rows
+ * and bars by. Apps read it with display__ui_scale(), which needs no
+ * permission.
+ *
+ * @permission config
+ */
+int config__get_display_ui_scale(void);
+
+/**
+ * @brief Sets config__get_display_ui_scale(). Screens drawn after this use it.
+ *
+ * @param value 1-4; anything else becomes the board's default.
+ * @permission config
+ */
+bruce_result_t config__set_display_ui_scale(int value);
+
+/**
  * @brief Launcher command run at startup.
  *
  * @permission config

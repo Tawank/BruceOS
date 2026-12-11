@@ -204,6 +204,7 @@ typedef struct {
     int prompt_y, prompt_size;
     int textbox_y, textbox_h, input_y, input_size;
     int keys_y, cell_w, cell_h, label_size;
+    int scale, margin; /* display__ui_scale(), and DIALOG__MARGIN times it. */
 } dialog__layout_t;
 
 static const char *
@@ -315,7 +316,7 @@ static void dialog__input_clear_and_title(const char *title, const dialog__layou
     display__set_text_color(config__high_contrast_text_on(pri));
     display__set_text_size(layout->title_size);
     display__set_text_bg_color(pri);
-    display__set_cursor(DIALOG__MARGIN, (layout->title_h - DIALOG__CHAR_H * layout->title_size) / 2);
+    display__set_cursor(layout->margin, (layout->title_h - DIALOG__CHAR_H * layout->title_size) / 2);
     display__print(title != NULL ? title : "");
 }
 
@@ -345,36 +346,41 @@ static uint16_t dialog__input_primary_color(void) {
 
 static dialog__layout_t dialog__keyboard_layout(const dialog__keyboard_state_t *st) {
     int w = display__width(), h = display__height();
+    int s = display__ui_scale();
     dialog__layout_t layout = {
-        .title_size = DIALOG__TEXT_SIZE, .prompt_size = DIALOG__TEXT_SIZE, .input_size = DIALOG__TEXT_SIZE
+        .title_size = DIALOG__TEXT_SIZE * s,
+        .prompt_size = DIALOG__TEXT_SIZE * s,
+        .input_size = DIALOG__TEXT_SIZE * s,
+        .scale = s,
+        .margin = DIALOG__MARGIN * s,
     };
     if (st->cols == DIALOG__TEXT_COLS) {
-        layout.prompt_y = DIALOG__MARGIN;
-        layout.textbox_y = DIALOG__CHAR_H + 4;
-        layout.textbox_h = DIALOG__CHAR_H * 2;
-        layout.input_y = layout.textbox_y - 1;
-        layout.input_size = 2;
-        layout.keys_y = DIALOG__CHAR_H * 3 + 4;
-        layout.label_size = 2;
+        layout.prompt_y = DIALOG__MARGIN * s;
+        layout.textbox_y = (DIALOG__CHAR_H + 4) * s;
+        layout.textbox_h = DIALOG__CHAR_H * 2 * s;
+        layout.input_y = layout.textbox_y - s;
+        layout.input_size = 2 * s;
+        layout.keys_y = (DIALOG__CHAR_H * 3 + 4) * s;
+        layout.label_size = 2 * s;
     } else if (st->cols == DIALOG__NUMPAD_COLS) {
-        bool roomy = h >= DIALOG__NUMPAD_ROOMY_HEIGHT;
-        layout.title_h = DIALOG__CHAR_H + 4;
-        layout.prompt_size = 2;
-        layout.prompt_y = layout.title_h + 4;
-        layout.textbox_y = layout.prompt_y + DIALOG__CHAR_H * layout.prompt_size + 2;
-        layout.input_size = roomy ? 3 : 2;
-        layout.textbox_h = DIALOG__CHAR_H * layout.input_size + 6;
+        bool roomy = h / s >= DIALOG__NUMPAD_ROOMY_HEIGHT;
+        layout.title_h = (DIALOG__CHAR_H + 4) * s;
+        layout.prompt_size = 2 * s;
+        layout.prompt_y = layout.title_h + 4 * s;
+        layout.textbox_y = layout.prompt_y + DIALOG__CHAR_H * layout.prompt_size + 2 * s;
+        layout.input_size = (roomy ? 3 : 2) * s;
+        layout.textbox_h = DIALOG__CHAR_H * layout.input_size + 6 * s;
         layout.input_y = layout.textbox_y + (layout.textbox_h - DIALOG__CHAR_H * layout.input_size) / 2;
-        layout.keys_y = layout.textbox_y + layout.textbox_h + 4;
-        layout.label_size = roomy ? 2 : 1;
+        layout.keys_y = layout.textbox_y + layout.textbox_h + 4 * s;
+        layout.label_size = (roomy ? 2 : 1) * s;
     } else {
-        layout.title_h = DIALOG__CHAR_H + 4;
-        layout.prompt_y = DIALOG__CHAR_H + 8;
-        layout.textbox_y = DIALOG__CHAR_H * 2 + 10;
-        layout.textbox_h = DIALOG__CHAR_H * 2 + 4;
-        layout.input_y = layout.textbox_y - 1;
-        layout.keys_y = DIALOG__CHAR_H * 5 + 12;
-        layout.label_size = DIALOG__TEXT_SIZE;
+        layout.title_h = (DIALOG__CHAR_H + 4) * s;
+        layout.prompt_y = (DIALOG__CHAR_H + 8) * s;
+        layout.textbox_y = (DIALOG__CHAR_H * 2 + 10) * s;
+        layout.textbox_h = (DIALOG__CHAR_H * 2 + 4) * s;
+        layout.input_y = layout.textbox_y - s;
+        layout.keys_y = (DIALOG__CHAR_H * 5 + 12) * s;
+        layout.label_size = DIALOG__TEXT_SIZE * s;
     }
     layout.cell_w = w / st->cols;
     layout.cell_h = (h - layout.keys_y) / st->rows;
@@ -430,13 +436,13 @@ static void dialog__keyboard_draw_cell(
         display__set_text_color(text);
     }
     int text_size = layout->label_size;
-    if (st->cols == 12 && row == 4 && col == 10) text_size = DIALOG__TEXT_SIZE;
+    if (st->cols == 12 && row == 4 && col == 10) text_size = DIALOG__TEXT_SIZE * layout->scale;
     int label_x = x + (key_w - dialog__utf8_length(label) * DIALOG__CHAR_W * text_size) / 2;
     int label_y = y + (cell_h - DIALOG__CHAR_H * text_size) / 2;
     if (label_x < x + 1) label_x = x + 1;
     if (label_y < y + 1) label_y = y + 1;
-    if (row != st->rows - 1) label_y -= 2;
-    else if (st->cols == 12 && col != 10) label_y -= 2;
+    if (row != st->rows - 1) label_y -= 2 * layout->scale;
+    else if (st->cols == 12 && col != 10) label_y -= 2 * layout->scale;
     display__set_text_size(text_size);
     display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
     display__set_cursor(label_x, label_y);
@@ -456,25 +462,22 @@ static bruce_result_t dialog__keyboard_draw(dialog__keyboard_state_t *st, dialog
     display__set_text_color(dialog__input_text_color());
     display__set_text_size(layout.prompt_size);
     display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
-    display__set_cursor(DIALOG__MARGIN, layout.prompt_y);
+    int margin = layout.margin;
+    display__set_cursor(margin, layout.prompt_y);
     display__print(st->prompt != NULL ? st->prompt : (st->title != NULL ? st->title : ""));
-    if (layout.prompt_size == DIALOG__TEXT_SIZE) {
+    if (layout.prompt_size == DIALOG__TEXT_SIZE * layout.scale) {
         char counter[32];
         snprintf(counter, sizeof(counter), "%zu/%zu", st->len, st->max_len);
-        display__set_cursor(w - (int)strlen(counter) * DIALOG__CHAR_W - DIALOG__MARGIN, layout.prompt_y);
+        display__set_cursor(w - (int)strlen(counter) * DIALOG__CHAR_W * layout.prompt_size - margin, layout.prompt_y);
         display__print(counter);
     }
     display__fill_rect(
-        DIALOG__MARGIN, layout.textbox_y, w - 2 * DIALOG__MARGIN, layout.textbox_h,
-        dialog__input_background_color()
+        margin, layout.textbox_y, w - 2 * margin, layout.textbox_h, dialog__input_background_color()
     );
-    display__draw_rect(
-        DIALOG__MARGIN, layout.textbox_y, w - 2 * DIALOG__MARGIN, layout.textbox_h,
-        dialog__input_primary_color()
-    );
+    display__draw_rect(margin, layout.textbox_y, w - 2 * margin, layout.textbox_h, dialog__input_primary_color());
     int input_text_size = layout.input_size;
     display__set_text_size(input_text_size);
-    int max_chars = (w - 4 * DIALOG__MARGIN) / (DIALOG__CHAR_W * input_text_size);
+    int max_chars = (w - 4 * margin) / (DIALOG__CHAR_W * input_text_size);
     if (max_chars < 1) max_chars = 1;
     size_t view_start = 0;
     int chars_before_cursor = 0;
@@ -486,7 +489,7 @@ static bruce_result_t dialog__keyboard_draw(dialog__keyboard_state_t *st, dialog
         chars_before_cursor--;
     }
 
-    int input_x = DIALOG__MARGIN + 2;
+    int input_x = margin + 2 * layout.scale;
     int input_y = layout.input_y;
     int cursor_column = chars_before_cursor;
     int drawn_chars = 0;
@@ -510,14 +513,14 @@ static bruce_result_t dialog__keyboard_draw(dialog__keyboard_state_t *st, dialog
     if (st->cursor >= st->len) cursor_column = drawn_chars;
     display__fill_rect(
         input_x + cursor_column * DIALOG__CHAR_W * input_text_size,
-        input_y + 2,
-        1,
-        DIALOG__CHAR_H * input_text_size - 2,
+        input_y + 2 * layout.scale,
+        layout.scale,
+        DIALOG__CHAR_H * input_text_size - 2 * layout.scale,
         dialog__input_text_color()
     );
     if (!st->keys_shown) {
-        display__set_text_size(DIALOG__TEXT_SIZE);
-        display__set_cursor(DIALOG__MARGIN, layout.textbox_y + layout.textbox_h + 4);
+        display__set_text_size(DIALOG__TEXT_SIZE * layout.scale);
+        display__set_cursor(margin, layout.textbox_y + layout.textbox_h + 4 * layout.scale);
         display__print("Enter: OK   Esc: cancel");
         return display__present();
     }

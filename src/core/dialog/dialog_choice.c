@@ -173,16 +173,18 @@ static void dialog__gui_draw_row_label(
  * positioned at `window_start`'s fraction of the scrollable range. No-ops
  * when everything already fits (total <= visible). */
 static void dialog__gui_draw_scrollbar(
-    int x, int y, int h, int window_start, int visible, int total, uint16_t track_color, uint16_t thumb_color
+    int x, int y, int h, int window_start, int visible, int total, uint16_t track_color, uint16_t thumb_color,
+    int scale
 ) {
     if (total <= visible || h <= 4 || visible <= 0) return;
-    display__draw_rect(x, y, DIALOG__SCROLLBAR_W, h, track_color);
+    int bar_w = DIALOG__SCROLLBAR_W * scale;
+    display__draw_rect(x, y, bar_w, h, track_color);
     int thumb_h = h * visible / total;
-    if (thumb_h < 6) thumb_h = 6;
+    if (thumb_h < 6 * scale) thumb_h = 6 * scale;
     if (thumb_h > h) thumb_h = h;
     int max_scroll = total - visible;
     int thumb_y = max_scroll > 0 ? y + (h - thumb_h) * window_start / max_scroll : y;
-    display__fill_rect(x, thumb_y, DIALOG__SCROLLBAR_W, thumb_h, thumb_color);
+    display__fill_rect(x, thumb_y, bar_w, thumb_h, thumb_color);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -199,9 +201,10 @@ static void dialog__gui_draw_scrollbar(
 static void dialog__gui_choice_draw_list(
     const bruce_dialog_choice_t *choices, const int *order, int total, int selected, int first_visible,
     int items_per_page, int list_y, int content_left, int content_w, int row_h, int list_h, int text_size,
-    bruce_display_color_t background_color, bruce_display_color_t text_color, uint16_t border, uint64_t now,
-    uint64_t selected_at, bool *out_selected_overflows
+    int scale, bruce_display_color_t background_color, bruce_display_color_t text_color, uint16_t border,
+    uint64_t now, uint64_t selected_at, bool *out_selected_overflows
 ) {
+    int margin = DIALOG__MARGIN * scale;
     /* One row more than fits, cut at the list's bottom edge, shows that the list scrolls. */
     int last_visible = first_visible + items_per_page;
     if (last_visible >= total) { last_visible = total - 1; }
@@ -212,7 +215,7 @@ static void dialog__gui_choice_draw_list(
      * scrollbar; every row's fill and label shrink to make room for it
      * rather than being drawn under it. */
     bool list_scrollable = total > items_per_page;
-    int row_w = list_scrollable ? content_w - DIALOG__SCROLLBAR_W - DIALOG__SCROLLBAR_GAP : content_w;
+    int row_w = list_scrollable ? content_w - (DIALOG__SCROLLBAR_W + DIALOG__SCROLLBAR_GAP) * scale : content_w;
 
     int text_h = DIALOG__CHAR_H * text_size;
     for (int i = first_visible; i <= last_visible; ++i) {
@@ -228,8 +231,8 @@ static void dialog__gui_choice_draw_list(
         }
         display__set_text_size(text_size);
         display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
-        int label_left = content_left + DIALOG__MARGIN;
-        int label_right = content_left + row_w - DIALOG__MARGIN;
+        int label_left = content_left + margin;
+        int label_right = content_left + row_w - margin;
         const bruce_icon_t *icon = icon__get(choices[index].icon_name);
         if (icon != NULL) {
             int icon_size = text_h;
@@ -243,12 +246,12 @@ static void dialog__gui_choice_draw_list(
                 icon_size,
                 is_selected ? background_color : text_color
             );
-            label_left += icon_size + DIALOG__MARGIN;
+            label_left += icon_size + margin;
         }
         if (choices[index].right_text != NULL && choices[index].right_text[0] != '\0') {
             display__draw_right_string(choices[index].right_text, label_right, y + 1);
             label_right -= (int)dialog__utf8_columns(choices[index].right_text) * DIALOG__CHAR_W * text_size +
-                           DIALOG__MARGIN;
+                           margin;
         }
         dialog__gui_draw_row_label(
             choices[index].label,
@@ -265,8 +268,8 @@ static void dialog__gui_choice_draw_list(
 
     if (list_scrollable) {
         dialog__gui_draw_scrollbar(
-            content_left + row_w + DIALOG__SCROLLBAR_GAP, list_y, list_h, first_visible, items_per_page, total,
-            border, text_color
+            content_left + row_w + DIALOG__SCROLLBAR_GAP * scale, list_y, list_h, first_visible, items_per_page,
+            total, border, text_color, scale
         );
     }
 }
@@ -280,18 +283,19 @@ typedef struct {
     int cols, rows, total_rows;
     int row_h, cell_w, width;
     int icon_size;
+    int scale;
 } dialog__choice_rows_t;
 
 static dialog__choice_rows_t dialog__choice_rows(
-    bool grid, bool labels, int columns, int total, int content_w, int list_h, int list_row_h
+    bool grid, bool labels, int columns, int total, int content_w, int list_h, int list_row_h, int scale
 ) {
-    dialog__choice_rows_t r = {.grid = grid, .labels = labels, .cols = 1, .row_h = list_row_h};
+    dialog__choice_rows_t r = {.grid = grid, .labels = labels, .cols = 1, .row_h = list_row_h, .scale = scale};
     if (grid) {
         r.cols = columns > 0 ? columns : DIALOG__GRID_COLUMNS;
         if (r.cols > total) r.cols = total;
         if (r.cols < 1) r.cols = 1;
         /* A few big cells rather than shrinking them to fit everything: more scrolls. */
-        r.rows = list_h >= DIALOG__GRID_TALL_H ? 3 : 2;
+        r.rows = list_h >= DIALOG__GRID_TALL_H * scale ? 3 : 2;
     } else {
         r.rows = list_h / list_row_h;
     }
@@ -299,17 +303,18 @@ static dialog__choice_rows_t dialog__choice_rows(
     if (grid && r.rows > r.total_rows) r.rows = r.total_rows;
     if (r.rows < 1) r.rows = 1;
     if (grid) r.row_h = list_h / r.rows;
-    r.width = r.total_rows > r.rows ? content_w - DIALOG__SCROLLBAR_W - DIALOG__SCROLLBAR_GAP : content_w;
+    r.width = r.total_rows > r.rows ? content_w - (DIALOG__SCROLLBAR_W + DIALOG__SCROLLBAR_GAP) * scale : content_w;
     r.cell_w = r.width / r.cols;
     if (grid) {
-        /* As big as the cell takes beside the label, snapped to 36 or 72:
-         * one and a half or three times the icons' 24px, so their 2px
-         * lines come out an even 3px or 6px. */
-        int label_h = labels ? DIALOG__CHAR_H + DIALOG__GRID_LABEL_GAP : 0;
-        int icon_size = r.cell_w - DIALOG__GRID_ICON_PAD;
-        if (r.row_h - label_h - DIALOG__GRID_ICON_PAD < icon_size) icon_size = r.row_h - label_h - DIALOG__GRID_ICON_PAD;
-        if (icon_size >= 72) icon_size = 72;
-        else if (icon_size >= 36) icon_size = 36;
+        /* As big as the cell takes beside the label, snapped to a multiple
+         * of 36, one and a half times the icons' 24px, so their 2px lines
+         * come out an even 3px each step: 36 or 72, times the UI scale. */
+        int label_h = labels ? (DIALOG__CHAR_H + DIALOG__GRID_LABEL_GAP) * scale : 0;
+        int pad = DIALOG__GRID_ICON_PAD * scale;
+        int icon_size = r.cell_w - pad;
+        if (r.row_h - label_h - pad < icon_size) icon_size = r.row_h - label_h - pad;
+        if (icon_size >= 72 * scale) icon_size = 72 * scale;
+        else if (icon_size >= 36) icon_size -= icon_size % 36;
         if (icon_size < 16) icon_size = 16;
         r.icon_size = icon_size;
     }
@@ -343,16 +348,17 @@ static int dialog__grid_step(int selected, int delta, int cols, int total) {
 /* A label centred in `width` px from x; one that doesn't fit is drawn like a
  * list row's (cut with ">", scrolling while selected). */
 static void dialog__gui_draw_centered_label(
-    const char *label, int x, int y, int width, bool selected, uint64_t selected_for_ms, bool *out_overflow
+    const char *label, int x, int y, int width, int text_size, bool selected, uint64_t selected_for_ms,
+    bool *out_overflow
 ) {
     if (label == NULL || width <= 0) return;
-    int text_w = (int)dialog__utf8_columns(label) * DIALOG__CHAR_W;
+    int text_w = (int)dialog__utf8_columns(label) * DIALOG__CHAR_W * text_size;
     if (text_w <= width) {
         display__set_cursor(x + (width - text_w) / 2, y);
         display__print(label);
         return;
     }
-    dialog__gui_draw_row_label(label, x, y, width, DIALOG__TEXT_SIZE, selected, selected_for_ms, out_overflow);
+    dialog__gui_draw_row_label(label, x, y, width, text_size, selected, selected_for_ms, out_overflow);
 }
 
 /* One page of the grid: an icon tile per choice with its label under it, the
@@ -364,9 +370,11 @@ static void dialog__gui_choice_draw_grid(
     uint64_t selected_at, bool *out_selected_overflows
 ) {
     *out_selected_overflows = false;
-    display__set_text_size(DIALOG__TEXT_SIZE);
+    int scale = r->scale;
+    int margin = DIALOG__MARGIN * scale;
+    display__set_text_size(DIALOG__TEXT_SIZE * scale);
     display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
-    int label_h = r->labels ? DIALOG__CHAR_H + DIALOG__GRID_LABEL_GAP : 0;
+    int label_h = r->labels ? (DIALOG__CHAR_H + DIALOG__GRID_LABEL_GAP) * scale : 0;
     for (int row = 0; row < r->rows; ++row) {
         for (int col = 0; col < r->cols; ++col) {
             int i = (first_row + row) * r->cols + col;
@@ -378,7 +386,8 @@ static void dialog__gui_choice_draw_grid(
             /* The fill covers the whole cell, icon and label together. */
             if (is_selected) {
                 display__fill_round_rect(
-                    cell_x + 2, cell_y + 2, r->cell_w - 4, r->row_h - 4, DIALOG__WINDOW_RADIUS, text_color
+                    cell_x + 2 * scale, cell_y + 2 * scale, r->cell_w - 4 * scale, r->row_h - 4 * scale,
+                    DIALOG__WINDOW_RADIUS * scale, text_color
                 );
             }
             bruce_display_color_t color = is_selected ? background_color : text_color;
@@ -394,17 +403,17 @@ static void dialog__gui_choice_draw_grid(
             if (r->labels) {
                 display__set_text_color(color);
                 dialog__gui_draw_centered_label(
-                    choices[index].label, cell_x + 2 * DIALOG__MARGIN,
-                    icon_top + r->icon_size + DIALOG__GRID_LABEL_GAP, r->cell_w - 4 * DIALOG__MARGIN, is_selected,
-                    now - selected_at, is_selected ? out_selected_overflows : NULL
+                    choices[index].label, cell_x + 2 * margin, icon_top + r->icon_size + DIALOG__GRID_LABEL_GAP * scale,
+                    r->cell_w - 4 * margin, DIALOG__TEXT_SIZE * scale, is_selected, now - selected_at,
+                    is_selected ? out_selected_overflows : NULL
                 );
             }
         }
     }
     if (r->total_rows > r->rows) {
         dialog__gui_draw_scrollbar(
-            content_left + r->width + DIALOG__SCROLLBAR_GAP, list_y, list_h, first_row, r->rows, r->total_rows,
-            border, text_color
+            content_left + r->width + DIALOG__SCROLLBAR_GAP * scale, list_y, list_h, first_row, r->rows,
+            r->total_rows, border, text_color, scale
         );
     }
 }
@@ -463,10 +472,11 @@ bruce_result_t dialog__draw_window(bruce_dialog_window_area_t *out_area) {
         out_area->y = r->compact_padding_top;
         out_area->height = h - r->compact_padding_top;
     } else {
-        out_area->x = r->padding_left;
-        out_area->y = r->padding_top;
-        out_area->width = w - r->padding_left - r->padding_right;
-        out_area->height = h - r->padding_top - r->padding_bottom;
+        int scale = dialog__ui_scale();
+        out_area->x = r->padding_left * scale;
+        out_area->y = r->padding_top * scale;
+        out_area->width = w - (r->padding_left + r->padding_right) * scale;
+        out_area->height = h - (r->padding_top + r->padding_bottom) * scale;
     }
     if (r->draw_border != NULL) r->draw_border(s_window_renderer_context);
     if (r->draw_status != NULL) {
@@ -503,6 +513,11 @@ bruce_result_t dialog__gui_choice(
     int h = display__height();
     bool compact = dialog__gui_compact(w, h);
     bool window = o->style == BRUCE_DIALOG_STYLE_WINDOW && s_window_renderer_set;
+    /* A quarter-screen preview tile stays at 1x: it shows the layout, not readable text. */
+    int scale = compact ? 1 : dialog__ui_scale();
+    int margin = DIALOG__MARGIN * scale;
+    int small_text = DIALOG__TEXT_SIZE * scale;
+    int char_h = DIALOG__CHAR_H * scale;
 
     /* The viewport (inside any padding) and the content (inside a popup's panel). */
     int pad_left = 0, pad_top = 0, pad_right = 0, pad_bottom = 0;
@@ -513,27 +528,27 @@ bruce_result_t dialog__gui_choice(
         if (compact) {
             pad_top = wr->compact_padding_top;
         } else {
-            pad_left = wr->padding_left;
-            pad_top = wr->padding_top;
-            pad_right = wr->padding_right;
-            pad_bottom = wr->padding_bottom;
+            pad_left = wr->padding_left * scale;
+            pad_top = wr->padding_top * scale;
+            pad_right = wr->padding_right * scale;
+            pad_bottom = wr->padding_bottom * scale;
         }
-        text_size = !compact && wr->text_size > 0 ? wr->text_size : 1;
+        text_size = !compact && wr->text_size > 0 ? wr->text_size * scale : 1;
     } else if (compact || o->style != BRUCE_DIALOG_STYLE_POPUP) {
         bars = true;
         text_size = compact ? 1 : dialog__default_list_text_size();
     } else {
-        pad_top = pad_bottom = DIALOG__POPUP_PAD_Y;
-        pad_left = pad_right = DIALOG__POPUP_PAD_X;
+        pad_top = pad_bottom = DIALOG__POPUP_PAD_Y * scale;
+        pad_left = pad_right = DIALOG__POPUP_PAD_X * scale;
         panel = true;
-        text_size = DIALOG__POPUP_TEXT_SIZE;
+        text_size = DIALOG__POPUP_TEXT_SIZE * scale;
     }
     int left = pad_left;
     int top = pad_top;
     int bottom = h - pad_bottom;
     int viewport_w = w - pad_left - pad_right;
     int viewport_h = h - pad_top - pad_bottom;
-    int inset = panel ? DIALOG__WINDOW_INSET : 0;
+    int inset = panel ? DIALOG__WINDOW_INSET * scale : 0;
     int content_left = left + inset;
     int content_top = top + inset;
     int content_w = viewport_w - 2 * inset;
@@ -546,17 +561,17 @@ bruce_result_t dialog__gui_choice(
     /* Touchscreens get finger-sized rows, a tap picks a choice, a drag
      * scrolls, and the selection only shows once a navigation key is used. */
     bool touch = input__has_touch() && !compact;
-    int list_row_h = DIALOG__CHAR_H * text_size + 2;
-    if (touch && list_row_h < DIALOG__TOUCH_ROW_H) list_row_h = DIALOG__TOUCH_ROW_H;
-    int title_h = bars || has_title ? DIALOG__CHAR_H + 4 : 0;
-    int footer_h = bars && !compact ? DIALOG__CHAR_H + 4 : 0;
-    int message_h = search                                                  ? DIALOG__CHAR_H + 4
-                    : !compact && message != NULL && message[0] != '\0' ? DIALOG__CHAR_H + 2
+    int list_row_h = DIALOG__CHAR_H * text_size + 2 * scale;
+    if (touch && list_row_h < DIALOG__TOUCH_ROW_H * scale) list_row_h = DIALOG__TOUCH_ROW_H * scale;
+    int title_h = bars || has_title ? char_h + 4 * scale : 0;
+    int footer_h = bars && !compact ? char_h + 4 * scale : 0;
+    int message_h = search                                                  ? char_h + 4 * scale
+                    : !compact && message != NULL && message[0] != '\0' ? char_h + 2 * scale
                                                                             : 0;
     /* Under a title bar, so a selected first row doesn't fuse with it. */
-    int list_gap = bars && !compact && title_h > 0 ? DIALOG__LIST_GAP : 0;
+    int list_gap = bars && !compact && title_h > 0 ? DIALOG__LIST_GAP * scale : 0;
     /* Hidden grid labels: the selected one's, once, under the grid. */
-    int name_h = grid && o->grid_hide_labels ? DIALOG__CHAR_H + 4 : 0;
+    int name_h = grid && o->grid_hide_labels ? char_h + 4 * scale : 0;
     int list_h = content_h - title_h - message_h - footer_h - list_gap - name_h;
     if (list_h < list_row_h) { return BRUCE_ERR_INVALID_ARGUMENT; }
     int list_y = content_top + title_h + message_h + list_gap;
@@ -581,7 +596,7 @@ bruce_result_t dialog__gui_choice(
     int total = search ? dialog__gui_choice_filter(choices, choice_count, o->query, order) : (int)choice_count;
     int selected = !search && *out_selected < choice_count ? (int)*out_selected : 0;
     dialog__choice_rows_t rows =
-        dialog__choice_rows(grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h);
+        dialog__choice_rows(grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h, scale);
     int first_row = 0;
 
     bool show_selection = !touch;
@@ -639,8 +654,8 @@ bruce_result_t dialog__gui_choice(
                 border_drawn = true;
             }
             if (panel) {
-                display__fill_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS, surface);
-                display__draw_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS, border);
+                display__fill_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS * scale, surface);
+                display__draw_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS * scale, border);
             } else {
                 display__fill_rect(left, top, viewport_w, viewport_h, bg);
             }
@@ -649,17 +664,17 @@ bruce_result_t dialog__gui_choice(
                 /* On a title bar filled with pri, the readable-over-accent color. */
                 if (bars) display__fill_rect(left, top, viewport_w, title_h, pri);
                 display__set_text_color(bars ? config__high_contrast_text_on(pri) : pri);
-                display__set_text_size(DIALOG__TEXT_SIZE);
+                display__set_text_size(small_text);
                 display__set_text_bg_color(bars ? pri : fill);
-                display__set_cursor(content_left + DIALOG__MARGIN, content_top + DIALOG__MARGIN);
+                display__set_cursor(content_left + margin, content_top + margin);
                 display__print(has_title ? title : "");
             }
 
             if (message_h > 0) {
                 display__set_text_color(pri);
-                display__set_text_size(DIALOG__TEXT_SIZE);
+                display__set_text_size(small_text);
                 display__set_text_bg_color(fill);
-                display__set_cursor(content_left + DIALOG__MARGIN, content_top + title_h + 1);
+                display__set_cursor(content_left + margin, content_top + title_h + scale);
                 if (search) {
                     display__print(o->query_prompt != NULL ? o->query_prompt : "Find: ");
                     display__print(o->query);
@@ -672,10 +687,10 @@ bruce_result_t dialog__gui_choice(
             int shown = show_selection ? selected : -1;
             if (total == 0) {
                 display__set_text_color(text_muted);
-                display__set_text_size(DIALOG__TEXT_SIZE);
+                display__set_text_size(small_text);
                 display__set_text_bg_color(fill);
                 const char *empty_label = "No matches";
-                int text_w = (int)strlen(empty_label) * DIALOG__CHAR_W;
+                int text_w = (int)strlen(empty_label) * DIALOG__CHAR_W * scale;
                 display__set_cursor(content_left + (content_w - text_w) / 2, list_y + list_h / 2);
                 display__print(empty_label);
                 selected_label_overflows = false;
@@ -687,16 +702,18 @@ bruce_result_t dialog__gui_choice(
                 if (name_h > 0 && shown >= 0) {
                     bool name_overflows = false;
                     display__set_text_color(pri);
+                    display__set_text_size(small_text);
                     dialog__gui_draw_centered_label(
-                        choices[order != NULL ? order[shown] : shown].label, content_left + DIALOG__MARGIN,
-                        list_y + list_h + 2, content_w - 2 * DIALOG__MARGIN, true, now - selected_at, &name_overflows
+                        choices[order != NULL ? order[shown] : shown].label, content_left + margin,
+                        list_y + list_h + 2 * scale, content_w - 2 * margin, small_text, true, now - selected_at,
+                        &name_overflows
                     );
                     selected_label_overflows = selected_label_overflows || name_overflows;
                 }
             } else {
                 dialog__gui_choice_draw_list(
                     choices, order, total, shown, first_row, rows.rows, list_y, content_left, content_w, rows.row_h,
-                    list_h, text_size, bg, pri, border, now, selected_at, &selected_label_overflows
+                    list_h, text_size, scale, bg, pri, border, now, selected_at, &selected_label_overflows
                 );
             }
 
@@ -704,9 +721,9 @@ bruce_result_t dialog__gui_choice(
                 display__fill_rect(left, bottom - footer_h, viewport_w, footer_h, sec);
                 if (o->footer != NULL && o->footer[0] != '\0') {
                     display__set_text_color(text);
-                    display__set_text_size(DIALOG__TEXT_SIZE);
+                    display__set_text_size(small_text);
                     display__set_text_bg_color(sec);
-                    display__draw_right_string(o->footer, left + viewport_w - DIALOG__MARGIN, bottom - footer_h + DIALOG__MARGIN);
+                    display__draw_right_string(o->footer, left + viewport_w - margin, bottom - footer_h + margin);
                 }
             }
             if (window && wr->draw_status != NULL) wr->draw_status(s_window_renderer_context);
@@ -883,7 +900,7 @@ bruce_result_t dialog__gui_choice(
         if (query_changed) {
             total = dialog__gui_choice_filter(choices, choice_count, o->query, order);
             rows = dialog__choice_rows(
-                grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h
+                grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h, scale
             );
             selected = 0;
             first_row = 0;

@@ -23,6 +23,12 @@ void dialog__get_colors(
  * matching bruce_launcher__submenu_font_size() in bruce_launcher_app.c so a
  * menu screen (e.g. Config, App Permissions) reads at the same size whether
  * it's rendered by the launcher's own submenu list or by dialog__choice().
- * Title bars/footers/messages stay at the small size, same as the
- * launcher's small header/status text. */
+ * Title bars/footers/messages stay at the small size (times the UI
+ * scale), same as the launcher's small header/status text. */
 int dialog__default_list_text_size(void);
+
+/* display__ui_scale(): every dialog multiplies its text sizes, rows, bars
+ * and spacing by it, and the window renderer's paddings and text size too.
+ * dialog__default_list_text_size() already includes it, judging "wide" by
+ * the width divided by it. */
+int dialog__ui_scale(void);

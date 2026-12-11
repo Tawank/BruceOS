@@ -86,6 +86,14 @@ int display__height(void);
  */
 bool display__is_epaper(void);
 
+/**
+ * @brief The user's UI scale, 1-4 (Config > Display & UI > Text size): a
+ * dense panel sets it so text reads at the size it would on a 240-320 px
+ * screen. Multiply text sizes, row heights and spacing by it; the system's
+ * dialogs and window chrome already do.
+ */
+int display__ui_scale(void);
+
 /** @brief E-paper only: redraws the whole panel now, clearing ghosting. */
 void display__full_refresh(void);
 

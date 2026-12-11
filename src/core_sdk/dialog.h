@@ -264,13 +264,16 @@ typedef void (*bruce_dialog_window_draw_fn_t)(void *context);
  * startup with dialog__set_window_renderer().
  */
 typedef struct {
-    /* Space to reserve around the content for the border/status bar. */
+    /* Space to reserve around the content for the border/status bar, at
+     * a UI scale of 1: dialogs multiply it, and text_size, by
+     * display__ui_scale(), so the frame must draw at that scale too. */
     int padding_top;
     int padding_right;
     int padding_bottom;
     int padding_left;
     /* Top space to reserve instead in a quarter-screen preview tile, where the
-     * frame draws its compact form; the other sides get none there. */
+     * frame draws its compact form; the other sides get none there. Not
+     * scaled: a preview tile always draws at 1x. */
     int compact_padding_top;
     /* Font size window content should use; <= 0 falls back to 1. */
     int text_size;

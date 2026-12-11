@@ -128,6 +128,7 @@ static void config__set_defaults(config__t *cfg) {
     cfg->displayDither = BRUCE_DISPLAY_DITHER_BAYER4;
     cfg->displayBufferedRendering = true;
     cfg->displayDmaFramebuffer = true;
+    cfg->displayUiScale = CONFIG_BRUCE_DISPLAY_UI_SCALE;
     config__assign(&cfg->launcher, "");
 
     cfg->displayDimTimeout = 60;
@@ -227,6 +228,7 @@ static void config__validate(config__t *cfg) {
 
     if (cfg->displayBrightness > 100) cfg->displayBrightness = 100;
     if (cfg->displayFullRefreshEvery < 0) cfg->displayFullRefreshEvery = 30;
+    if (cfg->displayUiScale < 1 || cfg->displayUiScale > 4) cfg->displayUiScale = CONFIG_BRUCE_DISPLAY_UI_SCALE;
     if (cfg->displayDither < 0 || cfg->displayDither >= BRUCE_DISPLAY_DITHER_COUNT)
         cfg->displayDither = BRUCE_DISPLAY_DITHER_BAYER4;
 
@@ -362,6 +364,7 @@ static void config__parse_json(config__t *cfg, const cJSON *root) {
         json_get_bool(display, "highContrast", &cfg->displayHighContrast);
         json_get_int(display, "fullRefreshEvery", &cfg->displayFullRefreshEvery);
         json_get_int(display, "dither", &cfg->displayDither);
+        json_get_int(display, "uiScale", &cfg->displayUiScale);
     }
 
     const cJSON *time = cJSON_GetObjectItemCaseSensitive(root, "time");
@@ -512,6 +515,7 @@ static cJSON *config__build_json(const config__t *cfg) {
     cJSON_AddBoolToObject(display, "highContrast", cfg->displayHighContrast);
     cJSON_AddNumberToObject(display, "fullRefreshEvery", cfg->displayFullRefreshEvery);
     cJSON_AddNumberToObject(display, "dither", cfg->displayDither);
+    cJSON_AddNumberToObject(display, "uiScale", cfg->displayUiScale);
 
     cJSON *time = cJSON_AddObjectToObject(root, "time");
     cJSON_AddBoolToObject(time, "automaticUpdateViaNTP", cfg->timeAutomaticUpdateViaNTP);
@@ -999,6 +1003,7 @@ CONFIG__DEFINE_BOOL_FIELD(display_dma_framebuffer, displayDmaFramebuffer)
 CONFIG__DEFINE_BOOL_FIELD(display_high_contrast, displayHighContrast)
 CONFIG__DEFINE_INT_FIELD(display_full_refresh_every, displayFullRefreshEvery)
 CONFIG__DEFINE_INT_FIELD(display_dither, displayDither)
+CONFIG__DEFINE_INT_FIELD(display_ui_scale, displayUiScale)
 CONFIG__DEFINE_STRING_FIELD(launcher, launcher, CONFIG__LAUNCHER_APP_MAX_LEN)
 
 CONFIG__DEFINE_INT_FIELD(display_dim_timeout, displayDimTimeout)
@@ -1032,6 +1037,14 @@ CONFIG__DEFINE_INT_FIELD(sound_volume, soundVolume)
 
 /* Lock-free: audio playback calls this for every chunk and must never wait
  * behind a writer. A change in progress is simply picked up by the next call. */
+int config__get_ui_scale_internal(void) {
+    if (!config__init()) return CONFIG_BRUCE_DISPLAY_UI_SCALE;
+    config__lock();
+    int scale = s_config.displayUiScale;
+    config__unlock();
+    return scale;
+}
+
 void config__get_audio_settings(bool *enabled, int *volume) {
     if (enabled == NULL || volume == NULL) return;
     unsigned settings = atomic_load_explicit(&s_audio_settings, memory_order_acquire);

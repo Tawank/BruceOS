@@ -121,6 +121,16 @@ menu "Bruce hardware configuration"
                 0-3 quarter turns. Rotation 1/3 swap X/Y (landscape); 0/2 do
                 not (portrait).
 
+        config BRUCE_DISPLAY_UI_SCALE
+            int "Default UI scale"
+            default 1
+            range 1 4
+            help
+                Multiplies the size of the system UI's text, rows and bars
+                (dialogs, the launcher, the status bar), so a dense panel
+                reads at the size of a 240-320 px one. 2 suits about 500 px
+                across. The user can change it in Config > Display & UI.
+
         config BRUCE_DISPLAY_EPAPER
             bool "E-paper panel"
             default n

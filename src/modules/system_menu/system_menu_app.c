@@ -31,6 +31,14 @@
 #define SYSTEM_MENU__BAR_RIGHT 40
 #define SYSTEM_MENU__BAR_STEP 10
 
+/* display__ui_scale(), read once when the menu opens: every size above
+ * except BAR_STEP is multiplied by it. */
+static int s_scale = 1;
+#define SM_ROW_H (SYSTEM_MENU__ROW_H * s_scale)
+#define SM_ICON (SYSTEM_MENU__ICON_SIZE * s_scale)
+#define SM_BAR_X (SYSTEM_MENU__BAR_X * s_scale)
+#define SM_BAR_RIGHT (SYSTEM_MENU__BAR_RIGHT * s_scale)
+
 /* Items whose action is "volume" or "brightness" are drawn as a slider filling
  * a row of its own; every run of other items shares one row of buttons. */
 #if !CONFIG_BRUCE_TOUCH_EDGE_GESTURES
@@ -156,42 +164,43 @@ static int system_menu__layout(system_menu__item_t *items, size_t count, int wid
 }
 
 static void system_menu__draw_bar(const system_menu__item_t *item, bool active) {
-    int y = item->row * SYSTEM_MENU__ROW_H;
+    int k = s_scale;
+    int y = item->row * SM_ROW_H;
     uint16_t primary = config__get_color_primary();
     uint16_t surface = config__get_color_surface();
     uint16_t text = config__get_color_text();
-    if (active) (void)display__draw_rect(1, y + 1, item->w - 2, SYSTEM_MENU__ROW_H - 2, primary);
+    if (active) (void)display__draw_rect(k, y + k, item->w - 2 * k, SM_ROW_H - 2 * k, primary);
 
     const bruce_icon_t *icon = icon__get(item->icon);
     if (icon != NULL) {
         (void)display__draw_bitmap_scaled(
-            8, y + (SYSTEM_MENU__ROW_H - SYSTEM_MENU__ICON_SIZE) / 2, icon->bits, icon->width, icon->height,
-            SYSTEM_MENU__ICON_SIZE, SYSTEM_MENU__ICON_SIZE, text
+            8 * k, y + (SM_ROW_H - SM_ICON) / 2, icon->bits, icon->width, icon->height, SM_ICON, SM_ICON, text
         );
     }
-    int bar_w = item->w - SYSTEM_MENU__BAR_X - SYSTEM_MENU__BAR_RIGHT;
-    int bar_y = y + SYSTEM_MENU__ROW_H / 2 - 5;
-    (void)display__draw_rect(SYSTEM_MENU__BAR_X, bar_y, bar_w, 10, text);
-    (void)display__fill_rect(SYSTEM_MENU__BAR_X + 2, bar_y + 2, (bar_w - 4) * item->value / 100, 6, primary);
+    int bar_w = item->w - SM_BAR_X - SM_BAR_RIGHT;
+    int bar_y = y + SM_ROW_H / 2 - 5 * k;
+    (void)display__draw_rect(SM_BAR_X, bar_y, bar_w, 10 * k, text);
+    (void)display__fill_rect(SM_BAR_X + 2 * k, bar_y + 2 * k, (bar_w - 4 * k) * item->value / 100, 6 * k, primary);
 
     char label[8];
     snprintf(label, sizeof(label), "%d%%", item->value);
     (void)display__set_text_color(text);
     (void)display__set_text_bg_color(surface);
-    (void)display__set_text_size(1);
-    int label_y = y + SYSTEM_MENU__ROW_H / 2 - 4;
-    (void)display__draw_centre_string(label, item->w - SYSTEM_MENU__BAR_RIGHT / 2, label_y);
+    (void)display__set_text_size(k);
+    int label_y = y + SM_ROW_H / 2 - 4 * k;
+    (void)display__draw_centre_string(label, item->w - SM_BAR_RIGHT / 2, label_y);
 }
 
 static void system_menu__draw_button(const system_menu__item_t *item, bool active) {
-    int y = item->row * SYSTEM_MENU__ROW_H;
+    int k = s_scale;
+    int y = item->row * SM_ROW_H;
     uint16_t primary = config__get_color_primary();
     uint16_t background = config__get_color_background();
     uint16_t surface = config__get_color_surface();
     uint16_t text = config__get_color_text();
     uint16_t fg = active ? background : text;
     uint16_t bg = active ? primary : surface;
-    if (active) (void)display__fill_rect(item->x + 1, y + 2, item->w - 2, SYSTEM_MENU__ROW_H - 4, bg);
+    if (active) (void)display__fill_rect(item->x + k, y + 2 * k, item->w - 2 * k, SM_ROW_H - 4 * k, bg);
 
     const char *label = item->label;
     if (strcmp(item->action, "display.dither") == 0) {
@@ -201,20 +210,20 @@ static void system_menu__draw_button(const system_menu__item_t *item, bool activ
     const bruce_icon_t *icon = icon__get(item->icon);
     if (icon != NULL) {
         (void)display__draw_bitmap_scaled(
-            item->x + (item->w - SYSTEM_MENU__ICON_SIZE) / 2, y + 4, icon->bits, icon->width, icon->height,
-            SYSTEM_MENU__ICON_SIZE, SYSTEM_MENU__ICON_SIZE, fg
+            item->x + (item->w - SM_ICON) / 2, y + 4 * k, icon->bits, icon->width, icon->height, SM_ICON, SM_ICON,
+            fg
         );
     } else {
         char fallback[2] = {label[0], '\0'};
         (void)display__set_text_color(fg);
         (void)display__set_text_bg_color(bg);
-        (void)display__set_text_size(2);
-        (void)display__draw_centre_string(fallback, item->x + item->w / 2, y + 6);
+        (void)display__set_text_size(2 * k);
+        (void)display__draw_centre_string(fallback, item->x + item->w / 2, y + 6 * k);
     }
     (void)display__set_text_color(fg);
     (void)display__set_text_bg_color(bg);
-    (void)display__set_text_size(1);
-    (void)display__draw_centre_string(label, item->x + item->w / 2, y + SYSTEM_MENU__ROW_H - 13);
+    (void)display__set_text_size(k);
+    (void)display__draw_centre_string(label, item->x + item->w / 2, y + SM_ROW_H - 13 * k);
 }
 
 static bruce_result_t system_menu__draw(
@@ -225,11 +234,11 @@ static bruce_result_t system_menu__draw(
     if (result != BRUCE_OK) return result;
 
     int width = display__screen_width();
-    int height = rows * SYSTEM_MENU__ROW_H;
+    int height = rows * SM_ROW_H;
     uint16_t primary = config__get_color_primary();
     uint16_t background = config__get_color_background();
     (void)display__fill_screen(config__get_color_surface());
-    (void)display__draw_line(0, height - 1, width - 1, height - 1, primary);
+    (void)display__fill_rect(0, height - s_scale, width, s_scale, primary);
 
     for (size_t i = 0; i < count; ++i) {
         if (items[i].bar) system_menu__draw_bar(&items[i], (int)i == selected);
@@ -239,7 +248,7 @@ static bruce_result_t system_menu__draw(
     if (status != NULL && status[0] != '\0') {
         (void)display__set_text_color(primary);
         (void)display__set_text_bg_color(background);
-        (void)display__set_text_size(1);
+        (void)display__set_text_size(s_scale);
         (void)display__draw_centre_string(status, width / 2, height / 2);
     }
     return display__overlay_end(overlay);
@@ -256,8 +265,8 @@ static void system_menu__set_bar(system_menu__item_t *item, int value, bool save
 }
 
 static int system_menu__bar_value(const system_menu__item_t *item, int x) {
-    int bar_w = item->w - SYSTEM_MENU__BAR_X - SYSTEM_MENU__BAR_RIGHT;
-    return (x - SYSTEM_MENU__BAR_X) * 100 / (bar_w > 0 ? bar_w : 1);
+    int bar_w = item->w - SM_BAR_X - SM_BAR_RIGHT;
+    return (x - SM_BAR_X) * 100 / (bar_w > 0 ? bar_w : 1);
 }
 
 static int system_menu__run_action(const char *action) {
@@ -326,8 +335,9 @@ int system_menu_app_main(int argc, char **argv) {
         memory__free(items);
         return BRUCE_ERR_NOT_FOUND;
     }
+    s_scale = display__ui_scale();
     int rows = system_menu__layout(items, count, display__screen_width());
-    int height = rows * SYSTEM_MENU__ROW_H;
+    int height = rows * SM_ROW_H;
 
     bruce_display_overlay_id_t overlay = BRUCE_DISPLAY_OVERLAY_ID_INVALID;
     bruce_result_t overlay_result = display__overlay_create(0, 0, display__screen_width(), height, &overlay);
@@ -369,7 +379,7 @@ int system_menu_app_main(int argc, char **argv) {
         if (input != BRUCE_OK) continue;
 
         if (event.code == BRUCE_INPUT_CODE_TOUCH) {
-            int row = event.y / SYSTEM_MENU__ROW_H;
+            int row = event.y / SM_ROW_H;
             int hit = -1;
             for (size_t i = 0; i < count; ++i) {
                 bool inside = event.x >= items[i].x && event.x < items[i].x + items[i].w;

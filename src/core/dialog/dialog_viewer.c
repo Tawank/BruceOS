@@ -85,24 +85,25 @@ static void dialog__viewer_cleanup(void *context) {
 }
 
 /* Full-bleed title bar filled with `accent`, its label drawn in `text`. */
-static void dialog__viewer_title_bar(const char *title, uint16_t accent, uint16_t text) {
+static void dialog__viewer_title_bar(const char *title, uint16_t accent, uint16_t text, int scale) {
     int w = display__width();
-    display__fill_rect(0, 0, w, DIALOG__CHAR_H + 4, accent);
+    display__fill_rect(0, 0, w, (DIALOG__CHAR_H + 4) * scale, accent);
     display__set_text_color(text);
-    display__set_text_size(DIALOG__TEXT_SIZE);
+    display__set_text_size(DIALOG__TEXT_SIZE * scale);
     display__set_text_bg_color(accent);
-    display__set_cursor(DIALOG__MARGIN, DIALOG__MARGIN);
+    display__set_cursor(DIALOG__MARGIN * scale, DIALOG__MARGIN * scale);
     display__print(title != NULL ? title : "");
 }
 
-static void dialog__viewer_footer(const char *hint, uint16_t accent, uint16_t text) {
+static void dialog__viewer_footer(const char *hint, uint16_t accent, uint16_t text, int scale) {
     int w = display__width();
     int h = display__height();
-    display__fill_rect(0, h - DIALOG__CHAR_H - 4, w, DIALOG__CHAR_H + 4, accent);
+    int bar_h = (DIALOG__CHAR_H + 4) * scale;
+    display__fill_rect(0, h - bar_h, w, bar_h, accent);
     display__set_text_color(text);
-    display__set_text_size(DIALOG__TEXT_SIZE);
+    display__set_text_size(DIALOG__TEXT_SIZE * scale);
     display__set_text_bg_color(accent);
-    display__set_cursor(DIALOG__MARGIN, h - DIALOG__CHAR_H - 2);
+    display__set_cursor(DIALOG__MARGIN * scale, h - (DIALOG__CHAR_H + 2) * scale);
     display__print(hint != NULL ? hint : "");
 }
 
@@ -120,11 +121,15 @@ static bruce_result_t dialog__viewer_draw(dialog__viewer_t *viewer, bool gui) {
     }
     int w = display__width();
     int h = display__height();
-    int body_y = DIALOG__CHAR_H + 6;
-    int usable_h = h - body_y - (DIALOG__CHAR_H + 4);
-    int lines_per_screen = usable_h / (DIALOG__CHAR_H * viewer->text_size + 1);
+    /* The app's text size is at a UI scale of 1. */
+    int scale = dialog__ui_scale();
+    int text_size = viewer->text_size * scale;
+    int margin = DIALOG__MARGIN * scale;
+    int body_y = (DIALOG__CHAR_H + 6) * scale;
+    int usable_h = h - body_y - (DIALOG__CHAR_H + 4) * scale;
+    int lines_per_screen = usable_h / (DIALOG__CHAR_H * text_size + scale);
     if (lines_per_screen < 1) { lines_per_screen = 1; }
-    int max_chars = (w - 2 * DIALOG__MARGIN) / (DIALOG__CHAR_W * viewer->text_size);
+    int max_chars = (w - 2 * margin) / (DIALOG__CHAR_W * text_size);
     if (max_chars < 1) { max_chars = 1; }
 
     uint16_t pri, sec, bg, surface, text, text_muted, border, success, warning, error;
@@ -136,10 +141,10 @@ static bruce_result_t dialog__viewer_draw(dialog__viewer_t *viewer, bool gui) {
     (void)warning;
     (void)error;
     (void)display__fill_screen(bg);
-    dialog__viewer_title_bar(viewer->title, pri, text);
+    dialog__viewer_title_bar(viewer->title, pri, text, scale);
 
     display__set_text_color(text);
-    display__set_text_size((uint8_t)viewer->text_size);
+    display__set_text_size((float)text_size);
     display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
 
     int y = body_y;
@@ -148,7 +153,7 @@ static bruce_result_t dialog__viewer_draw(dialog__viewer_t *viewer, bool gui) {
     const char *p = viewer->text != NULL ? viewer->text : "";
     while (*p != '\0' && drawn < lines_per_screen) {
         if (line >= viewer->scroll_y) {
-            display__set_cursor(DIALOG__MARGIN, y);
+            display__set_cursor(margin, y);
             int col = 0;
             while (*p != '\0' && *p != '\n' && col < max_chars) {
                 size_t bytes = (unsigned char)*p < 0x80 ? 1
@@ -161,7 +166,7 @@ static bruce_result_t dialog__viewer_draw(dialog__viewer_t *viewer, bool gui) {
                 col++;
                 p += bytes;
             }
-            y += DIALOG__CHAR_H * viewer->text_size + 1;
+            y += DIALOG__CHAR_H * text_size + scale;
             drawn++;
         } else {
             while (*p != '\0' && *p != '\n') { p++; }
@@ -178,7 +183,7 @@ static bruce_result_t dialog__viewer_draw(dialog__viewer_t *viewer, bool gui) {
         q++;
     }
     snprintf(footer, sizeof(footer), "%d/%d", viewer->scroll_y + 1, total_lines + 1);
-    dialog__viewer_footer(footer, sec, text);
+    dialog__viewer_footer(footer, sec, text, scale);
     frame_result = display__present();
     if (frame_result != BRUCE_OK) {
         return frame_result == BRUCE_ERR_NOT_FOREGROUND ? BRUCE_ERR_CANCELLED : frame_result;

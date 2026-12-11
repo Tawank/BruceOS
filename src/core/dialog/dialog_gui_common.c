@@ -14,7 +14,11 @@ void dialog__get_colors(
     config__get_colors_internal(pri, sec, bg, surface, text, text_muted, border, success, warning, error);
 }
 
+int dialog__ui_scale(void) { return display__ui_scale(); }
+
 int dialog__default_list_text_size(void) {
-    return display__width() >= DIALOG__WIDE_DISPLAY_MIN_WIDTH ? DIALOG__LIST_TEXT_SIZE_WIDE
-                                                               : DIALOG__TEXT_SIZE;
+    int scale = dialog__ui_scale();
+    int size = display__width() / scale >= DIALOG__WIDE_DISPLAY_MIN_WIDTH ? DIALOG__LIST_TEXT_SIZE_WIDE
+                                                                           : DIALOG__TEXT_SIZE;
+    return size * scale;
 }

@@ -106,6 +106,8 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `config__set_display_full_refresh_every` (config.h)
 - `config__get_display_dither` (config.h)
 - `config__set_display_dither` (config.h)
+- `config__get_display_ui_scale` (config.h)
+- `config__set_display_ui_scale` (config.h)
 - `config__get_launcher` (config.h)
 - `config__set_launcher` (config.h)
 - `config__set_display_dim_timeout` (config.h)
@@ -6349,6 +6351,50 @@ Sets config__get_display_dither().
 
 ---
 
+## config__get_display_ui_scale()
+
+```c
+int config__get_display_ui_scale(void);
+```
+
+The UI scale, 1-4: what the system UI multiplies its text, rows and bars by. Apps read it with display__ui_scale(), which needs no permission.
+
+### Returns
+
+`int`
+
+#### Permissions
+
+- `config`
+
+
+---
+
+## config__set_display_ui_scale()
+
+```c
+bruce_result_t config__set_display_ui_scale(int value);
+```
+
+Sets config__get_display_ui_scale(). Screens drawn after this use it.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `value` | `int` | 1-4; anything else becomes the board's default. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `config`
+
+
+---
+
 ## config__get_launcher()
 
 ```c
@@ -8279,13 +8325,16 @@ See bruce_dialog_window_renderer_t.
 
 ```c
 typedef struct {
-    /* Space to reserve around the content for the border/status bar. */
+    /* Space to reserve around the content for the border/status bar, at
+     * a UI scale of 1: dialogs multiply it, and text_size, by
+     * display__ui_scale(), so the frame must draw at that scale too. */
     int padding_top;
     int padding_right;
     int padding_bottom;
     int padding_left;
     /* Top space to reserve instead in a quarter-screen preview tile, where the
-     * frame draws its compact form; the other sides get none there. */
+     * frame draws its compact form; the other sides get none there. Not
+     * scaled: a preview tile always draws at 1x. */
     int compact_padding_top;
     /* Font size window content should use; <= 0 falls back to 1. */
     int text_size;
@@ -8891,6 +8940,21 @@ True on e-paper panels: black and white only, and every visible change costs a s
 ### Returns
 
 `bool`
+
+
+---
+
+## display__ui_scale()
+
+```c
+int display__ui_scale(void);
+```
+
+The user's UI scale, 1-4 (Config > Display & UI > Text size): a dense panel sets it so text reads at the size it would on a 240-320 px screen. Multiply text sizes, row heights and spacing by it; the system's dialogs and window chrome already do.
+
+### Returns
+
+`int`
 
 
 ---

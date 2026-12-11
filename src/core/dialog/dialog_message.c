@@ -55,35 +55,39 @@ dialog__gui_message_frame(bruce_dialog_kind_t kind, const char *title, const cha
     if (frame_result != BRUCE_OK) { return frame_result; }
     /* Same screen-edge padding dialog__choice() gives its own windowed
      * popup, so a message dialog reads as the same widget at the same size. */
-    int left = 12;
-    int top = 8;
+    int scale = dialog__ui_scale();
+    int title_size = DIALOG__MESSAGE_TITLE_SIZE * scale;
+    int text_size = DIALOG__MESSAGE_TEXT_SIZE * scale;
+    int radius = DIALOG__WINDOW_RADIUS * scale;
+    int left = 12 * scale;
+    int top = 8 * scale;
     int viewport_w = display__width() - 2 * left;
     int viewport_h = display__height() - 2 * top;
-    int content_left = left + DIALOG__WINDOW_INSET;
-    int content_top = top + DIALOG__WINDOW_INSET;
-    int content_w = viewport_w - 2 * DIALOG__WINDOW_INSET;
+    int content_left = left + DIALOG__WINDOW_INSET * scale;
+    int content_top = top + DIALOG__WINDOW_INSET * scale;
+    int content_w = viewport_w - 2 * DIALOG__WINDOW_INSET * scale;
 
-    display__fill_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS, surface);
+    display__fill_round_rect(left, top, viewport_w, viewport_h, radius, surface);
 
-    int title_h = title != NULL && title[0] != '\0' ? DIALOG__CHAR_H * DIALOG__MESSAGE_TITLE_SIZE + 4 : 0;
+    int title_h = title != NULL && title[0] != '\0' ? DIALOG__CHAR_H * title_size + 4 * scale : 0;
     if (title_h > 0) {
         /* Flush to the window's square top edge, not content_left/top's
          * inset - display__draw_round_rect() below redraws the rounded
          * outline on top of it, clipping these corners back round. */
         display__fill_rect(left, top, viewport_w, title_h, accent);
         display__set_text_color(config__high_contrast_text_on(accent));
-        display__set_text_size(DIALOG__MESSAGE_TITLE_SIZE);
+        display__set_text_size(title_size);
         display__set_text_bg_color(accent);
         display__set_cursor(content_left, content_top);
         display__print(title);
     }
-    display__draw_round_rect(left, top, viewport_w, viewport_h, DIALOG__WINDOW_RADIUS, border);
+    display__draw_round_rect(left, top, viewport_w, viewport_h, radius, border);
 
-    int max_chars = content_w / (DIALOG__CHAR_W * DIALOG__MESSAGE_TEXT_SIZE);
+    int max_chars = content_w / (DIALOG__CHAR_W * text_size);
     if (max_chars < 1) { max_chars = 1; }
 
     display__set_text_color(text);
-    display__set_text_size(DIALOG__MESSAGE_TEXT_SIZE);
+    display__set_text_size(text_size);
     display__set_text_bg_color(surface);
     int message_y = content_top + title_h;
     display__set_cursor(content_left, message_y);
@@ -93,7 +97,7 @@ dialog__gui_message_frame(bruce_dialog_kind_t kind, const char *title, const cha
         int line_len = 0;
         while (*p != '\0') {
             if (*p == '\n' || line_len >= max_chars) {
-                message_y += DIALOG__CHAR_H * DIALOG__MESSAGE_TEXT_SIZE;
+                message_y += DIALOG__CHAR_H * text_size;
                 display__set_cursor(content_left, message_y);
                 line_len = 0;
                 if (*p == '\n') {

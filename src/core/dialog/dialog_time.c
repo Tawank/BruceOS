@@ -33,6 +33,7 @@ typedef struct {
     int text_size, char_w;
     int digits_x, ink_y, ink_w, ink_h;
     int ok_y, ok_h;
+    int scale; /* display__ui_scale(). */
 } dialog__time_layout_t;
 
 typedef struct {
@@ -66,16 +67,17 @@ static void dialog__time_step(dialog__time_state_t *st, int direction) {
 static dialog__time_layout_t dialog__time_layout(const dialog__time_state_t *st) {
     int w = display__width(), h = display__height();
     int chars = st->field_count * 3 - 1;
-    dialog__time_layout_t layout = {.title_h = DIALOG__CHAR_H + 4};
-    layout.text_size = (w - 2 * DIALOG__MARGIN) / (DIALOG__CHAR_W * chars);
-    if (layout.text_size > DIALOG__TIME_MAX_TEXT_SIZE) layout.text_size = DIALOG__TIME_MAX_TEXT_SIZE;
+    int s = dialog__ui_scale();
+    dialog__time_layout_t layout = {.title_h = (DIALOG__CHAR_H + 4) * s, .scale = s};
+    layout.text_size = (w - 2 * DIALOG__MARGIN * s) / (DIALOG__CHAR_W * chars);
+    if (layout.text_size > DIALOG__TIME_MAX_TEXT_SIZE * s) layout.text_size = DIALOG__TIME_MAX_TEXT_SIZE * s;
     if (layout.text_size < 1) layout.text_size = 1;
     layout.char_w = DIALOG__CHAR_W * layout.text_size;
     layout.digits_x = (w - chars * layout.char_w) / 2;
     layout.ink_w = 2 * layout.char_w - layout.text_size;
     layout.ink_h = DIALOG__GLYPH_INK_ROWS * layout.text_size;
-    layout.ok_h = DIALOG__CHAR_H * DIALOG__TIME_OK_TEXT_SIZE + 8;
-    layout.ok_y = h - layout.ok_h - 2 * DIALOG__MARGIN;
+    layout.ok_h = (DIALOG__CHAR_H * DIALOG__TIME_OK_TEXT_SIZE + 8) * s;
+    layout.ok_y = h - layout.ok_h - 2 * DIALOG__MARGIN * s;
     layout.ink_y = layout.title_h + (layout.ok_y - layout.title_h - layout.ink_h) / 2;
     return layout;
 }
@@ -86,9 +88,9 @@ static void dialog__time_draw_title(
     display__fill_screen(colors->background);
     display__fill_rect(0, 0, display__width(), layout->title_h, colors->primary);
     display__set_text_color(config__high_contrast_text_on(colors->primary));
-    display__set_text_size(1);
+    display__set_text_size(layout->scale);
     display__set_text_bg_color(colors->primary);
-    display__set_cursor(DIALOG__MARGIN, DIALOG__MARGIN);
+    display__set_cursor(DIALOG__MARGIN * layout->scale, DIALOG__MARGIN * layout->scale);
     display__print(title != NULL ? title : "");
 }
 
@@ -96,8 +98,8 @@ static void dialog__time_draw_arrows(
     const dialog__time_layout_t *layout, int center_x, int top, int bottom, uint16_t color
 ) {
     int size = layout->text_size * 3;
-    top -= DIALOG__TIME_ARROW_GAP;
-    bottom += DIALOG__TIME_ARROW_GAP;
+    top -= DIALOG__TIME_ARROW_GAP * layout->scale;
+    bottom += DIALOG__TIME_ARROW_GAP * layout->scale;
     display__fill_triangle(center_x - size, top, center_x + size, top, center_x, top - size, color);
     display__fill_triangle(center_x - size, bottom, center_x + size, bottom, center_x, bottom + size, color);
 }
@@ -107,7 +109,7 @@ static void dialog__time_draw_field(
     int field
 ) {
     bool focused = st->focus == field;
-    int pad = DIALOG__TIME_FIELD_PADDING;
+    int pad = DIALOG__TIME_FIELD_PADDING * layout->scale;
     int x = layout->digits_x + field * 3 * layout->char_w;
     if (focused) {
         uint16_t highlight = st->editing ? colors->secondary : colors->primary;
@@ -135,9 +137,9 @@ static void dialog__time_draw_field(
 static void dialog__time_draw_ok(
     const dialog__time_state_t *st, const dialog__time_layout_t *layout, const dialog__time_colors_t *colors
 ) {
-    int size = DIALOG__TIME_OK_TEXT_SIZE;
-    int w = display__width() - 4 * DIALOG__MARGIN;
-    int x = 2 * DIALOG__MARGIN;
+    int size = DIALOG__TIME_OK_TEXT_SIZE * layout->scale;
+    int w = display__width() - 4 * DIALOG__MARGIN * layout->scale;
+    int x = 2 * DIALOG__MARGIN * layout->scale;
     display__fill_rect(
         x, layout->ok_y, w, layout->ok_h, dialog__time_ok_focused(st) ? colors->primary : colors->background
     );

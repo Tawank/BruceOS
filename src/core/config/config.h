@@ -52,6 +52,7 @@ typedef struct {
     bool displayHighContrast;
     int displayFullRefreshEvery;
     int displayDither;
+    int displayUiScale; /* 1-4: multiplies the system UI's text and rows. */
 
     const char *launcher;
 
@@ -107,6 +108,10 @@ bool config__init(void);
 bool config__load(void);
 bool config__save(void);
 bool config__factory_reset(void);
+
+/* The UI scale (1-4) without applying app config permission, for
+ * display__ui_scale(): every app sizes its UI by it. */
+int config__get_ui_scale_internal(void);
 
 /* Reads settings needed by Core audio without applying app config permission. */
 void config__get_audio_settings(bool *enabled, int *volume);

@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "core/config/config.h"
 #include "core/process/process.h"
 #include "core_sdk/config.h"
 #include "core_sdk/memory.h"
@@ -946,6 +947,11 @@ bool display__is_epaper(void) {
 #else
     return false;
 #endif
+}
+
+int display__ui_scale(void) {
+    int scale = config__get_ui_scale_internal();
+    return scale < 1 ? 1 : scale > 4 ? 4 : scale;
 }
 
 void display__full_refresh(void) {

@@ -479,7 +479,7 @@ static int config_app__display_gui(void) {
         char *buffered_label = memory__malloc(48);
         char *light_label = memory__malloc(32);
         char *sleep_label = memory__malloc(32);
-        bruce_dialog_choice_t *choices = memory__calloc(11, sizeof(*choices));
+        bruce_dialog_choice_t *choices = memory__calloc(12, sizeof(*choices));
         if (brightness_label == NULL || dim_label == NULL || rotation_label == NULL ||
             buffered_label == NULL || light_label == NULL || sleep_label == NULL || choices == NULL) {
             memory__free(sleep_label);
@@ -511,6 +511,9 @@ static int config_app__display_gui(void) {
         int dither = config__get_display_dither();
         snprintf(dither_label, sizeof(dither_label), "Dithering: %s",
                  dither >= 0 && dither < BRUCE_DISPLAY_DITHER_COUNT ? s_dither_labels[dither] : "?");
+        char scale_label[32];
+        int ui_scale = config__get_display_ui_scale();
+        snprintf(scale_label, sizeof(scale_label), "Text size: %dx", ui_scale);
         size_t count = 0;
         choices[count++] = (bruce_dialog_choice_t){.label = brightness_label, .value = "brightness"};
         choices[count++] = (bruce_dialog_choice_t){.label = dim_label, .value = "dim"};
@@ -518,6 +521,7 @@ static int config_app__display_gui(void) {
         choices[count++] = (bruce_dialog_choice_t){.label = rotation_label, .value = "rotation"};
         if (device__has_keyboard_light())
             choices[count++] = (bruce_dialog_choice_t){.label = light_label, .value = "keyboard_light"};
+        choices[count++] = (bruce_dialog_choice_t){.label = scale_label, .value = "ui_scale"};
         choices[count++] = (bruce_dialog_choice_t){.label = "UI Color", .value = "ui_color"};
         choices[count++] = (bruce_dialog_choice_t){
             .label = high_contrast ? "High contrast: ON" : "High contrast: OFF", .value = "high_contrast"};
@@ -586,6 +590,16 @@ static int config_app__display_gui(void) {
                     result = config_app__set_rotation((int)rotation_selected, &live_applied);
                     reboot_notice = result == BRUCE_OK && !live_applied;
                 }
+            } else if (strcmp(action, "ui_scale") == 0) {
+                static const char *const scale_labels[4] = {"1x", "2x", "3x", "4x"};
+                bruce_dialog_choice_t scale_choices[4];
+                for (size_t i = 0; i < 4; ++i)
+                    scale_choices[i] = (bruce_dialog_choice_t){.label = scale_labels[i], .value = scale_labels[i]};
+                size_t scale_selected = ui_scale >= 1 && ui_scale <= 4 ? (size_t)(ui_scale - 1) : 0;
+                bruce_result_t scale_result =
+                    dialog__choice_ex("Text size", NULL, scale_choices, 4, &scale_selected, BRUCE_DIALOG_WINDOW);
+                if (scale_result == BRUCE_OK && scale_selected < 4)
+                    result = config__set_display_ui_scale((int)scale_selected + 1);
             } else if (strcmp(action, "ui_color") == 0) {
                 result = config_app__theme_gui();
             } else if (strcmp(action, "high_contrast") == 0) {
@@ -615,7 +629,7 @@ static int config_app__display_gui(void) {
 
 static int config_app__display_cli(
     ArgParser *display_parser, ArgParser *buffered, ArgParser *brightness, ArgParser *dim, ArgParser *rotation,
-    ArgParser *full_refresh, ArgParser *dither, ArgParser *keyboard_light, ArgParser *sleep
+    ArgParser *full_refresh, ArgParser *dither, ArgParser *keyboard_light, ArgParser *sleep, ArgParser *text_size
 ) {
     ArgParser *action = ap_get_cmd_parser(display_parser);
     int dither_mode = config__get_display_dither();
@@ -628,12 +642,14 @@ static int config_app__display_cli(
             "Brightness: %d%%\n"
             "Dim time: %ds (0 = off)\n"
             "Sleep time: %ds (0 = never)\n"
-            "Orientation: %d deg\n",
+            "Orientation: %d deg\n"
+            "Text size: %dx\n",
             config__get_display_buffered_rendering() ? "on" : "off",
             config__get_display_brightness(),
             dim_timeout,
             config__get_display_sleep_timeout(),
-            config__get_display_rotation() * 90
+            config__get_display_rotation() * 90,
+            config__get_display_ui_scale()
         );
         if (device__has_keyboard_light()) stdio__printf("Keyboard light: %d%%\n", config__get_keyboard_light());
         if (display__is_epaper()) {
@@ -666,6 +682,17 @@ static int config_app__display_cli(
         long value = strtol(percent, &end, 10);
         if (end == percent || *end != '\0' || value < 0 || value > 100) return BRUCE_ERR_INVALID_ARGUMENT;
         return config_app__set_brightness_percent((int)value);
+    }
+    if (action == text_size) {
+        const char *scale = ap_get_arg(text_size, "scale");
+        if (scale == NULL) {
+            stdio__printf("Text size: %dx\n", config__get_display_ui_scale());
+            return BRUCE_OK;
+        }
+        char *end = NULL;
+        long value = strtol(scale, &end, 10);
+        if (end == scale || *end != '\0' || value < 1 || value > 4) return BRUCE_ERR_INVALID_ARGUMENT;
+        return config__set_display_ui_scale((int)value);
     }
     if (action == sleep) {
         const char *seconds = ap_get_arg(sleep, "seconds");
@@ -1572,6 +1599,7 @@ int config_app_main(int argc, char **argv) {
     ArgParser *display_dither = display != NULL ? ap_new_cmd(display, "dither") : NULL;
     ArgParser *display_keyboard_light = display != NULL ? ap_new_cmd(display, "keyboard-light") : NULL;
     ArgParser *display_sleep = display != NULL ? ap_new_cmd(display, "sleep") : NULL;
+    ArgParser *display_text_size = display != NULL ? ap_new_cmd(display, "text-size") : NULL;
     ArgParser *theme = ap_new_cmd(root, "theme");
     ArgParser *theme_list = theme != NULL ? ap_new_cmd(theme, "list") : NULL;
     ArgParser *theme_set = theme != NULL ? ap_new_cmd(theme, "set") : NULL;
@@ -1614,6 +1642,7 @@ int config_app_main(int argc, char **argv) {
         display_dither,
         display_keyboard_light,
         display_sleep,
+        display_text_size,
         theme,
         theme_list,
         theme_set,
@@ -1681,6 +1710,8 @@ int config_app_main(int argc, char **argv) {
     ap_set_helptext(display_dither, "E-paper: how grays and colors become black and white dots.");
     ap_set_helptext(display_sleep, "Suspend after this long without input.");
     ap_add_optional_arg(display_sleep, "seconds", "0 (never) to 3600");
+    ap_set_helptext(display_text_size, "Scale the system UI's text, rows and bars.");
+    ap_add_optional_arg(display_text_size, "scale", "1 to 4");
     ap_set_helptext(display_keyboard_light, "Set the keyboard backlight.");
     ap_add_optional_arg(display_keyboard_light, "percent", "0 (off) to 100");
     ap_add_optional_arg(display_dither, "mode", "threshold, bayer2, bayer4, noise, blue-noise, atkinson, or toggle (next one)");
@@ -1763,7 +1794,7 @@ int config_app_main(int argc, char **argv) {
                      : config_app__display_cli(
                            display, display_buffered, display_brightness, display_dim, display_rotation,
                            display_full_refresh, display_dither, display_keyboard_light,
-                           display_sleep
+                           display_sleep, display_text_size
                        );
     } else if (theme_hierarchy) {
         ArgParser *theme_action = ap_get_cmd_parser(theme);

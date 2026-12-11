@@ -64,8 +64,14 @@ static void bruce_launcher__get_theme(bruce_launcher_theme_t *theme) {
     theme->text_muted = config__get_color_text_muted();
 }
 
+/* display__ui_scale(): the launcher's own screens multiply every size by
+ * it, as Core's dialogs do; a preview tile stays at 1x. */
+static bool bruce_launcher__compact(void);
+static int bruce_launcher__scale(void) { return bruce_launcher__compact() ? 1 : display__ui_scale(); }
+
+/* At a UI scale of 1: the window renderer's text size, which dialogs scale. */
 static int bruce_launcher__submenu_font_size(void) {
-    return display__width() >= 200 ? BRUCE_LAUNCHER_FONT_MEDIUM : BRUCE_LAUNCHER_FONT_SMALL;
+    return display__width() / display__ui_scale() >= 200 ? BRUCE_LAUNCHER_FONT_MEDIUM : BRUCE_LAUNCHER_FONT_SMALL;
 }
 
 /* A quarter-screen preview tile is too small for the status bar and icons, so it gets a compact view. */
@@ -101,35 +107,46 @@ static const uint8_t s_bruce_launcher_bolt[BRUCE_LAUNCHER_DIGIT_H] = {0x18, 0x30
 /* "[bolt] 85% [battery]" ending at `right`, centred on the digits of a text
  * line drawn at `text_y`; the bolt while external power is connected, the
  * error color when low. Returns the left edge. */
-static int bruce_launcher__draw_battery(const bruce_launcher_theme_t *theme, int right, int text_y, bool with_icon) {
+static int bruce_launcher__draw_battery(
+    const bruce_launcher_theme_t *theme, int right, int text_y, bool with_icon, int s
+) {
     int battery = device__get_battery();
     if (battery < 0) return right;
     bool charging = device__is_charging();
     uint16_t color = !charging && battery <= BRUCE_LAUNCHER_BATTERY_LOW ? config__get_color_error() : theme->pri;
-    int digits_y = text_y + BRUCE_LAUNCHER_DIGIT_TOP;
+    int digits_y = text_y + BRUCE_LAUNCHER_DIGIT_TOP * s;
     int x = right;
     if (with_icon) {
-        int body_y = digits_y - (BRUCE_LAUNCHER_BATTERY_H - BRUCE_LAUNCHER_DIGIT_H) / 2;
-        x -= 2;
-        display__fill_rect((int16_t)x, (int16_t)(body_y + 3), 2, BRUCE_LAUNCHER_BATTERY_H - 6, color);
-        x -= BRUCE_LAUNCHER_BATTERY_W;
-        display__draw_round_rect((int16_t)x, (int16_t)body_y, BRUCE_LAUNCHER_BATTERY_W, BRUCE_LAUNCHER_BATTERY_H, 2, color);
-        int inner = BRUCE_LAUNCHER_BATTERY_W - 4;
+        int battery_w = BRUCE_LAUNCHER_BATTERY_W * s, battery_h = BRUCE_LAUNCHER_BATTERY_H * s;
+        int body_y = digits_y - (battery_h - BRUCE_LAUNCHER_DIGIT_H * s) / 2;
+        x -= 2 * s;
+        display__fill_rect((int16_t)x, (int16_t)(body_y + 3 * s), 2 * s, battery_h - 6 * s, color);
+        x -= battery_w;
+        for (int i = 0; i < s; ++i) {
+            display__draw_round_rect(
+                (int16_t)(x + i), (int16_t)(body_y + i), battery_w - 2 * i, battery_h - 2 * i, 2 * s - i, color
+            );
+        }
+        int inner = battery_w - 4 * s;
         int fill = (battery * inner + 50) / 100;
-        if (battery > 0 && fill == 0) fill = 1;
-        if (fill > 0) display__fill_rect((int16_t)(x + 2), (int16_t)(body_y + 2), (int16_t)fill, BRUCE_LAUNCHER_BATTERY_H - 4, color);
-        x -= 3;
+        if (battery > 0 && fill == 0) fill = s;
+        if (fill > 0)
+            display__fill_rect((int16_t)(x + 2 * s), (int16_t)(body_y + 2 * s), (int16_t)fill, battery_h - 4 * s, color);
+        x -= 3 * s;
     }
     char text[16];
     snprintf(text, sizeof(text), "%d%%", battery);
-    x -= (int)strlen(text) * BRUCE_LAUNCHER_FONT_ADVANCE;
+    x -= (int)strlen(text) * BRUCE_LAUNCHER_FONT_ADVANCE * s;
     display__set_text_color(color);
     display__set_cursor((int16_t)x, (int16_t)text_y);
     display__print(text);
     display__set_text_color(theme->pri);
     if (charging) {
-        x -= 2 + 5;
-        display__draw_bitmap((int16_t)x, (int16_t)digits_y, s_bruce_launcher_bolt, 5, BRUCE_LAUNCHER_DIGIT_H, color);
+        x -= (2 + 5) * s;
+        display__draw_bitmap_scaled(
+            (int16_t)x, (int16_t)digits_y, s_bruce_launcher_bolt, 5, BRUCE_LAUNCHER_DIGIT_H, 5 * s,
+            BRUCE_LAUNCHER_DIGIT_H * s, color
+        );
     }
     return x;
 }
@@ -144,7 +161,7 @@ static void bruce_launcher__draw_compact_status(const bruce_launcher_theme_t *th
     bruce_launcher__format_clock(text, sizeof(text));
     display__set_cursor(3, 2);
     display__print(text);
-    (void)bruce_launcher__draw_battery(theme, w - 3, 2, false);
+    (void)bruce_launcher__draw_battery(theme, w - 3, 2, false, 1);
 }
 
 static uint32_t bruce_launcher__draw_status_bar(const bruce_launcher_theme_t *theme) {
@@ -156,43 +173,47 @@ static uint32_t bruce_launcher__draw_status_bar(const bruce_launcher_theme_t *th
         return revision;
     }
     int w = display__width();
+    int s = bruce_launcher__scale();
     display__fill_rect(
-        BRUCE_LAUNCHER_BORDER_PAD + BRUCE_LAUNCHER_STATUS_CORNER_INSET,
-        6,
-        w - 2 * (BRUCE_LAUNCHER_BORDER_PAD + BRUCE_LAUNCHER_STATUS_CORNER_INSET),
-        BRUCE_LAUNCHER_STATUS_H - 7,
+        (BRUCE_LAUNCHER_BORDER_PAD + BRUCE_LAUNCHER_STATUS_CORNER_INSET) * s,
+        6 * s,
+        w - 2 * (BRUCE_LAUNCHER_BORDER_PAD + BRUCE_LAUNCHER_STATUS_CORNER_INSET) * s,
+        (BRUCE_LAUNCHER_STATUS_H - 7) * s,
         theme->bg
     );
     display__set_text_color(theme->pri);
     display__set_text_bg_color(theme->bg);
-    display__set_text_size(BRUCE_LAUNCHER_FONT_SMALL);
+    display__set_text_size(BRUCE_LAUNCHER_FONT_SMALL * s);
 
     char clock_text[13];
     bruce_launcher__format_clock(clock_text, sizeof(clock_text));
-    int clock_x = BRUCE_LAUNCHER_BORDER_PAD + 8;
-    display__set_cursor(clock_x, BRUCE_LAUNCHER_STATUS_TEXT_Y);
+    int clock_x = (BRUCE_LAUNCHER_BORDER_PAD + 8) * s;
+    int text_y = BRUCE_LAUNCHER_STATUS_TEXT_Y * s;
+    display__set_cursor(clock_x, text_y);
     display__print(clock_text);
-    int left_limit = clock_x + (int)strlen(clock_text) * BRUCE_LAUNCHER_FONT_ADVANCE + 3;
+    int left_limit = clock_x + (int)strlen(clock_text) * BRUCE_LAUNCHER_FONT_ADVANCE * s + 3 * s;
 
-    int right = w - BRUCE_LAUNCHER_BORDER_PAD - 8;
-    int x = bruce_launcher__draw_battery(theme, right, BRUCE_LAUNCHER_STATUS_TEXT_Y, true);
-    if (x != right) x -= 3;
+    int right = w - (BRUCE_LAUNCHER_BORDER_PAD + 8) * s;
+    int x = bruce_launcher__draw_battery(theme, right, text_y, true, s);
+    if (x != right) x -= 3 * s;
 
     for (size_t i = count; i > 0; --i) {
         bruce_status_icon_t icon_value;
         if (status_icon__get(i - 1, &icon_value, NULL) != BRUCE_OK) continue;
         const bruce_status_icon_t *icon = &icon_value;
-        x -= icon->width;
+        x -= icon->width * s;
         if (x < left_limit) break;
-        display__draw_bitmap(
+        display__draw_bitmap_scaled(
             (int16_t)x,
-            (int16_t)(7 + (16 - icon->height) / 2),
+            (int16_t)((7 + (16 - icon->height) / 2) * s),
             icon->bitmap,
             icon->width,
             icon->height,
+            (int16_t)(icon->width * s),
+            (int16_t)(icon->height * s),
             theme->pri
         );
-        x -= 3;
+        x -= 3 * s;
     }
     return revision;
 }
@@ -208,21 +229,13 @@ static void bruce_launcher__draw_main_border(const bruce_launcher_theme_t *theme
         display__draw_line(0, line_y, (int16_t)(w - 1), line_y, theme->pri);
         return;
     }
-    display__draw_round_rect(
-        BRUCE_LAUNCHER_BORDER_PAD,
-        BRUCE_LAUNCHER_BORDER_PAD,
-        w - 2 * BRUCE_LAUNCHER_BORDER_PAD,
-        h - 2 * BRUCE_LAUNCHER_BORDER_PAD,
-        5,
-        theme->pri
-    );
-    display__draw_line(
-        BRUCE_LAUNCHER_BORDER_PAD,
-        BRUCE_LAUNCHER_STATUS_H,
-        w - BRUCE_LAUNCHER_BORDER_PAD - 1,
-        BRUCE_LAUNCHER_STATUS_H,
-        theme->pri
-    );
+    int s = bruce_launcher__scale();
+    int pad = BRUCE_LAUNCHER_BORDER_PAD * s;
+    /* Lines s px thick, like the text. */
+    for (int i = 0; i < s; ++i) {
+        display__draw_round_rect(pad + i, pad + i, w - 2 * (pad + i), h - 2 * (pad + i), 5 * s - i, theme->pri);
+    }
+    display__fill_rect(pad, BRUCE_LAUNCHER_STATUS_H * s, w - 2 * pad, s, theme->pri);
 }
 
 /* The system window, registered with Core's dialog layer (see
@@ -344,14 +357,15 @@ static void bruce_launcher__draw_scrollbar(
     int x, int y, int h, int window_start, int visible, int total, const bruce_launcher_theme_t *theme
 ) {
     if (total <= visible || h <= 4 || visible <= 0) return;
-    display__fill_rect((int16_t)x, (int16_t)y, 3, (int16_t)h, theme->bg);
-    display__draw_rect((int16_t)x, (int16_t)y, 3, (int16_t)h, theme->sec);
+    int s = bruce_launcher__scale();
+    display__fill_rect((int16_t)x, (int16_t)y, 3 * s, (int16_t)h, theme->bg);
+    display__draw_rect((int16_t)x, (int16_t)y, 3 * s, (int16_t)h, theme->sec);
     int thumb_h = h * visible / total;
-    if (thumb_h < 6) thumb_h = 6;
+    if (thumb_h < 6 * s) thumb_h = 6 * s;
     if (thumb_h > h) thumb_h = h;
     int max_scroll = total - visible;
     int thumb_y = max_scroll > 0 ? y + (h - thumb_h) * window_start / max_scroll : y;
-    display__fill_rect((int16_t)x, (int16_t)thumb_y, 3, (int16_t)thumb_h, theme->pri);
+    display__fill_rect((int16_t)x, (int16_t)thumb_y, 3 * s, (int16_t)thumb_h, theme->pri);
 }
 
 /* Scrolls `*window_start` by the minimum amount needed to keep `index`
@@ -379,9 +393,10 @@ static void bruce_launcher__scroll_follow(int index, int visible, int total, int
 }
 
 static void bruce_launcher__carousel_icon_sizes(int *out_large, int *out_small) {
-    bool narrow = display__width() < 180;
-    *out_large = narrow ? 52 : 64;
-    *out_small = narrow ? 28 : 36;
+    int s = bruce_launcher__scale();
+    bool narrow = display__width() / s < 180;
+    *out_large = (narrow ? 52 : 64) * s;
+    *out_small = (narrow ? 28 : 36) * s;
 }
 
 /* Shared layout math for the horizontal carousel: where the focused icon
@@ -396,11 +411,12 @@ static void bruce_launcher__carousel_geometry_h(
 ) {
     int w = display__width();
     int h = display__height();
-    int content_h = h - BRUCE_LAUNCHER_STATUS_H;
+    int s = bruce_launcher__scale();
+    int content_h = h - BRUCE_LAUNCHER_STATUS_H * s;
     *out_cx = w / 2;
-    *out_cy = BRUCE_LAUNCHER_STATUS_H + content_h * 2 / 5;
+    *out_cy = BRUCE_LAUNCHER_STATUS_H * s + content_h * 2 / 5;
     *out_spacing_x = w / 2 - w / 7;
-    *out_label_y = *out_cy + large / 2 + 6;
+    *out_label_y = *out_cy + large / 2 + 6 * s;
 }
 
 static void bruce_launcher__draw_root_menu_carousel(
@@ -422,23 +438,24 @@ static void bruce_launcher__draw_root_menu_carousel(
     }
     bruce_launcher__draw_entry_icon(&entries[selected], cx, cy, large, theme->pri);
 
+    int s = bruce_launcher__scale();
     if (render->carousel_labels != BRUCE_LAUNCHER_LABELS_NONE) {
         bruce_launcher__draw_centered_text(
-            bruce_launcher__entry_label(&entries[selected]), label_y, BRUCE_LAUNCHER_FONT_MEDIUM, theme
+            bruce_launcher__entry_label(&entries[selected]), label_y, BRUCE_LAUNCHER_FONT_MEDIUM * s, theme
         );
     }
     if (render->carousel_labels == BRUCE_LAUNCHER_LABELS_ALL && menu->entry_count > 1) {
         int w = display__width();
         int screen_budget = w / 7;
         int half_budget = spacing_x < screen_budget ? spacing_x : screen_budget;
-        int side_max_width = 2 * half_budget - 8;
+        int side_max_width = 2 * half_budget - 8 * s;
         bruce_launcher__draw_label_fit(
-            bruce_launcher__entry_label(&entries[previous]), cx - spacing_x, cy + small / 2 + 3,
-            BRUCE_LAUNCHER_FONT_SMALL, side_max_width, theme->sec, theme->bg
+            bruce_launcher__entry_label(&entries[previous]), cx - spacing_x, cy + small / 2 + 3 * s,
+            BRUCE_LAUNCHER_FONT_SMALL * s, side_max_width, theme->sec, theme->bg
         );
         bruce_launcher__draw_label_fit(
-            bruce_launcher__entry_label(&entries[next]), cx + spacing_x, cy + small / 2 + 3,
-            BRUCE_LAUNCHER_FONT_SMALL, side_max_width, theme->sec, theme->bg
+            bruce_launcher__entry_label(&entries[next]), cx + spacing_x, cy + small / 2 + 3 * s,
+            BRUCE_LAUNCHER_FONT_SMALL * s, side_max_width, theme->sec, theme->bg
         );
     }
 }
@@ -455,10 +472,11 @@ static void bruce_launcher__draw_root_menu_carousel(
  * one starts. Shared by the draw and by taps, so a tap hits the row drawn. */
 static int bruce_launcher__list_rows(int count, int *out_row_h, int *out_list_top) {
     int h = display__height();
-    int top = BRUCE_LAUNCHER_STATUS_H + 4;
-    int content_h = h - BRUCE_LAUNCHER_BORDER_PAD - 2 - top;
-    int icon_size = display__width() < 180 ? 24 : 32;
-    int row_h = icon_size + 14;
+    int s = bruce_launcher__scale();
+    int top = (BRUCE_LAUNCHER_STATUS_H + 4) * s;
+    int content_h = h - (BRUCE_LAUNCHER_BORDER_PAD + 2) * s - top;
+    int icon_size = (display__width() / s < 180 ? 24 : 32) * s;
+    int row_h = icon_size + 14 * s;
     if (row_h > content_h) row_h = content_h;
     int visible = row_h > 0 ? content_h / row_h : 1;
     if (visible < 1) visible = 1;
@@ -474,22 +492,24 @@ static void bruce_launcher__draw_root_menu_list(
 ) {
     int w = display__width();
     int h = display__height();
-    int top = BRUCE_LAUNCHER_STATUS_H + 4;
-    int content_h = h - BRUCE_LAUNCHER_BORDER_PAD - 2 - top;
+    int s = bruce_launcher__scale();
+    int pad = BRUCE_LAUNCHER_BORDER_PAD * s;
+    int top = (BRUCE_LAUNCHER_STATUS_H + 4) * s;
+    int content_h = h - pad - 2 * s - top;
     int count = menu->entry_count;
 
-    int icon_size = display__width() < 180 ? 24 : 32;
+    int icon_size = (w / s < 180 ? 24 : 32) * s;
     int row_h, list_top;
     int visible = bruce_launcher__list_rows(count, &row_h, &list_top);
     bool scrollable = count > visible;
 
     bruce_launcher__scroll_follow(selected, visible, count, scroll_state);
     int window_start = *scroll_state;
-    int scrollbar_w = scrollable ? 10 : 0;
+    int scrollbar_w = scrollable ? 10 * s : 0;
 
-    int icon_x = BRUCE_LAUNCHER_BORDER_PAD + 8 + icon_size / 2;
-    int text_x = BRUCE_LAUNCHER_BORDER_PAD + 8 + icon_size + 10;
-    int text_max_w = w - BRUCE_LAUNCHER_BORDER_PAD - 6 - scrollbar_w - text_x;
+    int icon_x = pad + 8 * s + icon_size / 2;
+    int text_x = pad + 8 * s + icon_size + 10 * s;
+    int text_max_w = w - pad - 6 * s - scrollbar_w - text_x;
 
     const bruce_launcher_entry_t *entries = bruce_launcher__menu_entries(menu);
     for (int i = 0; i < visible; ++i) {
@@ -501,25 +521,22 @@ static void bruce_launcher__draw_root_menu_list(
 
         if (is_selected) {
             display__fill_round_rect(
-                (int16_t)(BRUCE_LAUNCHER_BORDER_PAD + 3), (int16_t)(row_y + 1),
-                (int16_t)(w - 2 * BRUCE_LAUNCHER_BORDER_PAD - 6 - scrollbar_w), (int16_t)(row_h - 2), 4,
-                theme->pri
+                (int16_t)(pad + 3 * s), (int16_t)(row_y + s), (int16_t)(w - 2 * pad - 6 * s - scrollbar_w),
+                (int16_t)(row_h - 2 * s), 4 * s, theme->pri
             );
         }
         uint16_t fg = is_selected ? theme->bg : theme->pri;
         bruce_launcher__draw_entry_icon(&entries[index], icon_x, row_cy, icon_size, fg);
         if (render->carousel_labels != BRUCE_LAUNCHER_LABELS_NONE) {
             bruce_launcher__draw_label_left(
-                bruce_launcher__entry_label(&entries[index]), text_x, row_cy, BRUCE_LAUNCHER_FONT_MEDIUM,
+                bruce_launcher__entry_label(&entries[index]), text_x, row_cy, BRUCE_LAUNCHER_FONT_MEDIUM * s,
                 text_max_w, fg, is_selected ? theme->pri : theme->bg
             );
         }
     }
 
     if (scrollable) {
-        bruce_launcher__draw_scrollbar(
-            w - BRUCE_LAUNCHER_BORDER_PAD - 6, top, content_h, window_start, visible, count, theme
-        );
+        bruce_launcher__draw_scrollbar(w - pad - 6 * s, top, content_h, window_start, visible, count, theme);
     }
 }
 
@@ -570,12 +587,13 @@ static void bruce_launcher__draw_root_menu(
     int w = display__width();
     int h = display__height();
     if (menu->entry_count == 0) {
-        display__set_text_size(BRUCE_LAUNCHER_FONT_SMALL);
+        int s = bruce_launcher__scale();
+        display__set_text_size(BRUCE_LAUNCHER_FONT_SMALL * s);
         display__set_text_color(theme->text_muted);
         display__set_text_bg_color(theme->bg);
         const char *empty_label = "No entries";
-        int text_w = (int)strlen(empty_label) * BRUCE_LAUNCHER_FONT_ADVANCE * BRUCE_LAUNCHER_FONT_SMALL;
-        display__set_cursor((w - text_w) / 2, (h + BRUCE_LAUNCHER_STATUS_H) / 2);
+        int text_w = (int)strlen(empty_label) * BRUCE_LAUNCHER_FONT_ADVANCE * BRUCE_LAUNCHER_FONT_SMALL * s;
+        display__set_cursor((w - text_w) / 2, (h + BRUCE_LAUNCHER_STATUS_H * s) / 2);
         display__print(empty_label);
         return;
     }
@@ -605,7 +623,7 @@ static int32_t bruce_launcher__tap_code(
     if (bruce_launcher__compact()) {
         return x < w / 3 ? BRUCE_INPUT_CODE_LEFT : x >= w - w / 3 ? BRUCE_INPUT_CODE_RIGHT : BRUCE_INPUT_CODE_SELECT;
     }
-    if (y < BRUCE_LAUNCHER_STATUS_H) return 0;
+    if (y < BRUCE_LAUNCHER_STATUS_H * bruce_launcher__scale()) return 0;
     if (render->layout == BRUCE_LAUNCHER_LAYOUT_CAROUSEL_V) {
         int row_h, list_top;
         int visible = bruce_launcher__list_rows(menu->entry_count, &row_h, &list_top);
@@ -663,8 +681,8 @@ static void bruce_launcher__draw_sliding_icon(
 
     if (label_width > 0 && 2 * distance >= BRUCE_LAUNCHER_EASING_SCALE) {
         bruce_launcher__draw_label_fit(
-            bruce_launcher__entry_label(drawn), x, center_y + size / 2 + 3, BRUCE_LAUNCHER_FONT_SMALL,
-            label_width, color, theme->bg
+            bruce_launcher__entry_label(drawn), x, center_y + size / 2 + 3 * bruce_launcher__scale(),
+            BRUCE_LAUNCHER_FONT_SMALL * bruce_launcher__scale(), label_width, color, theme->bg
         );
     }
 }
@@ -686,7 +704,7 @@ static void bruce_launcher__draw_root_transition(
         int w = display__width();
         int screen_budget = w / 7;
         int half_budget = spacing_x < screen_budget ? spacing_x : screen_budget;
-        label_width = 2 * half_budget - 8;
+        label_width = 2 * half_budget - 8 * bruce_launcher__scale();
     }
 
     bruce_launcher__draw_sliding_icon(
@@ -717,7 +735,7 @@ static void bruce_launcher__draw_root_transition(
                               : bruce_launcher__wrap_index(from + direction, menu->entry_count);
         bruce_launcher__draw_centered_text(
             bruce_launcher__entry_label(&bruce_launcher__menu_entries(menu)[label_entry]), label_y,
-            BRUCE_LAUNCHER_FONT_MEDIUM, theme
+            BRUCE_LAUNCHER_FONT_MEDIUM * bruce_launcher__scale(), theme
         );
     }
 }
