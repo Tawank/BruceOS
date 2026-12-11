@@ -19,6 +19,11 @@ bool usb_host__supported(void);
  * default mode (usb__host_by_default()). */
 bool usb_host__stays_on(void);
 
+/* core/usb/usb_serial.c: an app has a serial adapter open, so Host keeps
+ * running without a keyboard or mouse; and Host stopping, which lets go of it. */
+bool usb_serial__holds_host(void);
+void usb_serial__host_stopping(void);
+
 /* core/usb/usb_device.c: Drive, MTP and HID. One at a time; the caller
  * (core/usb/usb.c) serializes them and stops Host first. */
 bool usb_device__supported(bruce_usb_mode_t mode);

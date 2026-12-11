@@ -236,6 +236,7 @@ idf_component_register(SRCS
                     "core/usb/usb.c"
                     "core/usb/usb_device.c"
                     "core/usb/usb_host.c"
+                    "core/usb/usb_serial.c"
                     "hal/drivers/display/lcd.c"
                     "hal/drivers/display/mipi_dsi.c"
                     "hal/drivers/display/uc8253.c"
@@ -338,6 +339,7 @@ idf_component_register(SRCS
                     "modules/rf/rf_sub.c"
                     "modules/rf/rf_views.c"
                     "modules/gps/gps_app.c"
+                    "modules/serialmon/serialmon_app.c"
                     "modules/bparted/bparted_app.c"
                     "modules/bparted/bparted_cli.c"
                     "modules/bparted/bparted_gui.c"
@@ -412,8 +414,11 @@ idf_component_register(SRCS
 
 # USB host (core/usb/usb_host.c) and device modes (core/usb/usb_device.c) on
 # targets with USB OTG.
+# USB serial adapters in Host mode (core/usb/usb_serial.c) too.
 if(CONFIG_SOC_USB_OTG_SUPPORTED)
-    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__usb idf::esp_tinyusb)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__usb idf::esp_tinyusb
+                          idf::espressif__usb_host_cdc_acm idf::espressif__usb_host_ch34x_vcp
+                          idf::espressif__usb_host_cp210x_vcp idf::espressif__usb_host_ftdi_vcp)
 endif()
 
 # Wi-Fi and Bluetooth through a coprocessor (hal/drivers/coprocessor/hosted.c) on
@@ -718,6 +723,11 @@ target_include_directories(bruce_sdk_builtin_gps_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/gps")
 
+add_library(bruce_sdk_builtin_serialmon_check OBJECT "modules/serialmon/serialmon_app.c")
+target_include_directories(bruce_sdk_builtin_serialmon_check PRIVATE
+                           "${CMAKE_CURRENT_LIST_DIR}"
+                           "${CMAKE_CURRENT_LIST_DIR}/modules/serialmon")
+
 add_library(bruce_sdk_builtin_bparted_check OBJECT
             "modules/bparted/bparted_app.c"
             "modules/bparted/bparted_cli.c"
@@ -932,6 +942,7 @@ set(BRUCE_ARGS_SDK_CHECK_TARGETS
     bruce_sdk_builtin_nrf24_check
     bruce_sdk_builtin_rf_check
     bruce_sdk_builtin_gps_check
+    bruce_sdk_builtin_serialmon_check
     bruce_sdk_builtin_bparted_check
     bruce_sdk_builtin_browser_check
     bruce_sdk_builtin_image_loader_check

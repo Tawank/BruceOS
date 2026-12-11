@@ -57,6 +57,24 @@ dependencies:
     version: ^1.6.0
     rules:
       - if: target in [esp32s2, esp32s3, esp32p4]
+  # USB serial adapters in Host mode (core/usb/usb_serial.c): CDC-ACM, and the
+  # CH34x, CP210x and FTDI chips.
+  espressif/usb_host_cdc_acm:
+    version: ^2.4.1
+    rules:
+      - if: target in [esp32s2, esp32s3, esp32p4]
+  espressif/usb_host_ch34x_vcp:
+    version: ^2.2.1
+    rules:
+      - if: target in [esp32s2, esp32s3, esp32p4]
+  espressif/usb_host_cp210x_vcp:
+    version: ^2.2.0
+    rules:
+      - if: target in [esp32s2, esp32s3, esp32p4]
+  espressif/usb_host_ftdi_vcp:
+    version: ^2.1.1
+    rules:
+      - if: target in [esp32s2, esp32s3, esp32p4]
   # Wi-Fi and Bluetooth on an ESP32-P4 come from its ESP32-C6 coprocessor
   # over SDIO through ESP-Hosted (hal/drivers/coprocessor/hosted.c); IDF's own
   # Wi-Fi remote layer maps esp_wifi_* onto it. LilyGO's fork, at the commit

@@ -268,6 +268,11 @@ static void usb_host__open(usb_host__session_t *session, uint8_t address) {
     if (usb_host_get_active_config_descriptor(session->device, &config) == ESP_OK) {
         usb_host__find_inputs(session, config);
     }
+    const usb_device_desc_t *descriptor = NULL;
+    if (usb_host_get_device_descriptor(session->device, &descriptor) == ESP_OK) {
+        ESP_LOGI(TAG, "device %04x:%04x at %u: %d keyboard/mouse inputs", descriptor->idVendor,
+                 descriptor->idProduct, address, session->input_count);
+    }
     int started = 0;
     for (int i = 0; i < session->input_count; ++i) {
         usb_host__input_t *input = &session->inputs[i];
@@ -292,8 +297,10 @@ static void usb_host__open(usb_host__session_t *session, uint8_t address) {
 static void usb_host__serve(usb_host__session_t *session) {
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(USB_HOST__WAIT_MS);
     while (!s_stop) {
+        /* A serial adapter isn't the session's device: Host waits on for it. */
+        bool keep = s_stays_on || usb_serial__holds_host();
         if (session->gone) {
-            if (!s_stays_on) break;
+            if (!keep) break;
             usb_host__close(session);
             session->gone = false;
             s_state = BRUCE_USB_HOST_WAITING;
@@ -305,7 +312,7 @@ static void usb_host__serve(usb_host__session_t *session) {
             session->new_address = 0;
             usb_host__open(session, address);
         }
-        if (!s_stays_on && session->device == NULL && (int32_t)(xTaskGetTickCount() - deadline) >= 0) break;
+        if (!keep && session->device == NULL && (int32_t)(xTaskGetTickCount() - deadline) >= 0) break;
     }
 }
 
@@ -315,6 +322,7 @@ static void usb_host__task(void *context) {
     const usb_host__power_t *power = context;
     usb_host__session_t *session = &s_session;
     usb_host__serve(session);
+    usb_serial__host_stopping();
     usb_host__close(session);
     (void)usb_host_client_deregister(session->client);
     if (usb_host_device_free_all() == ESP_ERR_NOT_FINISHED) {

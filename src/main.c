@@ -46,6 +46,7 @@
 #include "modules/nmap/nmap_app.h"
 #include "modules/notification_service/notification_service.h"
 #include "modules/gps/gps_app.h"
+#include "modules/serialmon/serialmon_app.h"
 #include "modules/nrf24/nrf24_app.h"
 #include "modules/rf/rf_app.h"
 #include "modules/player/player_app.h"
@@ -154,6 +155,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"ir",                   "Control infrared devices",                                  "Radio",   ir_app_main,                  0,     false},
     {"nrf24",                "Control NRF24 radios",                                      "Radio",   nrf24_app_main,               0,     false},
     {"rf",                   "Scan with sub-GHz radio modules",                           "Radio",   rf_app_main,                  0,     false},
+    {"serialmon",            "Serial monitor for a USB serial adapter in Host mode",      "Radio",   serialmon_app_main,           0,     false},
 
     /* Runtime - ELF, JS, and Wasm application loaders. */
     {"elf",                  "Run ELF applications",                                      "Runtime", elf_loader__app_main,         0,     false},

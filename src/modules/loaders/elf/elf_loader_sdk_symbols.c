@@ -47,6 +47,7 @@
 #include "core_sdk/coprocessor.h"
 #include "core_sdk/device.h"
 #include "core_sdk/usb.h"
+#include "core_sdk/usb_serial.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/disk.h"
 #include "core_sdk/display.h"
@@ -2081,6 +2082,16 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(usb__host_by_default),
     ESP_ELFSYM_EXPORT(usb__set_boot_mode),
     ESP_ELFSYM_EXPORT(usb__connected),
+    /* USB serial adapters in Host mode (core_sdk/usb_serial.h) */
+    ESP_ELFSYM_EXPORT(usb_serial__supported),
+    ESP_ELFSYM_EXPORT(usb_serial__open),
+    ESP_ELFSYM_EXPORT(usb_serial__is_open),
+    ESP_ELFSYM_EXPORT(usb_serial__name),
+    ESP_ELFSYM_EXPORT(usb_serial__configure),
+    ESP_ELFSYM_EXPORT(usb_serial__set_lines),
+    ESP_ELFSYM_EXPORT(usb_serial__read),
+    ESP_ELFSYM_EXPORT(usb_serial__write),
+    ESP_ELFSYM_EXPORT(usb_serial__close),
     ESP_ELFSYM_EXPORT(usb__hid_keyboard),
     ESP_ELFSYM_EXPORT(usb__hid_key_tap),
     ESP_ELFSYM_EXPORT(usb__hid_type),

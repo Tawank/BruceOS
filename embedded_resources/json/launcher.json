@@ -33,6 +33,7 @@
   "Files@folder-open": "filemanager",
   "Browser@web": "browser",
   "Terminal@console": "terminal",
+  "Serial Monitor@lan-connect": "serialmon",
   "Clock@clock-outline": "clock",
   "Task Manager@application-array": "process list",
   "Config@cog": {
