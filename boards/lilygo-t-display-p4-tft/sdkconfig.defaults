@@ -102,3 +102,8 @@ CONFIG_BRUCE_GPS_BAUD=9600
 
 # LoRa: board.c's "lora". No infrared or NRF24 on the board itself; left
 # at the Kconfig defaults.
+
+# The DSI DMA is restarted from an interrupt after every frame. With the
+# cache off during a flash write it would wait for the write to end, the frame
+# comes late and the panel flashes; this keeps it running in IRAM.
+CONFIG_LCD_DSI_ISR_CACHE_SAFE=y

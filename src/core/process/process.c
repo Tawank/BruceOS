@@ -494,30 +494,30 @@ void process__foreground_push_locked(bruce_process_id_t id) {
     process__foreground_recompute_locked();
 }
 
+/* Per process, not uxTaskGetSystemState(): that walks every task in the
+ * system and measures each one's free stack (a byte-by-byte scan) inside the
+ * kernel's critical section, holding interrupts off for ~5 ms. Polled by
+ * display__await_redraw() and app wait loops, it delayed the DSI frame
+ * interrupt often enough to flash the T-Display-P4's panel. vTaskGetInfo()
+ * without the stack scan is a few field reads; uxTaskGetStackHighWaterMark()
+ * scans only this task's stack, with interrupts on. A non-NULL handle is a
+ * live TCB here: kill and teardown clear it (or free it) under this lock. */
 void process__refresh_cpu_samples_locked(void) {
-    const size_t status_capacity = uxTaskGetNumberOfTasks();
-    TaskStatus_t *status_buf = malloc(status_capacity * sizeof(*status_buf));
-    if (status_buf == NULL) return;
-    uint32_t total_runtime = 0;
-    UBaseType_t count = uxTaskGetSystemState(status_buf, status_capacity, &total_runtime);
+    uint32_t total_runtime = (uint32_t)portGET_RUN_TIME_COUNTER_VALUE();
     uint32_t total_delta = total_runtime - s_last_total_runtime;
 
     for (process__record_t *record = s_processes; record != NULL; record = record->next) {
         if (!record->in_use || record->handle == NULL) { continue; }
-        for (UBaseType_t j = 0; j < count; ++j) {
-            if (status_buf[j].xHandle == record->handle) {
-                uint32_t delta = status_buf[j].ulRunTimeCounter - record->last_runtime_counter;
-                record->cpu_percent =
-                    total_delta > 0 ? (uint32_t)(((uint64_t)delta * 100u) / total_delta) : 0u;
-                record->last_runtime_counter = status_buf[j].ulRunTimeCounter;
-                record->stack_high_water_bytes =
-                    (uint32_t)(uxTaskGetStackHighWaterMark(record->handle) * sizeof(StackType_t));
-                break;
-            }
-        }
+        TaskStatus_t status;
+        /* eReady: any state but eInvalid/eSuspended skips the state lookup. */
+        vTaskGetInfo(record->handle, &status, pdFALSE, eReady);
+        uint32_t delta = status.ulRunTimeCounter - record->last_runtime_counter;
+        record->cpu_percent = total_delta > 0 ? (uint32_t)(((uint64_t)delta * 100u) / total_delta) : 0u;
+        record->last_runtime_counter = status.ulRunTimeCounter;
+        record->stack_high_water_bytes =
+            (uint32_t)(uxTaskGetStackHighWaterMark(record->handle) * sizeof(StackType_t));
     }
     s_last_total_runtime = total_runtime;
-    free(status_buf);
 }
 
 void process__fill_snapshot_locked(const process__record_t *record, bruce_process_snapshot_t *out_snapshot) {

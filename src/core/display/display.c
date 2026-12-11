@@ -833,9 +833,6 @@ bruce_result_t display__init(void) {
 #endif
     s_buffered_rendering = config__get_display_buffered_rendering();
     s_dma_framebuffer = s_buffered_rendering && config__get_display_dma_framebuffer();
-    /* DEBUG (flash hunt): the render mode and where transfer buffers go. */
-    ESP_LOGW(TAG, "DBG init: buffered %d dma_fb %d transfer_caps 0x%lx", s_buffered_rendering, s_dma_framebuffer,
-             (unsigned long)display__transfer_caps());
     if (s_buffered_rendering) {
         s_framebuffer = display__alloc_framebuffer(&s_dma_framebuffer);
         if (s_framebuffer == NULL) {

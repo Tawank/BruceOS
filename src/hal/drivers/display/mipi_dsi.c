@@ -19,8 +19,10 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h" // IWYU pragma: keep
+#include "esp_timer.h"
 #include "freertos/task.h"
 #include "hal/hal_gpio.h"
+#include "hal/mipi_dsi_host_ll.h"
 
 #define TAG "mipi_dsi"
 
@@ -35,6 +37,8 @@
 /* Reset timing, as LilyGO's T-Display-P4 bring-up holds it. */
 #define MIPI_DSI_RESET_MS 10
 #define MIPI_DSI_BOOT_MS 120
+/* A DCS read answers within microseconds; far longer means no answer. */
+#define MIPI_DSI_READ_TIMEOUT_US 20000
 
 typedef struct {
     hal_display_callbacks_t callbacks;
@@ -46,7 +50,6 @@ typedef struct {
     uint16_t *framebuffer;
     size_t framebuffer_size;
     ppa_client_handle_t ppa;
-    bool streaming; /* DEBUG (flash hunt): set once the video stream runs. */
 } mipi_dsi_t;
 
 /* From the PPA's ISR, which may run while flash is busy. */
@@ -55,45 +58,6 @@ static IRAM_ATTR bool mipi_dsi__on_ppa_done(ppa_client_handle_t client, ppa_even
     (void)event;
     const mipi_dsi_t *dsi = context;
     return dsi->callbacks.draw_done != NULL && dsi->callbacks.draw_done(dsi->callbacks.context);
-}
-
-/* DEBUG (flash hunt): IDF's bridge ISR clears the DSI underrun flag and only
- * logs it through the ROM; this masks that interrupt and polls the raw flag
- * instead, logging each underrun with the last draw before it. */
-#include "esp_timer.h"
-#include "soc/mipi_dsi_bridge_struct.h"
-static volatile int64_t mipi_dsi__dbg_draw_us;
-static volatile int mipi_dsi__dbg_draw_x, mipi_dsi__dbg_draw_y, mipi_dsi__dbg_draw_w, mipi_dsi__dbg_draw_h;
-static volatile uint32_t mipi_dsi__dbg_draws;
-static void mipi_dsi__dbg_monitor(void *arg) {
-    (void)arg;
-    uint32_t underruns = 0;
-    uint32_t min_depth = UINT32_MAX;
-    int64_t last_report = esp_timer_get_time();
-    MIPI_DSI_BRIDGE.int_ena.underrun_int_ena = 0;
-    MIPI_DSI_BRIDGE.int_clr.underrun_int_clr = 1;
-    ESP_LOGW(TAG, "DBG monitor running, fifo depth %lu", (unsigned long)MIPI_DSI_BRIDGE.fifo_flow_status.raw_buf_depth);
-    for (;;) {
-        uint32_t depth = MIPI_DSI_BRIDGE.fifo_flow_status.raw_buf_depth;
-        if (depth < min_depth) min_depth = depth;
-        if (MIPI_DSI_BRIDGE.int_raw.underrun_int_raw) {
-            MIPI_DSI_BRIDGE.int_clr.underrun_int_clr = 1;
-            int64_t now = esp_timer_get_time();
-            ++underruns;
-            ESP_LOGW(TAG, "DBG UNDERRUN #%lu at %lld ms; last draw %lld ms before, %d,%d %dx%d, draws %lu",
-                     (unsigned long)underruns, now / 1000, (now - mipi_dsi__dbg_draw_us) / 1000, mipi_dsi__dbg_draw_x,
-                     mipi_dsi__dbg_draw_y, mipi_dsi__dbg_draw_w, mipi_dsi__dbg_draw_h,
-                     (unsigned long)mipi_dsi__dbg_draws);
-        }
-        int64_t now = esp_timer_get_time();
-        if (now - last_report >= 10 * 1000 * 1000) {
-            ESP_LOGW(TAG, "DBG monitor: %lu underruns, min fifo depth %lu, draws %lu", (unsigned long)underruns,
-                     (unsigned long)min_depth, (unsigned long)mipi_dsi__dbg_draws);
-            min_depth = UINT32_MAX;
-            last_report = now;
-        }
-        vTaskDelay(1);
-    }
 }
 
 static bruce_result_t mipi_dsi__probe(const hal_device_t *device) {
@@ -114,14 +78,11 @@ static void mipi_dsi__set_callbacks(const hal_device_t *device, const hal_displa
 }
 
 static bool mipi_dsi__command(mipi_dsi_t *dsi, uint8_t cmd, const uint8_t *data, size_t len) {
-    /* DEBUG (flash hunt): commands sent while the video stream runs. */
-    if (dsi->streaming) ESP_LOGW(TAG, "DBG cmd 0x%02X len %u data0 0x%02X", cmd, (unsigned)len, len ? data[0] : 0);
     return dsi->io != NULL && esp_lcd_panel_io_tx_param(dsi->io, cmd, data, len) == ESP_OK;
 }
 
 static void mipi_dsi__stop(const hal_device_t *device) {
     mipi_dsi_t *dsi = device->state->data;
-    dsi->streaming = false; /* DEBUG (flash hunt) */
     (void)hal_device_power(device, false);
     if (dsi->ppa != NULL) {
         ppa_unregister_client(dsi->ppa);
@@ -147,15 +108,54 @@ static void mipi_dsi__stop(const hal_device_t *device) {
     (void)hal_pin_set(hal_device_pin(device, "reset"), true);
 }
 
+/* Waits for the host's command status to leave `busy`; false at the deadline. */
+static bool mipi_dsi__wait(bool (*busy)(dsi_host_dev_t *), int64_t deadline) {
+    while (busy(&MIPI_DSI_HOST)) {
+        if (esp_timer_get_time() > deadline) return false;
+    }
+    return true;
+}
+
+/* A one-byte DCS read, the same steps as esp_lcd_panel_io_rx_param() but with
+ * a timeout: IDF's waits forever for the reply, and after a software restart
+ * the panel can send none, which hung boot until the task watchdog. Runs
+ * before the video stream starts, as IDF's read must too. */
+static bool mipi_dsi__read_byte(uint8_t reg, uint8_t *out) {
+    dsi_host_dev_t *host = &MIPI_DSI_HOST;
+    int64_t deadline = esp_timer_get_time() + MIPI_DSI_READ_TIMEOUT_US;
+    /* Drop a reply left over from before a restart. */
+    while (!mipi_dsi_host_ll_gen_is_read_fifo_empty(host)) {
+        (void)mipi_dsi_host_ll_gen_read_payload_fifo(host);
+        if (esp_timer_get_time() > deadline) return false;
+    }
+    if (!mipi_dsi__wait(mipi_dsi_host_ll_gen_is_cmd_fifo_full, deadline)) return false;
+    mipi_dsi_host_ll_gen_set_packet_header(host, 0, MIPI_DSI_DT_SET_MAXIMUM_RETURN_PKT, 0, 1);
+    mipi_dsi_host_ll_enable_video_mode(host, false);
+    mipi_dsi_host_ll_enable_bta(host, true);
+    mipi_dsi_host_ll_gen_set_rx_vcid(host, 0);
+    if (!mipi_dsi__wait(mipi_dsi_host_ll_gen_is_cmd_fifo_full, deadline)) return false;
+    mipi_dsi_host_ll_gen_set_packet_header(host, 0, MIPI_DSI_DT_DCS_READ_0, 0, reg);
+    if (!mipi_dsi__wait(mipi_dsi_host_ll_gen_is_read_cmd_busy, deadline)) return false;
+    if (!mipi_dsi__wait(mipi_dsi_host_ll_gen_is_read_fifo_empty, deadline)) return false;
+    uint32_t word = mipi_dsi_host_ll_gen_read_payload_fifo(host);
+    while (!mipi_dsi_host_ll_gen_is_read_fifo_empty(host)) {
+        (void)mipi_dsi_host_ll_gen_read_payload_fifo(host);
+        if (esp_timer_get_time() > deadline) break;
+    }
+    *out = (uint8_t)(word & 0xFF);
+    return true;
+}
+
 /* Reads the controller's ID; true when it is the one the config names. */
 static bool mipi_dsi__check_id(const hal_device_t *device, mipi_dsi_t *dsi) {
     const mipi_dsi_config_t *config = device->config;
+    (void)dsi;
     if (config->id_len == 0) return true;
     uint16_t id = 0;
     for (uint8_t i = 0; i < config->id_len; ++i) {
         uint8_t byte = 0;
-        if (esp_lcd_panel_io_rx_param(dsi->io, config->id_reg + i, &byte, 1) != ESP_OK) {
-            ESP_LOGE(TAG, "%s: reading the panel ID failed", device->name);
+        if (!mipi_dsi__read_byte((uint8_t)(config->id_reg + i), &byte)) {
+            ESP_LOGE(TAG, "%s: the panel didn't answer the ID read", device->name);
             return false;
         }
         id = (uint16_t)(id << 8 | byte);
@@ -230,12 +230,6 @@ static bruce_result_t mipi_dsi__setup(const hal_device_t *device, mipi_dsi_t *ds
     ppa_event_callbacks_t ppa_callbacks = {.on_trans_done = mipi_dsi__on_ppa_done};
     if (ppa_client_register_event_callbacks(dsi->ppa, &ppa_callbacks) != ESP_OK) return BRUCE_ERR_IO;
 
-    dsi->streaming = true; /* DEBUG (flash hunt) */
-    static bool dbg_monitor_started; /* DEBUG (flash hunt) */
-    if (!dbg_monitor_started) {
-        dbg_monitor_started = true;
-        xTaskCreate(mipi_dsi__dbg_monitor, "dsi_dbg", 3072, NULL, 2, NULL);
-    }
     /* The init table leaves a self-dimming panel dark; bring back its level. */
     if (dsi->brightness >= 0) {
         uint8_t level = (uint8_t)dsi->brightness;
@@ -287,13 +281,6 @@ mipi_dsi__draw(const hal_device_t *device, int x0, int y0, int x1, int y1, const
     }
     out_x += margin;
     out_y += margin;
-    /* DEBUG (flash hunt): the last draw, for the underrun monitor. */
-    mipi_dsi__dbg_draw_x = out_x;
-    mipi_dsi__dbg_draw_y = out_y;
-    mipi_dsi__dbg_draw_w = w;
-    mipi_dsi__dbg_draw_h = h;
-    mipi_dsi__dbg_draw_us = esp_timer_get_time();
-    ++mipi_dsi__dbg_draws;
     ppa_srm_oper_config_t operation = {
         .in = {
             .buffer = pixels,
@@ -320,11 +307,6 @@ mipi_dsi__draw(const hal_device_t *device, int x0, int y0, int x1, int y1, const
         .user_data = dsi,
     };
     esp_err_t error = ppa_do_scale_rotate_mirror(dsi->ppa, &operation);
-    /* DEBUG (flash hunt): draws the PPA refuses. */
-    if (error != ESP_OK) {
-        ESP_LOGW(TAG, "DBG draw %d,%d-%d,%d rot %u out %d,%d: %s", x0, y0, x1, y1, dsi->rotation, out_x, out_y,
-                 esp_err_to_name(error));
-    }
     return error == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
 }
 
