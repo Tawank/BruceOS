@@ -486,6 +486,14 @@ bruce_result_t dialog__draw_window(bruce_dialog_window_area_t *out_area) {
     return BRUCE_OK;
 }
 
+/* Changes when a label does: a window's status hook may re-resolve them
+ * (the launcher's toggles), and only then does the list need redrawing. */
+static uintptr_t dialog__choice_labels_key(const bruce_dialog_choice_t *choices, size_t choice_count) {
+    uintptr_t key = 0;
+    for (size_t i = 0; i < choice_count; ++i) key = key * 31u + (uintptr_t)choices[i].label;
+    return key;
+}
+
 /* Keys that move or pick: with the selection hidden (touch), the first one only shows it. */
 static bool dialog__is_navigation(int32_t code) {
     switch (code) {
@@ -633,7 +641,26 @@ bruce_result_t dialog__gui_choice(
             }
             next_poll_at = runtime__now() + o->poll_interval_ms;
         }
-        if (refresh_interval_ms > 0 && now - rendered_at >= refresh_interval_ms) redraw = true;
+        /* The status bar's timer (clock, battery): redraw and send only that strip
+         * above the window; the whole screen at once stutters the pointer and
+         * touch on a large display. */
+        if (refresh_interval_ms > 0 && now - rendered_at >= refresh_interval_ms && !redraw && border_drawn &&
+            top > 0) {
+            bruce_result_t frame_result = display__begin_frame();
+            if (frame_result != BRUCE_OK) {
+                result = frame_result == BRUCE_ERR_NOT_FOREGROUND ? BRUCE_ERR_CANCELLED : frame_result;
+                break;
+            }
+            uintptr_t labels = dialog__choice_labels_key(choices, choice_count);
+            wr->draw_status(s_window_renderer_context);
+            redraw = dialog__choice_labels_key(choices, choice_count) != labels;
+            frame_result = display__present_rect(0, 0, (int16_t)display__width(), (int16_t)top);
+            if (frame_result != BRUCE_OK) {
+                result = frame_result == BRUCE_ERR_NOT_FOREGROUND ? BRUCE_ERR_CANCELLED : frame_result;
+                break;
+            }
+            rendered_at = runtime__now();
+        }
         if (selected_label_overflows && now - rendered_at >= DIALOG__MARQUEE_STEP_MS) redraw = true;
 
         if (redraw) {

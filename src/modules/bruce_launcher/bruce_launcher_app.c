@@ -164,6 +164,12 @@ static void bruce_launcher__draw_compact_status(const bruce_launcher_theme_t *th
     (void)bruce_launcher__draw_battery(theme, w - 3, 2, false, 1);
 }
 
+/* Height of what bruce_launcher__draw_status_bar() draws, its separator line included. */
+static int bruce_launcher__status_h(void) {
+    if (bruce_launcher__compact()) return BRUCE_LAUNCHER_COMPACT_HEADER_H + 1;
+    return (BRUCE_LAUNCHER_STATUS_H + 1) * bruce_launcher__scale();
+}
+
 static uint32_t bruce_launcher__draw_status_bar(const bruce_launcher_theme_t *theme) {
     size_t count = 0;
     uint32_t revision = 0;
@@ -1291,7 +1297,8 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             if (frame == BRUCE_OK) {
                 icon_revision = bruce_launcher__draw_status_bar(&theme);
                 status_drawn_at = now;
-                (void)display__present();
+                /* Only the status bar changed: sending the whole screen stutters the pointer. */
+                (void)display__present_rect(0, 0, (int16_t)display__width(), (int16_t)bruce_launcher__status_h());
             }
         }
 
