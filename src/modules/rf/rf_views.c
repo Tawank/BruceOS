@@ -9,16 +9,21 @@
 #include "core_sdk/display.h"
 #include "core_sdk/icon.h"
 
-#define RF_VIEWS_TALL_H 180 /* Shorter screens get three tabs. */
-#define RF_VIEWS_GAP 2
-#define RF_VIEWS_PAD 6      /* Left and right of the pulses, so their ends show. */
+/* Sizes in pixels at UI scale 1; s_scale multiplies them. */
+#define RF_VIEWS_TALL_H (180 * s_scale) /* Shorter screens get three tabs. */
+#define RF_VIEWS_GAP (2 * s_scale)
+#define RF_VIEWS_PAD (6 * s_scale)      /* Left and right of the pulses, so their ends show. */
 #define RF_VIEWS_MIN_DBM -110
 #define RF_VIEWS_MAX_DBM -30
 #define RF_VIEWS_COLUMN_W 2 /* A waterfall column: a bar and a gap. */
-#define RF_VIEWS_TAP_PX 8
+#define RF_VIEWS_TAP_PX (8 * s_scale)
 #define RF_VIEWS_ZOOM_MAX 64
-#define RF_VIEWS_ICON_MAX 20
-#define RF_VIEWS_POSITION_H 3
+#define RF_VIEWS_ICON_MAX (20 * s_scale)
+#define RF_VIEWS_POSITION_H (3 * s_scale)
+
+/* display__ui_scale(), set by rf_views__init(), lowered while the screen is
+ * too short for it: text, rows, the bar and its icons follow it. */
+static int s_scale = 1;
 
 static const rf_tab_t RF_VIEWS_TALL_TABS[] = {
     {"Spectrum", "antenna",           {RF_PANEL_SPECTRUM, RF_PANEL_SIGNAL, RF_PANEL_LAST}, 3},
@@ -38,8 +43,9 @@ static const int RF_VIEWS_WEIGHT[RF_PANEL_COUNT] = {
 
 /* ---- Drawing ------------------------------------------------------------- */
 
-static int32_t rf_views__line_h(void) { return lv_font_get_line_height(lvgl__font(1)); }
-static int32_t rf_views__row_h(void) { return rf_views__line_h() + 2; }
+static const lv_font_t *rf_views__font(void) { return lvgl__font(s_scale); }
+static int32_t rf_views__line_h(void) { return lv_font_get_line_height(rf_views__font()); }
+static int32_t rf_views__row_h(void) { return rf_views__line_h() + 2 * s_scale; }
 
 static lv_color_t rf_views__color(uint16_t rgb565) { return lvgl__color(rgb565); }
 
@@ -55,7 +61,7 @@ static void rf_views__rect(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2
 static void rf_views__text(lv_layer_t *layer, int32_t x, int32_t y, int32_t x2, const char *text, lv_color_t color) {
     lv_draw_label_dsc_t dsc;
     lv_draw_label_dsc_init(&dsc);
-    dsc.font = lvgl__font(1);
+    dsc.font = rf_views__font();
     dsc.color = color;
     dsc.text = text;
     lv_area_t area = {x, y, x2, y + rf_views__line_h() - 1};
@@ -87,7 +93,7 @@ static void rf_views__row_strength(const rf_views_t *views, lv_layer_t *layer, s
     int32_t height = rf_views__row_h() - 2;
     int32_t bottom = y + height;
     if (!views->waterfall) {
-        int32_t text_w = lv_text_get_width("-000", 4, lvgl__font(1), 0) + 2;
+        int32_t text_w = lv_text_get_width("-000", 4, rf_views__font(), 0) + 2;
         int32_t length = rf_views__level(model->dbm[row], x2 - x1 - text_w);
         if (length > 0) rf_views__rect(layer, x1, y + 2, x1 + length - 1, bottom - 1, color);
         rf_views__text(layer, x2 - text_w + 2, y + 1, x2, views->row_dbm[row], color);
@@ -120,7 +126,7 @@ static void rf_views__draw_spectrum(lv_event_t *event) {
     int32_t top = area.y1 + rf_views__row_h();
     size_t visible = rf_views__visible_rows(&area, top);
     rf_views__scroll(&views->spectrum_first, model->listening, visible, model->rows);
-    int32_t label_w = lv_text_get_width("000.000", 7, lvgl__font(1), 0) + 4;
+    int32_t label_w = lv_text_get_width("000.000", 7, rf_views__font(), 0) + 4;
     for (size_t r = 0; r < visible && views->spectrum_first + r < model->rows; ++r) {
         size_t row = views->spectrum_first + r;
         int32_t y = top + (int32_t)r * rf_views__row_h();
@@ -368,7 +374,7 @@ static void rf_views__draw_bar(lv_event_t *event) {
     bool tall = views->tabs == RF_VIEWS_TALL_TABS;
     size_t slots = rf_views__slots(views);
     int32_t width = lv_area_get_width(&area), height = lv_area_get_height(&area) - RF_VIEWS_GAP;
-    int32_t icon = height - 4 - (tall ? rf_views__line_h() : 0);
+    int32_t icon = height - 4 * s_scale - (tall ? rf_views__line_h() : 0);
     if (icon > RF_VIEWS_ICON_MAX) icon = RF_VIEWS_ICON_MAX;
     for (size_t i = 0; i < slots; ++i) {
         bool tab = i < views->tab_count;
@@ -379,12 +385,12 @@ static void rf_views__draw_bar(lv_event_t *event) {
         lv_color_t ink = rf_views__color(current ? config__get_color_background() : config__get_color_text());
         rf_views__rect(layer, x1, area.y1, x2, area.y1 + height - 1, fill);
         const char *name = tab ? views->tabs[i].icon : extra_icons[i - views->tab_count];
-        int32_t top = area.y1 + 2;
+        int32_t top = area.y1 + 2 * s_scale;
         rf_views__icon(layer, name, (x1 + x2 + 1 - icon) / 2, top, icon, ink);
         if (!tall) continue;
         lv_draw_label_dsc_t label;
         lv_draw_label_dsc_init(&label);
-        label.font = lvgl__font(1);
+        label.font = rf_views__font();
         label.color = ink;
         label.align = LV_TEXT_ALIGN_CENTER;
         label.text = tab ? views->tabs[i].label : extra_labels[i - views->tab_count];
@@ -439,7 +445,7 @@ static void rf_views__build(rf_views_t *views) {
     lv_obj_set_style_pad_all(screen, 0, 0);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     bool tall = views->tabs == RF_VIEWS_TALL_TABS;
-    int32_t bar_h = tall ? 34 : 22;
+    int32_t bar_h = (tall ? 34 : 22) * s_scale;
     const rf_tab_t *tab = &views->tabs[views->tab];
     int32_t space = views->height - bar_h - RF_VIEWS_GAP, weights = 0;
     for (size_t i = 0; i < tab->panel_count; ++i) {
@@ -465,6 +471,9 @@ void rf_views__init(rf_views_t *views, const rf_model_t *model, int16_t height) 
     memset(views, 0, sizeof(*views));
     views->model = model;
     views->zoom = 1;
+    /* A short screen first drops to three tabs, then to a smaller scale. */
+    s_scale = display__ui_scale();
+    while (s_scale > 1 && height < 120 * s_scale) s_scale--;
     bool tall = height >= RF_VIEWS_TALL_H;
     views->tabs = tall ? RF_VIEWS_TALL_TABS : RF_VIEWS_SHORT_TABS;
     views->tab_count = tall ? sizeof(RF_VIEWS_TALL_TABS) / sizeof(RF_VIEWS_TALL_TABS[0])

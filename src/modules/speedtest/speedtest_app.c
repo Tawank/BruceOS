@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core_sdk/config.h"
+#include "core_sdk/display.h"
 #include "core_sdk/http.h"
 #include "core_sdk/input.h"
 #include "core_sdk/lvgl.h"
@@ -292,6 +293,10 @@ static bool speed__testing(const speed_t *speed) {
 
 /* ---- Screen ------------------------------------------------------------------ */
 
+/* display__ui_scale() for the screen speed__build() made, lowered while the
+ * screen is too short for it: every text size and gap is multiplied by it. */
+static int s_scale = 1;
+
 static lv_obj_t *speed__box(lv_obj_t *parent, lv_flex_flow_t flow) {
     lv_obj_t *box = lv_obj_create(parent);
     lv_obj_remove_style_all(box);
@@ -301,7 +306,7 @@ static lv_obj_t *speed__box(lv_obj_t *parent, lv_flex_flow_t flow) {
 
 static lv_obj_t *speed__label(lv_obj_t *parent, int scale, uint16_t color) {
     lv_obj_t *label = lv_label_create(parent);
-    lv_obj_set_style_text_font(label, lvgl__font(scale), 0);
+    lv_obj_set_style_text_font(label, lvgl__font(scale * s_scale), 0);
     lv_obj_set_style_text_color(label, lvgl__color(color), 0);
     lv_label_set_text(label, "");
     return label;
@@ -323,11 +328,13 @@ static void speed__clicked(lv_event_t *event) {
 }
 
 static void speed__build(speed_t *speed) {
+    s_scale = display__ui_scale();
+    while (s_scale > 1 && display__height() < 120 * s_scale) s_scale--;
     lv_obj_t *screen = lv_screen_active();
     lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(screen, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_all(screen, 4, 0);
-    lv_obj_set_style_pad_gap(screen, 4, 0);
+    lv_obj_set_style_pad_all(screen, 4 * s_scale, 0);
+    lv_obj_set_style_pad_gap(screen, 4 * s_scale, 0);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
     speed->link = speed__label(screen, 1, config__get_color_text_muted());
@@ -338,7 +345,7 @@ static void speed__build(speed_t *speed) {
     speed->live = speed__label(middle, 4, config__get_color_primary());
     speed->status = speed__label(middle, 1, config__get_color_text_muted());
     speed->progress = lv_bar_create(screen);
-    lv_obj_set_size(speed->progress, LV_PCT(100), 4);
+    lv_obj_set_size(speed->progress, LV_PCT(100), 4 * s_scale);
     lv_bar_set_range(speed->progress, 0, 100);
 
     lv_obj_t *results = speed__box(screen, LV_FLEX_FLOW_ROW);
@@ -352,8 +359,8 @@ static void speed__build(speed_t *speed) {
     lv_obj_set_width(again, LV_PCT(100));
     lv_obj_set_flex_flow(again, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(again, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_gap(again, 6, 0);
-    lvgl__icon_create(again, "replay", 16);
+    lv_obj_set_style_pad_gap(again, 6 * s_scale, 0);
+    lvgl__icon_create(again, "replay", 16 * s_scale);
     lv_label_set_text(lv_label_create(again), "Test again");
     lv_obj_add_event_cb(again, speed__clicked, LV_EVENT_CLICKED, speed);
 }

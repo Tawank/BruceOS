@@ -11,8 +11,14 @@
 #define RADIO_DIRECTORY_URL "https://all.api.radio-browser.info"
 #define RADIO_POLL_MS 100u
 #define RADIO_VOLUME_STEP 10
-#define RADIO_FOOTER_H 30
-#define RADIO_ICON 18
+/* Pixels at UI scale 1; s_scale multiplies them. */
+#define RADIO_FOOTER_H (30 * s_scale)
+#define RADIO_ICON (18 * s_scale)
+
+/* display__ui_scale() for the screen radio__build() made, lowered while the
+ * screen is too short for it: the theme's text already follows the UI scale,
+ * and the sizes here follow this. */
+static int s_scale = 1;
 
 typedef enum {
     RADIO_STOPPED,
@@ -146,7 +152,7 @@ static lv_obj_t *radio__box(lv_obj_t *parent, lv_flex_flow_t flow) {
     lv_obj_t *box = lv_obj_create(parent);
     lv_obj_remove_style_all(box);
     lv_obj_set_flex_flow(box, flow);
-    lv_obj_set_style_pad_gap(box, 3, 0);
+    lv_obj_set_style_pad_gap(box, 3 * s_scale, 0);
     return box;
 }
 
@@ -189,23 +195,26 @@ static void radio__show_icon(lv_obj_t *button, bool first) {
 }
 
 static void radio__build(radio_t *radio) {
+    s_scale = display__ui_scale();
+    while (s_scale > 1 && display__height() < 120 * s_scale) s_scale--;
     lv_obj_t *screen = lv_screen_active();
     lv_obj_set_flex_flow(screen, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(screen, 4, 0);
-    lv_obj_set_style_pad_gap(screen, 3, 0);
+    lv_obj_set_style_text_font(screen, lvgl__font(s_scale), 0);
+    lv_obj_set_style_pad_all(screen, 4 * s_scale, 0);
+    lv_obj_set_style_pad_gap(screen, 3 * s_scale, 0);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
 
     radio->name = lv_label_create(screen);
     lv_obj_set_width(radio->name, LV_PCT(100));
     lv_label_set_long_mode(radio->name, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_font(radio->name, lvgl__font(2), 0);
+    lv_obj_set_style_text_font(radio->name, lvgl__font(2 * s_scale), 0);
     lv_obj_set_style_text_color(radio->name, lvgl__color(config__get_color_primary()), 0);
     lv_label_set_text(radio->name, "Internet Radio");
     radio->status = radio__muted(screen, "");
     lv_obj_set_width(radio->status, LV_PCT(100));
     lv_label_set_long_mode(radio->status, LV_LABEL_LONG_DOT);
     radio->level = lv_bar_create(screen);
-    lv_obj_set_size(radio->level, LV_PCT(100), 4);
+    lv_obj_set_size(radio->level, LV_PCT(100), 4 * s_scale);
     lv_bar_set_range(radio->level, 0, 100);
 
     radio->title = radio__muted(screen, "");

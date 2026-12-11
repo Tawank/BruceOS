@@ -15007,7 +15007,7 @@ Frees the calling process's LVGL; lvgl__begin() may follow again.
 const lv_font_t *lvgl__font(int scale);
 ```
 
-Bruce's own bitmap font, scaled up by whole pixels like display__set_text_size(): 1 is the default text, up to 4.
+Bruce's own bitmap font, scaled up by whole pixels like display__set_text_size(): 1 is the default text, up to 8. Scale it by display__ui_scale() for text the size of the system UI's; the theme's default font (lvgl__begin()) already is.
 
 LVGL's symbols (LV_SYMBOL_*) come from Montserrat as a fallback.
 

@@ -6,14 +6,15 @@
 
 #include <string.h>
 
-#define CLOCK_OVERLAY__WIDTH 74
-#define CLOCK_OVERLAY__HEIGHT 16
-#define CLOCK_OVERLAY__MARGIN 2
-#define CLOCK_OVERLAY__TOP_BAR_H 25
-#define CLOCK_OVERLAY__PADDING 4
-#define CLOCK_OVERLAY__ICON_SIZE 12
-#define CLOCK_OVERLAY__CORNER 3
-#define CLOCK_OVERLAY__GLYPH_INK_H 11
+/* At display__ui_scale(), as the launcher's status bar it sits under. */
+#define CLOCK_OVERLAY__WIDTH (74 * display__ui_scale())
+#define CLOCK_OVERLAY__HEIGHT (16 * display__ui_scale())
+#define CLOCK_OVERLAY__MARGIN (2 * display__ui_scale())
+#define CLOCK_OVERLAY__TOP_BAR_H (25 * display__ui_scale())
+#define CLOCK_OVERLAY__PADDING (4 * display__ui_scale())
+#define CLOCK_OVERLAY__ICON_SIZE (12 * display__ui_scale())
+#define CLOCK_OVERLAY__CORNER (3 * display__ui_scale())
+#define CLOCK_OVERLAY__GLYPH_INK_H (11 * display__ui_scale())
 
 static bool clock_overlay__create(clock_overlay_t *overlay) {
     int screen_w = display__screen_width();
@@ -43,7 +44,7 @@ static bool clock_overlay__draw(const clock_overlay_t *overlay, const clock_head
     clock_screens__format_seconds(headline->seconds, text, sizeof(text));
     (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
     (void)display__set_text_color(config__get_color_text());
-    (void)display__set_text_size(1);
+    (void)display__set_text_size(display__ui_scale());
     (void)display__draw_right_string(text, CLOCK_OVERLAY__WIDTH - CLOCK_OVERLAY__PADDING, (CLOCK_OVERLAY__HEIGHT - CLOCK_OVERLAY__GLYPH_INK_H) / 2);
     return display__overlay_end(overlay->id) == BRUCE_OK;
 }

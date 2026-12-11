@@ -26,8 +26,10 @@
  * compile-time constants -- every built-in font is monospace 6x10 today. */
 #define TERMINAL__CHAR_W 6
 #define TERMINAL__CHAR_H 10
-#define TERMINAL__TITLE_H 12
-#define TERMINAL__SWIPE_PX 30
+/* The title bar and touch gestures follow display__ui_scale(), read once
+ * at startup into s_ui_scale (it doesn't change under a running app). */
+#define TERMINAL__TITLE_H (12 * s_ui_scale)
+#define TERMINAL__SWIPE_PX (30 * s_ui_scale)
 #define TERMINAL__FRAME_MARGIN 2
 /* Generous upper bound on grid size, purely to keep the cell-buffer
  * allocation bounded; no real board's display comes close to this. */
@@ -63,9 +65,13 @@
  * cell; 3.0 is plenty to make the grid unusably coarse before it stops being
  * useful, same ceiling as browser's zoom. */
 #define TERMINAL__FONT_SCALE_MIN 0.5f
-#define TERMINAL__FONT_SCALE_MAX 3.0f
+#define TERMINAL__FONT_SCALE_MAX 4.0f
 #define TERMINAL__FONT_SCALE_STEP 0.5f
-#define TERMINAL__FONT_SCALE_DEFAULT 1.0f
+/* The grid starts at display__ui_scale() (Config > Display & UI > Text
+ * size), so a dense panel's terminal reads like the rest of the UI. */
+#define TERMINAL__FONT_SCALE_DEFAULT ((float)s_ui_scale)
+
+static int s_ui_scale = 1;
 
 typedef struct {
     terminal_cell_t *cells;
@@ -348,7 +354,7 @@ static bruce_result_t terminal__draw(const terminal__state_t *state) {
     if (result != BRUCE_OK) return result;
     display__fill_screen(background);
     display__fill_rect(0, 0, width, TERMINAL__TITLE_H, foreground);
-    display__set_text_size(1);
+    display__set_text_size(s_ui_scale);
     display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
     display__set_text_color(text_color);
     display__set_cursor(TERMINAL__FRAME_MARGIN, TERMINAL__FRAME_MARGIN);
@@ -357,7 +363,7 @@ static bruce_result_t terminal__draw(const terminal__state_t *state) {
         title = input__has_keyboard() ? "v: mark  y: copy  Esc: cancel" : "Select: mark, then copy";
     }
     display__print(title);
-    /* The title bar above is always drawn at size 1 regardless of
+    /* The title bar above is always drawn at the UI scale regardless of
      * `font_scale` -- it's fixed chrome, not grid content, and staying
      * legible at TERMINAL__TITLE_H matters more than matching the zoom. */
     display__set_text_size(state->font_scale);
@@ -909,6 +915,7 @@ int terminal_app_main(int argc, char **argv) {
     terminal__state_t state = {0};
     state.child = BRUCE_PROCESS_ID_INVALID;
 
+    s_ui_scale = display__ui_scale();
     state.font_scale = TERMINAL__FONT_SCALE_DEFAULT;
 
     int columns, rows;

@@ -25,7 +25,7 @@
 #define LVGL__STRIP_ROWS 40
 #define LVGL__KEY_QUEUE 16
 #define LVGL__HIDDEN_WAIT_MS 100
-#define LVGL__FONT_SCALES 4
+#define LVGL__FONT_SCALES 8
 #define LVGL__RADIUS 3
 
 typedef struct {
@@ -325,7 +325,9 @@ static void lvgl__set_theme(lvgl__state_t *state) {
     lv_color_t text = lvgl__color(config__get_color_text());
     lv_color_t primary = lvgl__color(config__get_color_primary());
     lv_color_t secondary = lvgl__color(config__get_color_secondary());
-    const lv_font_t *font = lvgl__font(1);
+    /* At display__ui_scale(), so LVGL apps read like the system UI. */
+    int scale = display__ui_scale();
+    const lv_font_t *font = lvgl__font(scale);
     lv_theme_t *base = lv_theme_default_init(
         state->display, primary, secondary, lv_color_luminance(background) < 128, font
     );
@@ -344,7 +346,7 @@ static void lvgl__set_theme(lvgl__state_t *state) {
     lv_style_set_border_width(&state->button_style, 0);
     lv_style_set_shadow_width(&state->button_style, 0);
     lv_style_set_outline_width(&state->button_style, 0);
-    lv_style_set_pad_all(&state->button_style, 2);
+    lv_style_set_pad_all(&state->button_style, 2 * scale);
 
     lv_style_init(&state->current_style);
     lv_style_set_bg_color(&state->current_style, surface);

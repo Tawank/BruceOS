@@ -4,13 +4,19 @@
 #include <string.h>
 
 #include "core_sdk/config.h"
+#include "core_sdk/display.h"
 #include "core_sdk/input.h"
 
 #define CLOCK_SCREENS__GAP 3
 #define CLOCK_SCREENS__TALL_DISPLAY_H 100
 #define CLOCK_SCREENS__PREVIEW_DETAIL_H 60
 #define CLOCK_SCREENS__BIG_SCALE_MAX 4
-#define CLOCK_SCREENS__ICON_MAX 20
+#define CLOCK_SCREENS__ICON_MAX (20 * s_scale)
+
+/* display__ui_scale() for the screen being built, lowered while the viewport
+ * is too short for it (a small process preview): text, rows, buttons and
+ * icons are all multiplied by it. */
+static int s_scale = 1;
 
 /* Sizes follow the screen height, as the clock has always done. */
 typedef struct {
@@ -22,12 +28,12 @@ typedef struct {
 } clock_sizes_t;
 
 static clock_sizes_t clock_screens__sizes(int16_t height) {
-    bool tall = height >= CLOCK_SCREENS__TALL_DISPLAY_H;
+    bool tall = height >= CLOCK_SCREENS__TALL_DISPLAY_H * s_scale;
     return (clock_sizes_t){
-        .margin = tall ? 6 : 3,
-        .button_h = tall ? 22 : 16,
-        .row_h = tall ? 24 : 18,
-        .bar_h = tall ? 34 : 22,
+        .margin = (int16_t)((tall ? 6 : 3) * s_scale),
+        .button_h = (int16_t)((tall ? 22 : 16) * s_scale),
+        .row_h = (int16_t)((tall ? 24 : 18) * s_scale),
+        .bar_h = (int16_t)((tall ? 34 : 22) * s_scale),
         .bar_labels = tall,
     };
 }
@@ -71,8 +77,8 @@ static lv_obj_t *clock_screens__label(lv_obj_t *parent, const char *text, bool m
 /* Big monospace digits in the primary color: Bruce's font at the largest
  * scale where `widest` fits w x h, so the digits never move as they change. */
 static lv_obj_t *clock_screens__big(lv_obj_t *parent, const char *widest, int16_t w, int16_t h) {
-    const lv_font_t *font = lvgl__font(1);
-    for (int scale = CLOCK_SCREENS__BIG_SCALE_MAX; scale > 1; --scale) {
+    const lv_font_t *font = lvgl__font(s_scale);
+    for (int scale = CLOCK_SCREENS__BIG_SCALE_MAX * s_scale; scale > s_scale; --scale) {
         const lv_font_t *candidate = lvgl__font(scale);
         if (lv_text_get_width(widest, (uint32_t)strlen(widest), candidate, 0) <= w &&
             lv_font_get_line_height(candidate) <= h) {
@@ -118,7 +124,7 @@ static lv_obj_t *clock_screens__button(
     lv_obj_set_style_pad_gap(button, 1, 0);
     bool stacked = icon != NULL && text != NULL;
     if (icon != NULL) {
-        int32_t size = h - 4 - (stacked ? lv_font_get_line_height(lvgl__font(1)) : 0);
+        int32_t size = h - 4 * s_scale - (stacked ? lv_font_get_line_height(lvgl__font(s_scale)) : 0);
         if (size > CLOCK_SCREENS__ICON_MAX) size = CLOCK_SCREENS__ICON_MAX;
         lvgl__icon_create(button, icon, size);
     }
@@ -133,7 +139,7 @@ static lv_obj_t *clock_screens__toggle(
 ) {
     lv_obj_t *button = clock_screens__button(view, parent, NULL, on, size, action, arg);
     lv_obj_set_width(button, size);
-    int32_t icon = size - 4 > CLOCK_SCREENS__ICON_MAX ? CLOCK_SCREENS__ICON_MAX : size - 4;
+    int32_t icon = size - 4 * s_scale > CLOCK_SCREENS__ICON_MAX ? CLOCK_SCREENS__ICON_MAX : size - 4 * s_scale;
     lv_obj_t *second = lvgl__icon_create(button, off, icon);
     if (second != NULL) lv_obj_add_flag(second, LV_OBJ_FLAG_HIDDEN);
     return button;
@@ -187,7 +193,7 @@ static lv_obj_t *clock_screens__content(lv_obj_t *screen, const clock_sizes_t *s
     return content;
 }
 
-static int16_t clock_screens__line_h(void) { return (int16_t)lv_font_get_line_height(lvgl__font(1)); }
+static int16_t clock_screens__line_h(void) { return (int16_t)lv_font_get_line_height(lvgl__font(s_scale)); }
 
 static void clock_screens__build_face(clock_view_t *view, lv_obj_t *content, const clock_layout_t *layout,
                                       const clock_sizes_t *sizes, int16_t height, bool details) {
@@ -307,6 +313,9 @@ static void clock_screens__build(clock_view_t *view, const clock_scene_t *scene,
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(screen, LV_OBJ_FLAG_CLICKABLE);
 
+    s_scale = display__ui_scale();
+    while (s_scale > 1 && layout->height < CLOCK_SCREENS__TALL_DISPLAY_H * s_scale) s_scale--;
+    lv_obj_set_style_text_font(screen, lvgl__font(s_scale), 0);
     clock_sizes_t sizes = clock_screens__sizes(layout->height);
     bool face = layout->preview || layout->screen == CLOCK_SCREEN_FACE;
     bool bar = !layout->preview && (layout->menu_open || layout->screen != CLOCK_SCREEN_FACE);
