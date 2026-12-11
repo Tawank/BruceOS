@@ -106,6 +106,10 @@ bruce_result_t stdio__init(void) {
      * can't wait for input (select() on stdin), so reads need the driver. */
     if (!uart_is_driver_installed(CONFIG_ESP_CONSOLE_UART_NUM)) {
         if (uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 1024, 0, 0, NULL, 0) != ESP_OK) return BRUCE_ERR_IO;
+        /* Drop what the RX FIFO caught before now (line noise while the
+         * serial monitor resets the chip): serial_commands would take it as
+         * a key press and start the shell unasked. */
+        (void)uart_flush_input(CONFIG_ESP_CONSOLE_UART_NUM);
     }
     uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);
 #endif
@@ -652,7 +656,11 @@ bruce_result_t stdio__read(void *buffer, size_t capacity, uint32_t timeout_ms, s
         .tv_sec = (time_t)(timeout_ms / 1000u),
         .tv_usec = (suseconds_t)((timeout_ms % 1000u) * 1000u),
     };
-    int ready = select(STDIN_FILENO + 1, &rfds, NULL, NULL, &timeout);
+    /* UINT32_MAX means no timeout: select() without one. Passed as a time,
+     * IDF's esp_vfs_select() turns it back into 32-bit milliseconds and rounds
+     * up to ticks, which wraps to a single tick, so the read timed out at once
+     * and the shell stopped reading the UART console after boot. */
+    int ready = select(STDIN_FILENO + 1, &rfds, NULL, NULL, timeout_ms == UINT32_MAX ? NULL : &timeout);
     if (ready == 0) return BRUCE_ERR_TIMEOUT;
     if (ready < 0) return BRUCE_ERR_IO;
     ssize_t count = read(STDIN_FILENO, buffer, capacity);
