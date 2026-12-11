@@ -15,3 +15,12 @@ CompileFlags:
         - -DBRUCE_WASM_ENTRY=wasm_bruce_guest_adapter__clangd_entry
         - -I../native_apps/wasm/include
         - -I../src
+
+---
+# Nothing in the firmware compiles this header, so clangd borrows flags from
+# a neighbour without ncurses; add the include path apps use.
+If:
+    PathMatch: src/core_sdk/curses\.h
+CompileFlags:
+    Add:
+        - -I../components/ncurses/include

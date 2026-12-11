@@ -41,4 +41,4 @@
  * above -- rather than through core_sdk/permission.h).
  */
 
-#include "ncurses/curses.h"
+#include <curses.h> /* components/ncurses/include; <> so this file does not include itself */
