@@ -45,6 +45,8 @@ static sdmmc_card_t *s_sd_card;
 static storage__sdspi_config_t s_sd_config;
 /* storage__sd_lend() gave the card away: no filesystem, no remount. */
 static bool s_sd_lent;
+static bool s_usb_ready;
+static uint64_t s_usb_capacity;
 static const esp_partition_t *s_littlefs_partition;
 
 /* Extra internal LittleFS partitions mounted via storage__mount_partition()
@@ -197,9 +199,23 @@ bool storage__is_sd_path(const char *path) {
            (path[mount_length] == '\0' || path[mount_length] == '/');
 }
 
+bool storage__is_usb_path(const char *path) {
+    size_t mount_length = strlen(STORAGE__USB_MOUNT_PATH);
+    return path != NULL && strncmp(path, STORAGE__USB_MOUNT_PATH, mount_length) == 0 &&
+           (path[mount_length] == '\0' || path[mount_length] == '/');
+}
+
+/* Which filesystem `path` is on, among those rename() can't cross: 0 internal, 1 SD, 2 USB. */
+static int storage__volume(const char *path) {
+    if (storage__is_sd_path(path)) return 1;
+    if (storage__is_usb_path(path)) return 2;
+    return 0;
+}
+
 static bool storage__is_ready(const char *path) {
     if (path == NULL) return false;
     if (storage__is_sd_path(path)) return s_sd_ready;
+    if (storage__is_usb_path(path)) return s_usb_ready;
     if (storage__extra_mount_index_for_path_locked(path) >= 0) return true;
     return s_ready;
 }
@@ -354,7 +370,7 @@ bool storage__remove_internal(const char *path) {
 bool storage__rename_internal(const char *from, const char *to) {
     storage__lock();
     bool renamed = storage__is_ready(from) && storage__is_ready(to) &&
-                   storage__is_sd_path(from) == storage__is_sd_path(to) && rename(from, to) == 0;
+                   storage__volume(from) == storage__volume(to) && rename(from, to) == 0;
     storage__unlock();
     return renamed;
 }
@@ -368,6 +384,14 @@ bool storage__get_usage_internal(const char *path, size_t *total_bytes, size_t *
             uint64_t total = 0;
             uint64_t free_bytes = 0;
             if (esp_vfs_fat_info(STORAGE__SD_MOUNT_PATH, &total, &free_bytes) == ESP_OK) {
+                *total_bytes = (size_t)total;
+                *used_bytes = (size_t)(total - free_bytes);
+                known = true;
+            }
+        } else if (storage__is_usb_path(path)) {
+            uint64_t total = 0;
+            uint64_t free_bytes = 0;
+            if (s_usb_ready && esp_vfs_fat_info(STORAGE__USB_MOUNT_PATH, &total, &free_bytes) == ESP_OK) {
                 *total_bytes = (size_t)total;
                 *used_bytes = (size_t)(total - free_bytes);
                 known = true;
@@ -680,9 +704,53 @@ bool storage__sd_reclaim(void) {
 bool storage__is_mount_point(const char *path) {
     if (path == NULL) return false;
     storage__lock();
-    bool found = strcmp(path, STORAGE__SD_MOUNT_PATH) == 0 || storage__extra_mount_find_by_point_locked(path) >= 0;
+    bool found = strcmp(path, STORAGE__SD_MOUNT_PATH) == 0 || strcmp(path, STORAGE__USB_MOUNT_PATH) == 0 ||
+                 storage__extra_mount_find_by_point_locked(path) >= 0;
     storage__unlock();
     return found;
+}
+
+bool storage__usb_prepare(void) {
+    storage__lock();
+    bool ready = s_ready && storage__ensure_mount_directory_locked(STORAGE__USB_MOUNT_PATH, NULL);
+    storage__unlock();
+    return ready;
+}
+
+void storage__usb_attached(uint64_t capacity) {
+    storage__lock();
+    s_usb_capacity = capacity;
+    s_usb_ready = true;
+    storage__unlock();
+}
+
+void storage__usb_detached(void) {
+    storage__lock();
+    s_usb_ready = false;
+    s_usb_capacity = 0;
+    storage__unlock();
+}
+
+void storage__usb_unmounted(void) {
+    storage__lock();
+    if (s_ready && !s_usb_ready) (void)rmdir(STORAGE__USB_MOUNT_PATH);
+    storage__unlock();
+}
+
+bool storage__usb_is_ready(void) {
+    storage__lock();
+    bool ready = s_usb_ready;
+    storage__unlock();
+    return ready;
+}
+
+bool storage__get_usb_capacity(uint64_t *out_size) {
+    if (out_size == NULL) return false;
+    storage__lock();
+    bool ready = s_usb_ready;
+    if (ready) *out_size = s_usb_capacity;
+    storage__unlock();
+    return ready;
 }
 
 bool storage__sd_is_ready(void) {
@@ -742,6 +810,7 @@ bruce_result_t storage__mount_partition(const char *label, const char *mount_poi
     bool label_taken = (s_littlefs_partition != NULL && strcmp(s_littlefs_partition->label, label) == 0) ||
                        storage__extra_mount_find_by_label_locked(label) >= 0;
     bool point_taken = strcmp(mount_point, "/") == 0 || storage__is_sd_path(mount_point) ||
+                       storage__is_usb_path(mount_point) ||
                        storage__extra_mount_find_by_point_locked(mount_point) >= 0;
     if (label_taken || point_taken) {
         storage__unlock();
@@ -1223,7 +1292,7 @@ static bruce_result_t storage__rename_at(const char *from, const char *to) {
         return BRUCE_ERR_INVALID_PATH;
     }
     if (storage__is_protected_path(from) || storage__is_protected_path(to)) return BRUCE_ERR_PERMISSION;
-    if (storage__is_sd_path(from) != storage__is_sd_path(to)) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (storage__volume(from) != storage__volume(to)) return BRUCE_ERR_INVALID_ARGUMENT;
 
     storage__lock();
     bruce_result_t result = BRUCE_OK;

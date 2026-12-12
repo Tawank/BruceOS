@@ -24,6 +24,16 @@ bool usb_host__stays_on(void);
 bool usb_serial__holds_host(void);
 void usb_serial__host_stopping(void);
 
+/* core/usb/usb_drive.c: pendrives, mounted at /usb (core/storage). The USB
+ * host task starts the driver, polls it (opening and mounting happen there),
+ * and stops it; a mounted drive keeps Host running. usb_drive__eject()
+ * unmounts it to unplug safely: BRUCE_ERR_NOT_FOUND when none is mounted. */
+void usb_drive__host_started(void);
+void usb_drive__poll(void);
+bool usb_drive__holds_host(void);
+void usb_drive__host_stopping(void);
+bruce_result_t usb_drive__eject(void);
+
 /* core/usb/usb_device.c: Drive, MTP and HID. One at a time; the caller
  * (core/usb/usb.c) serializes them and stops Host first. */
 bool usb_device__supported(bruce_usb_mode_t mode);

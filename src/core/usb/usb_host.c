@@ -210,6 +210,55 @@ static void usb_host__find_inputs(usb_host__session_t *session, const usb_config
     }
 }
 
+static void usb_host__notify(const char *title, const char *text) {
+    (void)notification__post(
+        &(bruce_notification_t){.icon = "usb", .title = title, .text = text, .duration_ms = 4000}
+    );
+}
+
+/* What a device is, for the user: the most telling class among its
+ * interfaces, as the USB-IF assigns them. */
+static const char *usb_host__kind(const usb_device_desc_t *device, const usb_config_desc_t *config) {
+    bool keyboard = false, mouse = false, hid = false, drive = false, serial = false, audio = false,
+         hub = device != NULL && device->bDeviceClass == 0x09, vendor = false;
+    if (config != NULL) {
+        int offset = 0;
+        const usb_standard_desc_t *descriptor = (const usb_standard_desc_t *)config;
+        while ((descriptor = usb_parse_next_descriptor_of_type(descriptor, config->wTotalLength,
+                                                               USB_B_DESCRIPTOR_TYPE_INTERFACE, &offset)) != NULL) {
+            const usb_intf_desc_t *interface = (const usb_intf_desc_t *)descriptor;
+            switch (interface->bInterfaceClass) {
+                case 0x01: audio = true; break;
+                case 0x02:
+                case 0x0A: serial = true; break;
+                case USB_HOST__HID_CLASS:
+                    hid = true;
+                    if (interface->bInterfaceSubClass == USB_HOST__HID_BOOT) {
+                        keyboard |= interface->bInterfaceProtocol == USB_HOST__HID_KEYBOARD;
+                        mouse |= interface->bInterfaceProtocol == USB_HOST__HID_MOUSE;
+                    }
+                    break;
+                case 0x08: drive = true; break;
+                case 0x09: hub = true; break;
+                case 0xFF: vendor = true; break;
+                default: break;
+            }
+        }
+    }
+    /* The serial chips' vendors: WCH (CH34x), Silicon Labs (CP210x), FTDI. */
+    uint16_t vid = device != NULL ? device->idVendor : 0;
+    if (vendor && (vid == 0x1A86 || vid == 0x10C4 || vid == 0x0403)) serial = true;
+    if (drive) return "USB drive";
+    if (keyboard && mouse) return "Keyboard and mouse";
+    if (keyboard) return "Keyboard";
+    if (mouse) return "Mouse";
+    if (serial) return "Serial adapter";
+    if (hub) return "USB hub";
+    if (audio) return "Audio device";
+    if (hid) return "HID device (not supported)";
+    return "Unsupported device";
+}
+
 static void usb_host__close_input(usb_host__session_t *session, usb_host__input_t *input) {
     if (input->in != NULL) {
         if (input->in_busy) {
@@ -261,6 +310,7 @@ static bool usb_host__start_input(usb_host__session_t *session, usb_host__input_
 static void usb_host__open(usb_host__session_t *session, uint8_t address) {
     if (usb_host_device_open(session->client, address, &session->device) != ESP_OK) {
         session->device = NULL;
+        usb_host__notify("USB device connected", "Could not read it");
         return;
     }
     session->input_count = 0;
@@ -269,10 +319,16 @@ static void usb_host__open(usb_host__session_t *session, uint8_t address) {
         usb_host__find_inputs(session, config);
     }
     const usb_device_desc_t *descriptor = NULL;
-    if (usb_host_get_device_descriptor(session->device, &descriptor) == ESP_OK) {
-        ESP_LOGI(TAG, "device %04x:%04x at %u: %d keyboard/mouse inputs", descriptor->idVendor,
-                 descriptor->idProduct, address, session->input_count);
+    if (usb_host_get_device_descriptor(session->device, &descriptor) != ESP_OK) descriptor = NULL;
+    const char *kind = usb_host__kind(descriptor, config);
+    char text[BRUCE_NOTIFICATION_TEXT_MAX];
+    if (descriptor != NULL) {
+        snprintf(text, sizeof(text), "%s (%04x:%04x)", kind, descriptor->idVendor, descriptor->idProduct);
+    } else {
+        snprintf(text, sizeof(text), "%s", kind);
     }
+    ESP_LOGI(TAG, "device at %u: %s", address, text);
+    usb_host__notify("USB device connected", text);
     int started = 0;
     for (int i = 0; i < session->input_count; ++i) {
         usb_host__input_t *input = &session->inputs[i];
@@ -293,26 +349,32 @@ static void usb_host__open(usb_host__session_t *session, uint8_t address) {
 
 /* Until the device is unplugged, none comes within USB_HOST__WAIT_MS, or a
  * stop; with s_stays_on, until a stop, taking each device plugged in.
- * Boot keyboards and mice (also both on one combo receiver) are the devices taken so far. */
+ * Boot keyboards and mice (also both on one combo receiver) are the
+ * session's devices; pendrives and serial adapters have drivers of their own. */
 static void usb_host__serve(usb_host__session_t *session) {
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(USB_HOST__WAIT_MS);
     while (!s_stop) {
-        /* A serial adapter isn't the session's device: Host waits on for it. */
-        bool keep = s_stays_on || usb_serial__holds_host();
+        /* A serial adapter or pendrive isn't the session's device: Host waits on for it. */
+        bool keep = s_stays_on || usb_serial__holds_host() || usb_drive__holds_host();
         if (session->gone) {
+            usb_host__notify("USB device removed", NULL);
             if (!keep) break;
             usb_host__close(session);
             session->gone = false;
             s_state = BRUCE_USB_HOST_WAITING;
         }
         usb_host__pump(session);
+        usb_drive__poll();
         if (session->mouse) pointer__poll();
         if (session->new_address != 0) {
             uint8_t address = session->new_address;
             session->new_address = 0;
             usb_host__open(session, address);
         }
-        if (!keep && session->device == NULL && (int32_t)(xTaskGetTickCount() - deadline) >= 0) break;
+        if (!keep && session->device == NULL && (int32_t)(xTaskGetTickCount() - deadline) >= 0) {
+            usb_host__notify("USB host off", "Nothing usable was plugged in");
+            break;
+        }
     }
 }
 
@@ -321,7 +383,9 @@ static void usb_host__serve(usb_host__session_t *session) {
 static void usb_host__task(void *context) {
     const usb_host__power_t *power = context;
     usb_host__session_t *session = &s_session;
+    usb_drive__host_started();
     usb_host__serve(session);
+    usb_drive__host_stopping();
     usb_serial__host_stopping();
     usb_host__close(session);
     (void)usb_host_client_deregister(session->client);
@@ -348,6 +412,8 @@ bruce_result_t device__usb_host_start(void) {
     *power = usb_host__power_source();
     s_stays_on = usb_host__stays_on();
     bruce_result_t result = usb_host__power_on(power);
+    if (result == BRUCE_ERR_BUSY) usb_host__notify("USB host not started", "Unplug the computer or charger first");
+    else if (result != BRUCE_OK) usb_host__notify("USB host not started", "Could not power the port");
     if (result != BRUCE_OK) return result;
     /* The stack comes up here, so a failure reaches the caller (the console,
      * where its log goes, is off meanwhile). */
@@ -391,6 +457,8 @@ bruce_result_t device__usb_host_start(void) {
         s_state = BRUCE_USB_HOST_OFF;
         return BRUCE_ERR_NO_MEMORY;
     }
+    /* Where Host is on for good (the P4) there's nothing to tell at boot. */
+    if (!s_stays_on) usb_host__notify("USB host on", "Plug a device in within 15 s");
     return BRUCE_OK;
 }
 

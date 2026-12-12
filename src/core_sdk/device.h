@@ -78,7 +78,9 @@ typedef enum {
  *
  * Supported so far: boot-protocol keyboards and mice, and both at once on one
  * combo receiver (a mouse moves an on-screen
- * pointer and its left button touches where it points). The port stops being the USB
+ * pointer and its left button touches where it points); FAT pendrives,
+ * mounted at /usb ("unmount usb0" before unplugging one); and serial
+ * adapters (core_sdk/usb_serial.h). The port stops being the USB
  * serial console. It goes back, and the power off, when the device is
  * unplugged, when none is plugged in within 15 s, or on device__usb_host_stop();
  * where usb__host_by_default() (core_sdk/usb.h), only on device__usb_host_stop().

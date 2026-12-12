@@ -902,7 +902,7 @@ typedef struct {
 static const config_app__usb_mode_info_t s_usb_modes[] = {
     {BRUCE_USB_MODE_CONSOLE, "console", "Serial", "Default: the USB port is Bruce's serial console."},
     {BRUCE_USB_MODE_HOST, "host", "Host",
-     "Plug a keyboard or mouse in to control Bruce with it."},
+     "Plug in a keyboard, mouse, pendrive (opens at /usb) or serial adapter."},
     {BRUCE_USB_MODE_DRIVE, "drive", "USB Drive (SD Card)",
      "Plug Bruce into a computer: the SD card shows up as a drive. Bruce can't use the card meanwhile; eject it "
      "on the computer before switching back."},

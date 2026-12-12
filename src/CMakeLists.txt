@@ -235,6 +235,7 @@ idf_component_register(SRCS
                     "core/pointer/pointer.c"
                     "core/usb/usb.c"
                     "core/usb/usb_device.c"
+                    "core/usb/usb_drive.c"
                     "core/usb/usb_host.c"
                     "core/usb/usb_serial.c"
                     "hal/drivers/display/lcd.c"
@@ -414,11 +415,13 @@ idf_component_register(SRCS
 
 # USB host (core/usb/usb_host.c) and device modes (core/usb/usb_device.c) on
 # targets with USB OTG.
-# USB serial adapters in Host mode (core/usb/usb_serial.c) too.
+# USB serial adapters (core/usb/usb_serial.c) and pendrives (core/usb/usb_drive.c)
+# in Host mode too.
 if(CONFIG_SOC_USB_OTG_SUPPORTED)
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__usb idf::esp_tinyusb
                           idf::espressif__usb_host_cdc_acm idf::espressif__usb_host_ch34x_vcp
-                          idf::espressif__usb_host_cp210x_vcp idf::espressif__usb_host_ftdi_vcp)
+                          idf::espressif__usb_host_cp210x_vcp idf::espressif__usb_host_ftdi_vcp
+                          idf::espressif__usb_host_msc)
 endif()
 
 # Wi-Fi and Bluetooth through a coprocessor (hal/drivers/coprocessor/hosted.c) on

@@ -1530,8 +1530,11 @@ bool display__await_redraw(void) {
     if (self == BRUCE_PROCESS_ID_INVALID || process__snapshot(self, &snapshot) != BRUCE_OK) return false;
     /* Already back in front: it went to the background and returned before
      * this task ran again (a background task runs at a lower priority), so
-     * input__read() saw the change but the process is shown again. Redraw. */
-    if (snapshot.state == BRUCE_PROCESS_FOREGROUND) return true;
+     * input__read() saw the change but the process is shown again. Redraw
+     * only then: its screen went and came back since its last frame. A
+     * dialog cancelled by Back in front, with nothing switched, is not a
+     * redraw -- callers exit on false. */
+    if (snapshot.state == BRUCE_PROCESS_FOREGROUND) return display__viewport_changed();
     if (snapshot.state != BRUCE_PROCESS_BACKGROUND) return false;
     do {
         if (runtime__delay(20) != BRUCE_OK || process__snapshot(self, &snapshot) != BRUCE_OK) return false;

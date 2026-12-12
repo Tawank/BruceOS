@@ -44,10 +44,11 @@ bruce_result_t disk__list(bruce_disk_entry_t *entries, size_t capacity, size_t *
 /**
  * @brief Mounts a disk/partition.
  *
- * `name` "sd0" always mounts at "/sdcard"; any other name is looked up
- * among core/partition_manager's extra partitions (the "bparted" command)
- * and mounted at the given path, which must be an absolute path other than
- * "/" or "/sdcard".
+ * `name` "sd0" always mounts at "/sdcard"; "usb0", a USB pendrive in Host
+ * mode, mounts itself at "/usb" when plugged in (BRUCE_ERR_NOT_FOUND when
+ * none is). Any other name is looked up among core/partition_manager's
+ * extra partitions (the "bparted" command) and mounted at the given path,
+ * which must be an absolute path other than "/", "/sdcard" or "/usb".
  *
  * @param name Disk/partition name to mount, e.g. "sd0".
  * @param mount_point Absolute path to mount at (ignored for "sd0", which always mounts at "/sdcard").
@@ -57,6 +58,9 @@ bruce_result_t disk__mount(const char *name, const char *mount_point);
 
 /**
  * @brief Unmounts a disk/partition.
+ *
+ * Unmounting "usb0" (or "/usb") makes the pendrive safe to unplug; it stays
+ * unmounted until plugged in again.
  *
  * @param name_or_mount_point Disk/partition name or its current mount point.
  * @permission built-in only (external applications receive BRUCE_ERR_PERMISSION)

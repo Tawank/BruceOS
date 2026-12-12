@@ -4,6 +4,7 @@
 
 #include "core/process/process.h"
 #include "core/storage/storage.h"
+#include "core/usb/usb_internal.h"
 #include "driver/spi_master.h" // IWYU pragma: export
 #include "esp_flash.h"
 #include "esp_partition.h"
@@ -76,18 +77,25 @@ bruce_result_t disk__list(bruce_disk_entry_t *entries, size_t capacity, size_t *
         );
     }
 
+    uint64_t usb_size = 0;
+    if (storage__get_usb_capacity(&usb_size)) {
+        disk__write_entry(
+            entries, capacity, count++, "usb0", "", STORAGE__USB_MOUNT_PATH, BRUCE_DISK_TYPE_DISK, 0, usb_size, true
+        );
+    }
+
     *out_count = count;
     return capacity < count && entries != NULL ? BRUCE_ERR_RESOURCE_LIMIT : BRUCE_OK;
 }
 
 /* Rejects anything that isn't an absolute, single-level-clean VFS path, plus
- * the two prefixes that are never available to a partition mount: "/sdcard"
- * (owned by sd0) and "/" itself (the root littlefs fallback VFS - too short
+ * the prefixes that are never available to a partition mount: "/sdcard"
+ * (owned by sd0), "/usb" (usb0) and "/" itself (the root littlefs fallback VFS - too short
  * to be a VFS prefix at all, see STORAGE__MOUNT_PATH). */
 static bool disk__mount_point_valid(const char *mount_point) {
     size_t length = strlen(mount_point);
     if (mount_point[0] != '/' || length < 2 || length >= BRUCE_DISK_MOUNT_POINT_MAX) return false;
-    if (strcmp(mount_point, "/sdcard") == 0) return false;
+    if (strcmp(mount_point, "/sdcard") == 0 || strcmp(mount_point, STORAGE__USB_MOUNT_PATH) == 0) return false;
     const char *component = mount_point + 1;
     while (*component != '\0') {
         const char *end = strchr(component, '/');
@@ -162,6 +170,12 @@ bruce_result_t disk__mount(const char *name, const char *mount_point) {
 #endif
     }
 
+    /* A pendrive mounts itself when plugged in (core/usb/usb_drive.c). */
+    if (strcmp(name, "usb0") == 0) {
+        if (strcmp(mount_point, STORAGE__USB_MOUNT_PATH) != 0) return BRUCE_ERR_INVALID_PATH;
+        return storage__usb_is_ready() ? BRUCE_OK : BRUCE_ERR_NOT_FOUND;
+    }
+
     /* Anything else is a label from core/partition_manager's user area
      * (the "bparted" command): the root "littlefs" is already mounted at
      * "/" and "swap" isn't a filesystem, so storage__mount_partition()
@@ -195,6 +209,9 @@ bruce_result_t disk__unmount(const char *name_or_mount_point) {
         if (result == BRUCE_OK) (void)hal_device_power(hal_device_find("sd"), false);
 #endif
         return result;
+    }
+    if (strcmp(name_or_mount_point, "usb0") == 0 || strcmp(name_or_mount_point, STORAGE__USB_MOUNT_PATH) == 0) {
+        return usb_drive__eject();
     }
     return storage__unmount_partition(name_or_mount_point);
 }

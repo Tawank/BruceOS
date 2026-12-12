@@ -2,6 +2,7 @@
 #include "bnu_internal.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "args.h"
 #include "core_sdk/disk.h"
@@ -83,7 +84,7 @@ static int bnu__list_mounts(void) {
 int bnu_mount_app_main(int argc, char **argv) {
     ArgParser *parser = bnu__new_parser("List mounted filesystems or mount a block device.");
     if (parser == NULL) return BRUCE_ERR_NO_MEMORY;
-    ap_add_optional_arg(parser, "device", "Block device name (currently sd0)");
+    ap_add_optional_arg(parser, "device", "Block device name (sd0, or usb0 for a USB drive)");
     ap_add_optional_arg(parser, "mount-point", "Mount point (defaults to /sdcard)");
     if (argc < 1 || !ap_parse(parser, argc, argv)) return bnu__parse_failure(parser);
     const char *device = ap_get_arg(parser, "device");
@@ -92,7 +93,8 @@ int bnu_mount_app_main(int argc, char **argv) {
         ap_free(parser);
         return bnu__list_mounts();
     }
-    bruce_result_t result = disk__mount(device, mount_point != NULL ? mount_point : "/sdcard");
+    const char *fallback = strcmp(device, "usb0") == 0 ? "/usb" : "/sdcard";
+    bruce_result_t result = disk__mount(device, mount_point != NULL ? mount_point : fallback);
     if (result != BRUCE_OK) stdio__printf("mount: %s: error %d\n", device, result);
     ap_free(parser);
     return result;

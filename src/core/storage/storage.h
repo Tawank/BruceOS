@@ -14,6 +14,8 @@
  * A single "/" is not a valid VFS prefix because it is shorter than two chars. */
 #define STORAGE__MOUNT_PATH ""
 #define STORAGE__SD_MOUNT_PATH "/sdcard"
+/* A USB pendrive in Host mode (core/usb/usb_drive.c). */
+#define STORAGE__USB_MOUNT_PATH "/usb"
 
 typedef struct {
     int host;
@@ -37,6 +39,7 @@ bruce_result_t storage__tree_size_internal(const char *path, size_t *out_bytes);
 bruce_result_t storage__tree_copy_internal(const char *from, const char *to);
 bruce_result_t storage__tree_remove_internal(const char *path);
 bool storage__is_sd_path(const char *path);
+bool storage__is_usb_path(const char *path);
 
 /* SD is optional and board-specific. The caller supplies the SPI host and pins. */
 bool storage__sd_mount_spi(const storage__sdspi_config_t *config);
@@ -52,7 +55,21 @@ bruce_result_t storage__sd_lend(sdmmc_card_t **out_card);
 /* Takes the lent card back and mounts it again; true once mounted. */
 bool storage__sd_reclaim(void);
 
-/* `path` is where another filesystem is mounted (/sdcard or an extra partition). */
+/* A USB pendrive, mounted by core/usb/usb_drive.c at STORAGE__USB_MOUNT_PATH:
+ * storage__usb_prepare() makes its mount directory before the filesystem is
+ * registered there, storage__usb_attached() makes its paths usable, and
+ * storage__usb_detached() stops them (waiting for a call in progress) before
+ * the filesystem goes. Until attached, /usb paths fail rather than reach the
+ * internal storage under it. */
+bool storage__usb_prepare(void);
+void storage__usb_attached(uint64_t capacity);
+void storage__usb_detached(void);
+/* After the filesystem is gone: removes the empty mount directory. */
+void storage__usb_unmounted(void);
+bool storage__usb_is_ready(void);
+bool storage__get_usb_capacity(uint64_t *out_size);
+
+/* `path` is where another filesystem is mounted (/sdcard, /usb or an extra partition). */
 bool storage__is_mount_point(const char *path);
 bool storage__get_sd_capacity(uint64_t *out_size);
 bool storage__is_internal_partition_mounted(const char *label);

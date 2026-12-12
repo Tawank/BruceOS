@@ -13,7 +13,8 @@
  */
 typedef enum {
     BRUCE_USB_MODE_CONSOLE = 0, /**< Default: the USB serial console. */
-    BRUCE_USB_MODE_HOST,        /**< Bruce powers the port; a keyboard or mouse plugged in controls Bruce. */
+    BRUCE_USB_MODE_HOST,        /**< Bruce powers the port; a keyboard or mouse plugged in controls Bruce,
+                                     a pendrive mounts at /usb, a serial adapter is core_sdk/usb_serial.h's. */
     BRUCE_USB_MODE_DRIVE,       /**< A computer sees the SD card as a USB drive; Bruce can't use the card meanwhile. */
     BRUCE_USB_MODE_MTP,         /**< A computer browses Bruce's files (internal flash and SD card), like a phone's. */
     BRUCE_USB_MODE_HID,         /**< Bruce is a keyboard and mouse that controls the computer. */

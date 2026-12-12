@@ -75,6 +75,11 @@ dependencies:
     version: ^2.1.1
     rules:
       - if: target in [esp32s2, esp32s3, esp32p4]
+  # USB pendrives in Host mode, mounted at /usb (core/usb/usb_drive.c).
+  espressif/usb_host_msc:
+    version: ^1.3.1
+    rules:
+      - if: target in [esp32s2, esp32s3, esp32p4]
   # Wi-Fi and Bluetooth on an ESP32-P4 come from its ESP32-C6 coprocessor
   # over SDIO through ESP-Hosted (hal/drivers/coprocessor/hosted.c); IDF's own
   # Wi-Fi remote layer maps esp_wifi_* onto it. LilyGO's fork, at the commit
