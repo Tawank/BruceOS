@@ -636,9 +636,10 @@ bool display__viewport_changed(void);
 /**
  * @brief Blocks while the caller is in the background.
  *
- * Returns true when the caller should redraw: it is foreground again, or its
- * background viewport changed (e.g. it was tiled into the process preview).
- * Returns false when the caller is not in the background.
+ * Returns true when the caller should redraw: it is foreground again (also
+ * when it already was by the time this is called), or its background
+ * viewport changed (e.g. it was tiled into the process preview). Returns
+ * false when the caller is neither foreground nor background (e.g. stopping).
  */
 bool display__await_redraw(void);
 

@@ -44,13 +44,16 @@
 #define DIALOG__POPUP_PAD_X 12
 #define DIALOG__POPUP_PAD_Y 8
 #define DIALOG__POPUP_TEXT_SIZE 2
-/* BRUCE_DIALOG_LAYOUT_GRID: columns when not set, the list height from
- * which it gets three rows of cells instead of two, the space between an
- * icon and its cell's edges, and between the icon and its label. */
+/* BRUCE_DIALOG_LAYOUT_GRID: columns when not set; the gap between columns
+ * (and at the sides), and between rows (and at the top); the space between an icon
+ * and its cell's edges, and between the icon and its label; and the rows
+ * kept on screen, shrinking the cells, before showing fewer. */
 #define DIALOG__GRID_COLUMNS 4
-#define DIALOG__GRID_TALL_H 190
+#define DIALOG__GRID_GAP 4
+#define DIALOG__GRID_ROW_GAP 8
 #define DIALOG__GRID_ICON_PAD 8
 #define DIALOG__GRID_LABEL_GAP 4
+#define DIALOG__GRID_MIN_ROWS 2
 
 /* -------------------------------------------------------------------------- */
 /* Window renderer registry                                                   */
@@ -275,59 +278,109 @@ static void dialog__gui_choice_draw_list(
 }
 
 /* Rows of the list or the grid: `cols` choices to a row (1 in a list), `rows`
- * of them on screen, each `row_h` tall and `cell_w` wide, `width` wide in all
- * once a scrollbar has its strip. Shared by drawing, keys and touch. */
+ * of them on screen, a new one every `row_h`, `width` wide in all once a
+ * scrollbar has its strip. A grid's cells are `cell_w` by `cell_h`, `gap`
+ * apart across and `row_gap` down, the first at (`left`, `top`) in the list area.
+ * Shared by drawing, keys and touch. */
 typedef struct {
     bool grid;
     bool labels;
     int cols, rows, total_rows;
-    int row_h, cell_w, width;
+    int row_h, cell_w, cell_h, width;
+    int gap, row_gap, left, top;
     int icon_size;
     int scale;
 } dialog__choice_rows_t;
+
+/* An icon as big as `room` takes, snapped to a multiple of 36, one and a
+ * half times the icons' 24px, so their 2px lines come out an even 3px each
+ * step: 36 or 72, times the UI scale. */
+static int dialog__grid_icon_size(int room, int scale) {
+    if (room >= 72 * scale) return 72 * scale;
+    if (room >= 36) return room - room % 36;
+    return room < 16 ? 16 : room;
+}
+
+/* The grid in `width` by `list_h`: cells sized by the width and their
+ * content, never stretched to the height; as many rows as fit (at least
+ * DIALOG__GRID_MIN_ROWS, shrinking the cells for them if need be), from
+ * the top. */
+static void dialog__grid_fit(dialog__choice_rows_t *r, int width, int list_h) {
+    int scale = r->scale;
+    int gap = DIALOG__GRID_GAP * scale;
+    int row_gap = DIALOG__GRID_ROW_GAP * scale;
+    int pad = DIALOG__GRID_ICON_PAD * scale;
+    int label_h = r->labels ? (DIALOG__CHAR_H + DIALOG__GRID_LABEL_GAP) * scale : 0;
+    r->gap = gap;
+    r->row_gap = row_gap;
+    r->width = width;
+    r->cell_w = (width - (r->cols + 1) * gap) / r->cols;
+    if (r->cell_w < 1) r->cell_w = 1;
+    r->icon_size = dialog__grid_icon_size(r->cell_w - pad, scale);
+    r->cell_h = r->icon_size + label_h + pad;
+    r->rows = (list_h - row_gap) / (r->cell_h + row_gap);
+    if (r->rows < DIALOG__GRID_MIN_ROWS) {
+        int squeezed = (list_h - (DIALOG__GRID_MIN_ROWS + 1) * row_gap) / DIALOG__GRID_MIN_ROWS;
+        int rows = squeezed - label_h - pad >= 16 ? DIALOG__GRID_MIN_ROWS : 1;
+        int cell_h = rows == 1 ? list_h - 2 * row_gap : squeezed;
+        if (cell_h < r->cell_h) {
+            r->cell_h = cell_h > 1 ? cell_h : 1;
+            int icon = dialog__grid_icon_size(r->cell_h - label_h - pad, scale);
+            if (icon < r->icon_size) r->icon_size = icon;
+        }
+        r->rows = rows;
+    }
+    if (r->rows > r->total_rows) r->rows = r->total_rows;
+    if (r->rows < 1) r->rows = 1;
+    r->row_h = r->cell_h + row_gap;
+    /* The rounding left over across, split between the sides. */
+    r->left = (width - r->cols * r->cell_w - (r->cols - 1) * gap) / 2;
+    r->top = list_h >= r->cell_h + 2 * row_gap ? row_gap : 0;
+}
 
 static dialog__choice_rows_t dialog__choice_rows(
     bool grid, bool labels, int columns, int total, int content_w, int list_h, int list_row_h, int scale
 ) {
     dialog__choice_rows_t r = {.grid = grid, .labels = labels, .cols = 1, .row_h = list_row_h, .scale = scale};
+    int bar_w = (DIALOG__SCROLLBAR_W + DIALOG__SCROLLBAR_GAP) * scale;
     if (grid) {
         r.cols = columns > 0 ? columns : DIALOG__GRID_COLUMNS;
-        if (r.cols > total) r.cols = total;
+        /* Not set: more columns while each still has room for the biggest
+         * icon, so cells on a wide screen stay about square. */
+        int widest = (72 + DIALOG__GRID_ICON_PAD) * scale;
+        while (columns <= 0 && (content_w - bar_w - (r.cols + 2) * DIALOG__GRID_GAP * scale) / (r.cols + 1) >= widest) {
+            ++r.cols;
+        }
         if (r.cols < 1) r.cols = 1;
-        /* A few big cells rather than shrinking them to fit everything: more scrolls. */
-        r.rows = list_h >= DIALOG__GRID_TALL_H * scale ? 3 : 2;
-    } else {
-        r.rows = list_h / list_row_h;
+        r.total_rows = (total + r.cols - 1) / r.cols;
+        dialog__grid_fit(&r, content_w, list_h);
+        /* Scrolling: the scrollbar takes its strip, which can change the cells. */
+        if (r.total_rows > r.rows) dialog__grid_fit(&r, content_w - bar_w, list_h);
+        return r;
     }
-    r.total_rows = (total + r.cols - 1) / r.cols;
-    if (grid && r.rows > r.total_rows) r.rows = r.total_rows;
+    r.rows = list_h / list_row_h;
+    r.total_rows = total;
     if (r.rows < 1) r.rows = 1;
-    if (grid) r.row_h = list_h / r.rows;
-    r.width = r.total_rows > r.rows ? content_w - (DIALOG__SCROLLBAR_W + DIALOG__SCROLLBAR_GAP) * scale : content_w;
-    r.cell_w = r.width / r.cols;
-    if (grid) {
-        /* As big as the cell takes beside the label, snapped to a multiple
-         * of 36, one and a half times the icons' 24px, so their 2px lines
-         * come out an even 3px each step: 36 or 72, times the UI scale. */
-        int label_h = labels ? (DIALOG__CHAR_H + DIALOG__GRID_LABEL_GAP) * scale : 0;
-        int pad = DIALOG__GRID_ICON_PAD * scale;
-        int icon_size = r.cell_w - pad;
-        if (r.row_h - label_h - pad < icon_size) icon_size = r.row_h - label_h - pad;
-        if (icon_size >= 72 * scale) icon_size = 72 * scale;
-        else if (icon_size >= 36) icon_size -= icon_size % 36;
-        if (icon_size < 16) icon_size = 16;
-        r.icon_size = icon_size;
-    }
+    r.width = r.total_rows > r.rows ? content_w - bar_w : content_w;
+    r.cell_w = r.width;
     return r;
 }
 
-/* The choice under (x, y), or -1. */
+/* The choice under (x, y), or -1. In a grid, half the gap around each cell counts as the cell. */
 static int dialog__choice_hit(
     const dialog__choice_rows_t *r, int first_row, int total, int list_y, int content_left, int x, int y
 ) {
-    if (y < list_y || (r->grid && x < content_left)) return -1;
-    int row = (y - list_y) / r->row_h;
-    int col = r->grid ? (x - content_left) / r->cell_w : 0;
+    int row, col = 0;
+    if (r->grid) {
+        int gx = x - content_left - r->left + r->gap / 2;
+        int gy = y - list_y - r->top + r->row_gap / 2;
+        if (gx < 0 || gy < 0) return -1;
+        row = gy / r->row_h;
+        col = gx / (r->cell_w + r->gap);
+    } else {
+        if (y < list_y) return -1;
+        row = (y - list_y) / r->row_h;
+    }
     if (row >= r->rows || col >= r->cols) return -1;
     int index = (first_row + row) * r->cols + col;
     return index < total ? index : -1;
@@ -380,19 +433,18 @@ static void dialog__gui_choice_draw_grid(
             int i = (first_row + row) * r->cols + col;
             if (i >= total) break;
             int index = order != NULL ? order[i] : i;
-            int cell_x = content_left + col * r->cell_w;
-            int cell_y = list_y + row * r->row_h;
+            int cell_x = content_left + r->left + col * (r->cell_w + r->gap);
+            int cell_y = list_y + r->top + row * r->row_h;
             bool is_selected = i == selected;
             /* The fill covers the whole cell, icon and label together. */
             if (is_selected) {
                 display__fill_round_rect(
-                    cell_x + 2 * scale, cell_y + 2 * scale, r->cell_w - 4 * scale, r->row_h - 4 * scale,
-                    DIALOG__WINDOW_RADIUS * scale, text_color
+                    cell_x, cell_y, r->cell_w, r->cell_h, DIALOG__WINDOW_RADIUS * scale, text_color
                 );
             }
             bruce_display_color_t color = is_selected ? background_color : text_color;
             /* The icon and its label centred in the cell together. */
-            int icon_top = cell_y + (r->row_h - r->icon_size - label_h) / 2;
+            int icon_top = cell_y + (r->cell_h - r->icon_size - label_h) / 2;
             const bruce_icon_t *icon = icon__get(choices[index].icon_name);
             if (icon != NULL) {
                 display__draw_bitmap_scaled(
@@ -577,7 +629,7 @@ bruce_result_t dialog__gui_choice(
                     : !compact && message != NULL && message[0] != '\0' ? char_h + 2 * scale
                                                                             : 0;
     /* Under a title bar, so a selected first row doesn't fuse with it. */
-    int list_gap = bars && !compact && title_h > 0 ? DIALOG__LIST_GAP * scale : 0;
+    int list_gap = bars && !compact && title_h > 0 && !grid ? DIALOG__LIST_GAP * scale : 0; /* A grid has its own. */
     /* Hidden grid labels: the selected one's, once, under the grid. */
     int name_h = grid && o->grid_hide_labels ? char_h + 4 * scale : 0;
     int list_h = content_h - title_h - message_h - footer_h - list_gap - name_h;

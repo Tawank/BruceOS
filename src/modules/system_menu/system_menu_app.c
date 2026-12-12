@@ -349,6 +349,10 @@ int system_menu_app_main(int argc, char **argv) {
     /* On touch screens nothing is highlighted until a key is pressed. */
     int selected = input__has_touch() ? -1 : 0;
     int dragging = -1; /* The bar a finger is on. */
+    /* Only touches that start once the menu is open count: the swipe down
+     * that opened it ends with a release where the finger stopped, often
+     * on an item, and that must not run it. */
+    bool touch_started = false;
     int run = -1;      /* The item to run next. */
     char status[48] = {0};
     bool redraw = true;
@@ -379,6 +383,8 @@ int system_menu_app_main(int argc, char **argv) {
         if (input != BRUCE_OK) continue;
 
         if (event.code == BRUCE_INPUT_CODE_TOUCH) {
+            if (event.action == BRUCE_INPUT_PRESS) touch_started = true;
+            else if (!touch_started) continue;
             int row = event.y / SM_ROW_H;
             int hit = -1;
             for (size_t i = 0; i < count; ++i) {

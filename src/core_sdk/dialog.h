@@ -75,7 +75,9 @@ typedef struct {
     bruce_dialog_style_t style;
     bruce_dialog_layout_t layout;
 
-    /* GRID: columns; 0 picks 4. */
+    /* GRID: columns; 0 picks 4, or more on a screen wide enough for them at full size.
+     * Cells are sized by the width and keep their size down the screen: as many
+     * rows show as fit, with the same gap between rows as between columns. */
     int grid_columns;
     /* GRID: show only the selected choice's label, once, under the grid. */
     bool grid_hide_labels;

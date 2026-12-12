@@ -1527,10 +1527,12 @@ bool display__viewport_changed(void) {
 bool display__await_redraw(void) {
     bruce_process_snapshot_t snapshot;
     bruce_process_id_t self = process__current_id();
-    if (self == BRUCE_PROCESS_ID_INVALID || process__snapshot(self, &snapshot) != BRUCE_OK ||
-        snapshot.state != BRUCE_PROCESS_BACKGROUND) {
-        return false;
-    }
+    if (self == BRUCE_PROCESS_ID_INVALID || process__snapshot(self, &snapshot) != BRUCE_OK) return false;
+    /* Already back in front: it went to the background and returned before
+     * this task ran again (a background task runs at a lower priority), so
+     * input__read() saw the change but the process is shown again. Redraw. */
+    if (snapshot.state == BRUCE_PROCESS_FOREGROUND) return true;
+    if (snapshot.state != BRUCE_PROCESS_BACKGROUND) return false;
     do {
         if (runtime__delay(20) != BRUCE_OK || process__snapshot(self, &snapshot) != BRUCE_OK) return false;
         if (snapshot.state == BRUCE_PROCESS_BACKGROUND && display__viewport_changed()) return true;

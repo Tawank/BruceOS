@@ -388,18 +388,25 @@ void process__detach_wait_locked(process__record_t *waiter) {
 /* Removes `id` from the foreground stack if (and only if) it is currently on
  * top, restoring the process beneath it (if any) to BRUCE_PROCESS_FOREGROUND.
  * Caller must hold the lock. */
+static void process__event_wake_locked(bruce_process_id_t id) {
+    if (id == BRUCE_PROCESS_ID_INVALID) return;
+    process__record_t *record = process__find_by_id_locked(id);
+    if (record != NULL) { xEventGroupSetBits(record->events, PROCESS__EVT_EVENT_WAKE); }
+}
+
+/* Wakes every process whose input__read() the change ends: the old and new
+ * input owners, and the old and new shown ones -- an app shown under an
+ * overlay (the system menu) is not the input owner, and must still see that
+ * it went to the background, or it never draws its process preview tile. */
 static void process__foreground_notify_locked(
-    bruce_process_id_t previous, bruce_process_id_t current, bruce_process_id_t shown
+    bruce_process_id_t previous, bruce_process_id_t previous_shown, bruce_process_id_t current,
+    bruce_process_id_t shown
 ) {
     event_loop__foreground_changed(current, shown);
-    if (previous != BRUCE_PROCESS_ID_INVALID) {
-        process__record_t *record = process__find_by_id_locked(previous);
-        if (record != NULL) { xEventGroupSetBits(record->events, PROCESS__EVT_EVENT_WAKE); }
-    }
-    if (current != BRUCE_PROCESS_ID_INVALID) {
-        process__record_t *record = process__find_by_id_locked(current);
-        if (record != NULL) { xEventGroupSetBits(record->events, PROCESS__EVT_EVENT_WAKE); }
-    }
+    process__event_wake_locked(previous);
+    if (previous_shown != previous) process__event_wake_locked(previous_shown);
+    process__event_wake_locked(current);
+    if (shown != current) process__event_wake_locked(shown);
 }
 
 static bool process__fg_eligible(const process__record_t *record) {
@@ -463,9 +470,10 @@ void process__foreground_recompute_locked(void) {
 
     if (next != s_effective_foreground || shown != s_effective_shown) {
         bruce_process_id_t previous = s_effective_foreground;
+        bruce_process_id_t previous_shown = s_effective_shown;
         s_effective_foreground = next;
         s_effective_shown = shown;
-        process__foreground_notify_locked(previous, next, shown);
+        process__foreground_notify_locked(previous, previous_shown, next, shown);
     }
 }
 
