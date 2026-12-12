@@ -69,9 +69,11 @@ CONFIG_BRUCE_BATTERY_BACKEND_HAL=y
 
 # ---- Storage ----
 
-# SD card in SPI mode on board.c's spi3, "sd".
+# SD card on native SDMMC slot 0. Hosted Wi-Fi uses slot 1.
 CONFIG_BRUCE_SD_ENABLED=y
 CONFIG_BRUCE_SD_HAL=y
+CONFIG_BRUCE_SD_SPI_FREQ_KHZ=10000
+CONFIG_BRUCE_SD_NATIVE=y
 
 # ---- Input ----
 

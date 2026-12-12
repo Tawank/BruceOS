@@ -150,14 +150,15 @@ static void tiles__url(const tiles_t *tiles, tile_key_t key, char *out, size_t c
     out[length] = '\0';
 }
 
-static void tiles__make_parent_dirs(const char *path) {
+static bool tiles__make_parent_dirs(const char *path) {
     char dir[BRUCE_STORAGE_PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", path);
     for (char *slash = strchr(dir + 1, '/'); slash != NULL; slash = strchr(slash + 1, '/')) {
         *slash = '\0';
-        (void)storage__mkdir(dir);
+        if (storage__mkdir(dir) != BRUCE_OK) return false;
         *slash = '/';
     }
+    return true;
 }
 
 /* Uses the network when online; otherwise starts getting online (Wi-Fi or
@@ -230,9 +231,10 @@ tile_load_t tiles__load(tiles_t *tiles, tile_key_t key) {
     char path[BRUCE_STORAGE_PATH_MAX];
     tiles__path(tiles, key, path, sizeof(path));
     bool exists = false;
-    (void)storage__exists(path, &exists);
-    if (exists && tiles__decode(tiles, key, path)) return TILE_LOADED;
-    if (!exists && tiles__network_ready(tiles)) return tiles__start_download(tiles, key);
+    if (storage__exists(path, &exists) == BRUCE_OK) {
+        if (exists && tiles__decode(tiles, key, path)) return TILE_LOADED;
+        if (!exists && tiles__network_ready(tiles)) return tiles__start_download(tiles, key);
+    }
     tiles__mark_missing(tiles, key);
     return TILE_MISSING;
 }
@@ -243,7 +245,7 @@ static bool tiles__save(const tiles_t *tiles, tile_key_t key, const bruce_http_r
     char part_path[BRUCE_STORAGE_PATH_MAX + sizeof(".part")];
     tiles__path(tiles, key, path, sizeof(path));
     snprintf(part_path, sizeof(part_path), "%s.part", path);
-    tiles__make_parent_dirs(path);
+    if (!tiles__make_parent_dirs(path)) return false;
 
     bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
     uint32_t flags = BRUCE_STORAGE_OPEN_WRITE | BRUCE_STORAGE_OPEN_CREATE | BRUCE_STORAGE_OPEN_TRUNCATE;

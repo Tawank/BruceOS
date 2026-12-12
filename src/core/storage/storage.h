@@ -19,11 +19,13 @@
 
 typedef struct {
     int host;
-    int mosi_gpio;
-    int miso_gpio;
-    int sck_gpio;
-    int cs_gpio;
-} storage__sdspi_config_t;
+    int cmd_gpio; /* SPI MOSI */
+    int d0_gpio;  /* SPI MISO */
+    int d1_gpio;
+    int d2_gpio;
+    int clk_gpio;
+    int d3_gpio;  /* SPI CS */
+} storage__sd_config_t;
 
 bool storage__init(void);
 bool storage__mkdir_internal(const char *path);
@@ -42,7 +44,7 @@ bool storage__is_sd_path(const char *path);
 bool storage__is_usb_path(const char *path);
 
 /* SD is optional and board-specific. The caller supplies the SPI host and pins. */
-bool storage__sd_mount_spi(const storage__sdspi_config_t *config);
+bool storage__sd_mount(const storage__sd_config_t *config);
 bruce_result_t storage__sd_unmount(void);
 bool storage__sd_is_ready(void);
 

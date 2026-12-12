@@ -247,13 +247,13 @@ bruce_result_t display__get_font_metrics(int16_t *out_char_width, int16_t *out_c
 
 bruce_result_t storage__exists(const char *path, bool *out_exists) {
     *out_exists = fakes__file_exists(path);
-    return BRUCE_OK;
+    return fakes.storage_exists_result;
 }
 
 bruce_result_t storage__mkdir(const char *path) {
     (void)path;
     fakes.mkdir_count++;
-    return BRUCE_OK;
+    return fakes.storage_mkdir_result;
 }
 
 bruce_result_t storage__open(const char *path, uint32_t flags, bruce_file_id_t *out_file) {

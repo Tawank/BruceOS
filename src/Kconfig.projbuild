@@ -298,13 +298,26 @@ menu "Bruce hardware configuration"
             bool "SD card slot available"
             default y
 
+        config BRUCE_SD_SPI_FREQ_KHZ
+            int "Maximum SD card SPI clock (kHz)"
+            depends on BRUCE_SD_ENABLED && !BRUCE_SD_NATIVE
+            range 400 40000
+            default 20000
+
         config BRUCE_SD_HAL
             bool "Pins from the board file (board.c)"
             depends on BRUCE_SD_ENABLED
             default n
             help
-                board.c's "sd" device: its "cs" pin, on its SPI bus's host
-                and pins, instead of the options below.
+                Use the wiring of board.c's "sd" device.
+
+        config BRUCE_SD_NATIVE
+            bool "Native four-bit SDMMC on slot 0"
+            depends on BRUCE_SD_ENABLED && BRUCE_SD_HAL && IDF_TARGET_ESP32P4 && !ESP_HOSTED_SDIO_SLOT_0
+            default n
+            help
+                Use the board's SDMMC pins and leave slot 1 available for
+                the Wi-Fi coprocessor.
 
         config BRUCE_SD_SPI_HOST
             int "SD card SPI host"

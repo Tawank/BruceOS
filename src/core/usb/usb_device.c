@@ -23,7 +23,7 @@
 
 /* USB Drive and MTP come from the usb_storage library in /lib
  * (core/usb/usb_storage_lib.h), which needs executable PSRAM to stay loaded
- * outside any app (lib__open_core()). The drive is the SD card over SPI. */
+ * outside any app (lib__open_core()). The drive is the board's SD card. */
 #if CONFIG_ELF_LOADER_LOAD_PSRAM
 #define USB_DEVICE__MTP 1
 #include "core/lib/lib.h"

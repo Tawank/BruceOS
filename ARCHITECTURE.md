@@ -1236,7 +1236,7 @@ after TinyUSB is uninstalled.
 - **Drive:** `storage__sd_lend()` unmounts the SD card's FAT and hands the
   initialized card to TinyUSB MSC with automatic remounting off: the computer
   alone writes the filesystem, and the card is absent in Bruce
-  (`storage__sd_mount_spi()` refuses meanwhile). Refused with
+  (`storage__sd_mount()` refuses meanwhile). Refused with
   `BRUCE_ERR_BUSY` while a file on it is open. Leaving the mode calls
   `storage__sd_reclaim()`, which remounts it; eject on the computer first.
 - **MTP:** files, not blocks, so nothing is unmounted and Bruce keeps using

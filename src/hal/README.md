@@ -90,6 +90,9 @@ and its `hal_i2c_master_config_t` instead of the Kconfig pins. With
 driverless `sd` device and the host and bus pins from its bus
 (`hal_spi_bus_config()`); it finds the SPI host already set up and only
 adds its chip to it. A display on the same bus shares it the same way.
+With `CONFIG_BRUCE_SD_NATIVE`, both T-Display P4 variants use the six pins
+of board.c's `sd` device on SDMMC slot 0. Mount, unmount and USB Drive
+operate on that slot, while the Wi-Fi coprocessor uses slot 1.
 
 ## Display
 

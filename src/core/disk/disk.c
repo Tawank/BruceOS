@@ -124,34 +124,46 @@ static bool disk__sd_mount_default(void) {
     return false;
 #else
 #if CONFIG_BRUCE_SD_HAL
-    /* board.c's "sd": its chip select, and its bus's host and pins. */
     const hal_device_t *sd = hal_device_find("sd");
+#if CONFIG_BRUCE_SD_NATIVE
+    /* The card uses SDMMC slot 0. The Wi-Fi coprocessor uses slot 1. */
+    const storage__sd_config_t config = {
+        .host = 0,
+        .clk_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "clk")),
+        .cmd_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "cmd")),
+        .d0_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "d0")),
+        .d1_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "d1")),
+        .d2_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "d2")),
+        .d3_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "d3")),
+    };
+#else
     const hal_spi_master_config_t *bus = hal_spi_bus_config(sd);
     int cs = hal_pin_soc_gpio(hal_device_pin(sd, "cs"));
     if (bus == NULL || cs < 0) return false;
-    const storage__sdspi_config_t config = {
+    const storage__sd_config_t config = {
         .host = (spi_host_device_t)bus->host,
-        .mosi_gpio = bus->mosi,
-        .miso_gpio = bus->miso,
-        .sck_gpio = bus->sck,
-        .cs_gpio = cs,
+        .cmd_gpio = bus->mosi,
+        .d0_gpio = bus->miso,
+        .clk_gpio = bus->sck,
+        .d3_gpio = cs,
     };
+#endif
     /* The card's own supply, on boards that switch it (none: no-op). */
     if (hal_device_power(sd, true) != BRUCE_OK) return false;
-    if (!storage__sd_mount_spi(&config)) {
+    if (!storage__sd_mount(&config)) {
         (void)hal_device_power(sd, false);
         return false;
     }
     return true;
 #else
-    const storage__sdspi_config_t config = {
+    const storage__sd_config_t config = {
         .host = (spi_host_device_t)CONFIG_BRUCE_SD_SPI_HOST,
-        .mosi_gpio = CONFIG_BRUCE_SD_PIN_MOSI,
-        .miso_gpio = CONFIG_BRUCE_SD_PIN_MISO,
-        .sck_gpio = CONFIG_BRUCE_SD_PIN_SCK,
-        .cs_gpio = CONFIG_BRUCE_SD_PIN_CS,
+        .cmd_gpio = CONFIG_BRUCE_SD_PIN_MOSI,
+        .d0_gpio = CONFIG_BRUCE_SD_PIN_MISO,
+        .clk_gpio = CONFIG_BRUCE_SD_PIN_SCK,
+        .d3_gpio = CONFIG_BRUCE_SD_PIN_CS,
     };
-    return storage__sd_mount_spi(&config);
+    return storage__sd_mount(&config);
 #endif
 #endif
 }
@@ -189,7 +201,7 @@ bruce_result_t disk__mount(const char *name, const char *mount_point) {
  * permission check would reject it (process_registry__current_context()
  * finds no record for the main task at all). A card that fails to mount
  * here - absent, unformatted, wrong voltage - is routine, not fatal, so
- * this reports success only, matching storage__sd_mount_spi()'s own
+ * this reports success only, matching storage__sd_mount()'s own
  * warning-level logging on failure. Returns false immediately, without
  * touching hardware, when the board has no SD slot at all. */
 bool disk__mount_sd_boot(void) {

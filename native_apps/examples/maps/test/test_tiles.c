@@ -139,6 +139,28 @@ static void failed_downloads_leave_no_file(void) {
     tiles__deinit(&tiles);
 }
 
+static void tile_lookup_io_error_does_not_start_download(void) {
+    init(true);
+    fakes.storage_exists_result = BRUCE_ERR_IO;
+    tile_key_t key = {5, 1, 1};
+    CHECK_EQ(tiles__load(&tiles, key), TILE_MISSING);
+    CHECK(tiles__is_missing(&tiles, key));
+    CHECK_EQ(fakes.http_calls, 0);
+    tiles__deinit(&tiles);
+}
+
+static void cache_stops_at_first_directory_failure(void) {
+    init(true);
+    tile_key_t key = {5, 1, 1};
+    CHECK_EQ(tiles__load(&tiles, key), TILE_DOWNLOADING);
+    fakes.storage_mkdir_result = BRUCE_ERR_IO;
+    tiles__poll(&tiles);
+    CHECK_EQ(fakes.mkdir_count, 1);
+    CHECK(tiles__is_missing(&tiles, key));
+    CHECK(!fakes__file_exists(DIR "/5/1/1.png.part"));
+    tiles__deinit(&tiles);
+}
+
 static void lost_wifi_during_download_shows_no_wifi(void) {
     fakes.http_manual = true;
     init(true);
@@ -350,6 +372,8 @@ SUITE(tiles_tests,
       TEST(at_most_five_downloads_at_once),
       TEST(core_job_limit_defers),
       TEST(failed_downloads_leave_no_file),
+      TEST(tile_lookup_io_error_does_not_start_download),
+      TEST(cache_stops_at_first_directory_failure),
       TEST(lost_wifi_during_download_shows_no_wifi),
       TEST(empty_response_is_rejected),
       TEST(cancel_unless_drops_unwanted_downloads),

@@ -439,6 +439,9 @@ if(CONFIG_ESP_HOSTED_ENABLED)
     # SDMMC too: the driver hands its SDIO slot to the coprocessor's flasher.
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__esp_hosted idf::esp_driver_sdmmc idf::sdmmc)
 endif()
+if(CONFIG_BRUCE_SD_NATIVE)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_driver_sdmmc)
+endif()
 
 # The board's HAL devices (src/hal/hal.h): boards/<id>/board.c, or none.
 set(bruce_board_id "${CONFIG_BRUCE_BOARD_ID}")

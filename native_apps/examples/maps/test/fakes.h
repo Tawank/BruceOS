@@ -55,6 +55,8 @@ typedef struct {
 
     fake_file_t files[FAKE_FILES_MAX];
     int mkdir_count;
+    bruce_result_t storage_exists_result;
+    bruce_result_t storage_mkdir_result;
 
     int decode_count;
     uint16_t decode_size;
