@@ -65,6 +65,30 @@ bruce_result_t usb__set_boot_mode(bruce_usb_mode_t mode);
  */
 bool usb__connected(void);
 
+#define BRUCE_USB_HOST_DEVICE_LIMIT 16
+
+typedef struct {
+    const char *kind;     /**< Static device class label. */
+    uint32_t release_id;  /**< Zero if Bruce cannot release the device's interfaces here. */
+    uint16_t vid;
+    uint16_t pid;
+    uint8_t address;
+} bruce_usb_host_device_t;
+
+typedef struct {
+    bruce_usb_host_device_t devices[BRUCE_USB_HOST_DEVICE_LIMIT];
+    uint8_t count;
+    uint8_t channels_used;
+    uint8_t channels_total;
+} bruce_usb_host_devices_t;
+
+/** Snapshot enumerated devices, including hubs, and controller channel usage in Host mode. */
+bruce_result_t usb__host_devices(bruce_usb_host_devices_t *out);
+
+/** Queue release of Bruce's interfaces or safe ejection of the selected drive. Replug to use it again.
+ * The USB device remains enumerated until physically unplugged. */
+bruce_result_t usb__host_release(uint32_t release_id);
+
 /* -------------------------------------------------------------------------
  * HID mode: Bruce as the computer's keyboard and mouse.
  * Each call returns BRUCE_ERR_INVALID_STATE outside BRUCE_USB_MODE_HID and

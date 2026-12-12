@@ -423,6 +423,13 @@ if(CONFIG_SOC_USB_OTG_SUPPORTED)
                           idf::espressif__usb_host_cdc_acm idf::espressif__usb_host_ch34x_vcp
                           idf::espressif__usb_host_cp210x_vcp idf::espressif__usb_host_ftdi_vcp
                           idf::espressif__usb_host_msc)
+
+    # HAL channel accounting hooks the USB controller's allocation calls.
+    target_sources(${COMPONENT_LIB} PRIVATE hal/hal_usb.c)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_hal_usb)
+    target_link_options(${COMPONENT_LIB} INTERFACE
+                        "LINKER:--wrap=usb_dwc_hal_chan_alloc"
+                        "LINKER:--wrap=usb_dwc_hal_chan_free")
 endif()
 
 # Wi-Fi and Bluetooth through a coprocessor (hal/drivers/coprocessor/hosted.c) on

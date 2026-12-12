@@ -527,7 +527,6 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
         }
     }
     if (failed != NULL) {
-        ESP_LOGW(TAG, "Adapter init: %s", failed);
         usb_ethernet__notify("Ethernet setup failed", failed);
         usb_ethernet__close();
         return false;

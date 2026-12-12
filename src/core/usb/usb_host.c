@@ -1,4 +1,5 @@
 #include "core_sdk/device.h"
+#include "core_sdk/usb.h"
 
 #include "sdkconfig.h"
 
@@ -12,12 +13,12 @@
 #include "core/usb/usb_host_internal.h"
 #include "core/usb/usb_internal.h"
 #include "esp_intr_alloc.h"
-#include "esp_log.h"
 #include "core_sdk/notification.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "hal/hal.h"
 #include "hal/hal_charger.h"
+#include "hal/hal_usb.h"
 #include "usb/usb_helpers.h"
 
 #define USB_HOST__WAIT_MS 15000
@@ -36,7 +37,6 @@
 #define USB_HOST__HID_KEYBOARD 0x01
 #define USB_HOST__HID_MOUSE 0x02
 #define USB_HOST__HID_SET_PROTOCOL 0x0B
-#define TAG "bruce_usb_host"
 
 struct usb_host__device;
 
@@ -55,9 +55,12 @@ typedef struct {
 
 typedef struct usb_host__device {
     usb_device_handle_t device;
+    uint32_t release_id;
+    uint8_t address;
     bool gone;
     bool control_done;
     bool ethernet;
+    bool serial;
     bool mouse; /* Some input is a mouse: the pointer needs polling. */
     int input_count;
     usb_host__input_t inputs[USB_HOST__MAX_INPUTS];
@@ -79,6 +82,49 @@ static struct {
     usb_host__device_t devices[USB_HOST__MAX_DEVICES];
 } s_host;
 static usb_host__power_t s_power;
+static portMUX_TYPE s_inventory_lock = portMUX_INITIALIZER_UNLOCKED;
+/* The host task owns USB handles. Other tasks exchange snapshots and release IDs here. */
+static bruce_usb_host_devices_t s_inventory;
+static uint32_t s_requested, s_published, s_release, s_next_device_id;
+
+uint32_t usb_host__new_release_id(void) {
+    if (++s_next_device_id == 0) ++s_next_device_id;
+    return s_next_device_id;
+}
+
+bruce_result_t usb__host_devices(bruce_usb_host_devices_t *out) {
+    if (out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    portENTER_CRITICAL(&s_inventory_lock);
+    uint32_t request = ++s_requested;
+    portEXIT_CRITICAL(&s_inventory_lock);
+    for (unsigned waited = 0; waited < 500; waited += USB_HOST__STEP_MS) {
+        if (s_state == BRUCE_USB_HOST_OFF || s_stop) return BRUCE_ERR_INVALID_STATE;
+        portENTER_CRITICAL(&s_inventory_lock);
+        bool ready = (int32_t)(s_published - request) >= 0;
+        if (ready) *out = s_inventory;
+        portEXIT_CRITICAL(&s_inventory_lock);
+        if (ready) return BRUCE_OK;
+        vTaskDelay(pdMS_TO_TICKS(USB_HOST__STEP_MS));
+    }
+    return BRUCE_ERR_TIMEOUT;
+}
+
+bruce_result_t usb__host_release(uint32_t release_id) {
+    if (release_id == 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (s_state == BRUCE_USB_HOST_OFF || s_stop) return BRUCE_ERR_INVALID_STATE;
+    portENTER_CRITICAL(&s_inventory_lock);
+    bruce_result_t result = s_release == 0 ? BRUCE_ERR_NOT_FOUND : BRUCE_ERR_BUSY;
+    if (result == BRUCE_ERR_NOT_FOUND) {
+        for (size_t i = 0; i < s_inventory.count; ++i) {
+            if (s_inventory.devices[i].release_id != release_id) continue;
+            s_release = release_id;
+            result = BRUCE_OK;
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&s_inventory_lock);
+    return result;
+}
 
 static usb_host__power_t usb_host__power_source(void) {
     return (usb_host__power_t){
@@ -208,7 +254,6 @@ bool usb_host__control(usb_device_handle_t device, uint8_t request_type, uint8_t
         /* EP0 belongs to the USB stack. Power down the host controller's
          * root port to cancel the request before closing its device. */
         if (!session->gone) {
-            ESP_LOGD(TAG, "USB control transfer interrupted");
             s_stop = true;
             (void)usb_host_lib_set_root_port_power(false);
         }
@@ -278,8 +323,11 @@ static void usb_host__notify(const char *title, const char *text) {
 
 /* What a device is, for the user: the most telling class among its
  * interfaces, as the USB-IF assigns them. */
+static const char s_serial_kind[] = "Serial adapter";
+static const char s_ethernet_kind[] = "Ethernet adapter";
+
 static const char *usb_host__kind(const usb_device_desc_t *device, const usb_config_desc_t *config) {
-    if (usb_ethernet__is_adapter(device, config)) return "Ethernet adapter";
+    if (usb_ethernet__is_adapter(device, config)) return s_ethernet_kind;
     bool keyboard = false, mouse = false, hid = false, drive = false, serial = false, audio = false,
          hub = device != NULL && device->bDeviceClass == USB_HOST__HUB_CLASS, vendor = false;
     if (config != NULL) {
@@ -313,7 +361,7 @@ static const char *usb_host__kind(const usb_device_desc_t *device, const usb_con
     if (keyboard && mouse) return "Keyboard and mouse";
     if (keyboard) return "Keyboard";
     if (mouse) return "Mouse";
-    if (serial) return "Serial adapter";
+    if (serial) return s_serial_kind;
     if (hub) return "USB hub";
     if (audio) return "Audio device";
     if (hid) return "HID device (not supported)";
@@ -371,6 +419,7 @@ static bool usb_host__start_input(usb_host__device_t *session, usb_host__input_t
 /* Keeps an Ethernet adapter or a device with boot keyboard/mouse interfaces. */
 static void usb_host__open(usb_host__device_t *session, uint8_t address) {
     if (usb_host_device_open(s_host.client, address, &session->device) != ESP_OK) return;
+    session->address = address;
     const usb_config_desc_t *config = NULL;
     if (usb_host_get_active_config_descriptor(session->device, &config) == ESP_OK) {
         usb_host__find_inputs(session, config);
@@ -378,25 +427,33 @@ static void usb_host__open(usb_host__device_t *session, uint8_t address) {
     const usb_device_desc_t *descriptor = NULL;
     if (usb_host_get_device_descriptor(session->device, &descriptor) != ESP_OK) descriptor = NULL;
     const char *kind = usb_host__kind(descriptor, config);
+    bool ethernet = kind == s_ethernet_kind;
+    session->serial = kind == s_serial_kind;
+    if (session->serial) (void)usb_ethernet__pause_notifications();
     char identified[BRUCE_NOTIFICATION_TEXT_MAX];
     if (descriptor != NULL) {
         snprintf(identified, sizeof(identified), "%s (%04x:%04x)", kind, descriptor->idVendor, descriptor->idProduct);
         kind = identified;
     }
-    ESP_LOGI(TAG, "device at %u: %s", address, kind);
-    usb_host__notify("USB device connected", kind);
     session->ethernet = usb_ethernet__open(s_host.client, session->device, descriptor, config);
-    bool usable = session->ethernet;
+    bool claimed = session->ethernet;
     for (int i = 0; i < session->input_count; ++i) {
         usb_host__input_t *input = &session->inputs[i];
         if (usb_host__start_input(session, input)) {
-            usable = true;
+            claimed = true;
             if (input->protocol == USB_HOST__HID_MOUSE) session->mouse = true;
         } else {
             usb_host__close_input(session, input);
         }
     }
+    if (claimed && !session->serial) session->release_id = usb_host__new_release_id();
+    bool usable = claimed || session->serial;
     if (!usable) usb_host__close(session);
+    if (ethernet && !usable) return; /* Keep any Ethernet setup message visible. */
+    hal_usb_channels_t channels = hal_usb_host_channels();
+    char title[BRUCE_NOTIFICATION_TITLE_MAX];
+    snprintf(title, sizeof(title), "USB connected (%u/%u)", (unsigned)channels.used, (unsigned)channels.total);
+    usb_host__notify(title, kind);
 }
 
 /* ESP-IDF claims hubs internally and omits them from the client events.
@@ -417,6 +474,42 @@ static bool usb_host__hub_present(void) {
     return false;
 }
 
+static void usb_host__publish_inventory(uint32_t request) {
+    uint8_t addresses[BRUCE_USB_HOST_DEVICE_LIMIT];
+    int count = 0;
+    (void)usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count);
+    hal_usb_channels_t channels = hal_usb_host_channels();
+    bruce_usb_host_devices_t snapshot = {.channels_used = channels.used, .channels_total = channels.total};
+    for (int i = 0; i < count; ++i) {
+        usb_device_handle_t device = NULL;
+        uint32_t release_id = usb_drive__release_id(addresses[i]);
+        for (size_t slot = 0; slot < USB_HOST__MAX_DEVICES; ++slot) {
+            const usb_host__device_t *session = &s_host.devices[slot];
+            if (session->address != addresses[i]) continue;
+            device = session->device;
+            if (!session->gone && release_id == 0) release_id = session->release_id;
+            break;
+        }
+        bool temporary = device == NULL;
+        if (temporary && usb_host_device_open(s_host.client, addresses[i], &device) != ESP_OK) continue;
+        const usb_device_desc_t *descriptor = NULL;
+        const usb_config_desc_t *config = NULL;
+        if (usb_host_get_device_descriptor(device, &descriptor) == ESP_OK) {
+            (void)usb_host_get_active_config_descriptor(device, &config);
+            snapshot.devices[snapshot.count++] = (bruce_usb_host_device_t){
+                .kind = usb_host__kind(descriptor, config),
+                .release_id = release_id,
+                .vid = descriptor->idVendor, .pid = descriptor->idProduct, .address = addresses[i],
+            };
+        }
+        if (temporary) (void)usb_host_device_close(s_host.client, device);
+    }
+    portENTER_CRITICAL(&s_inventory_lock);
+    s_inventory = snapshot;
+    s_published = request;
+    portEXIT_CRITICAL(&s_inventory_lock);
+}
+
 static void usb_host__serve(void) {
     const TickType_t wait = pdMS_TO_TICKS(USB_HOST__WAIT_MS);
     TickType_t deadline = xTaskGetTickCount() + wait;
@@ -424,10 +517,17 @@ static void usb_host__serve(void) {
         usb_host__step();
         usb_drive__poll();
 
+        portENTER_CRITICAL(&s_inventory_lock);
+        uint32_t request = s_requested;
+        bool refresh = request != s_published;
+        uint32_t release = s_release;
+        s_release = 0;
+        portEXIT_CRITICAL(&s_inventory_lock);
+        bool ejected = release != 0 && usb_drive__release(release);
         bool removed = false;
         for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) {
             usb_host__device_t *device = &s_host.devices[i];
-            if (device->gone) {
+            if (device->gone || (release != 0 && device->release_id == release)) {
                 usb_host__close(device);
                 removed = true;
             }
@@ -440,25 +540,31 @@ static void usb_host__serve(void) {
             s_host.pending[address] = false;
             usb_host__open(slot, address);
         }
-        if (removed) usb_ethernet__resume_notifications();
-
         bool connected = false;
         bool has_mouse = false;
+        bool serial = false;
         for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) {
             const usb_host__device_t *device = &s_host.devices[i];
             if (device->gone) continue;
             connected |= device->device != NULL;
             has_mouse |= device->mouse;
+            serial |= device->serial;
             if (device->ethernet) usb_ethernet__poll();
         }
+        if (serial) (void)usb_ethernet__pause_notifications();
+        else if (removed || ejected) usb_ethernet__resume_notifications();
         if (has_mouse) pointer__poll();
         s_state = connected ? BRUCE_USB_HOST_CONNECTED : BRUCE_USB_HOST_WAITING;
+        if (refresh || release != 0) usb_host__publish_inventory(request);
 
         bool keep = s_stays_on || connected || usb_serial__holds_host() || usb_drive__holds_host();
         TickType_t now = xTaskGetTickCount();
-        if (!keep && (removed || (int32_t)(now - deadline) >= 0)) {
+        if (keep || removed || ejected) {
+            /* A hub can briefly disappear and enumerate again on insertion. */
+            deadline = now + wait;
+        } else if ((int32_t)(now - deadline) >= 0) {
             if (!usb_host__hub_present()) {
-                if (!removed) usb_host__notify("USB host off", "Nothing usable was plugged in");
+                usb_host__notify("USB host off", "Nothing usable was plugged in");
                 break;
             }
             deadline = now + wait;
@@ -534,12 +640,9 @@ bruce_result_t device__usb_host_start(void) {
     if (err != ESP_OK) {
         usb__console_attach();
         usb_host__power_off(power);
-        ESP_LOGW(TAG, "USB host could not start (%s): %s", step, esp_err_to_name(err));
         char text[BRUCE_NOTIFICATION_TEXT_MAX];
         snprintf(text, sizeof(text), "%s: %s", step, esp_err_to_name(err));
-        (void)notification__post(
-            &(bruce_notification_t){.icon = "usb", .title = "USB host failed", .text = text, .duration_ms = 8000}
-        );
+        usb_host__notify("USB host failed", text);
         return err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : err == ESP_ERR_INVALID_STATE ? BRUCE_ERR_INVALID_STATE : BRUCE_ERR_IO;
     }
     s_stop = false;
@@ -565,6 +668,16 @@ bruce_result_t device__usb_host_stop(void) {
 bruce_usb_host_state_t device__usb_host_state(void) { return s_state; }
 
 #else
+
+bruce_result_t usb__host_devices(bruce_usb_host_devices_t *out) {
+    (void)out;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+bruce_result_t usb__host_release(uint32_t release_id) {
+    (void)release_id;
+    return BRUCE_ERR_UNSUPPORTED;
+}
 
 bool usb_host__supported(void) { return false; }
 

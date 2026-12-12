@@ -7,6 +7,7 @@
 #include <stdio.h>
 
 #include "core/storage/storage.h"
+#include "core/usb/usb_host_internal.h"
 #include "core_sdk/notification.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -32,6 +33,8 @@ static bool s_installed;
 /* The pendrive in use; one at a time. */
 static msc_host_device_handle_t s_device;
 static msc_host_vfs_handle_t s_vfs;
+static uint8_t s_address;
+static uint32_t s_release_id;
 
 static void usb_drive__lock(void) {
     if (s_lock == NULL) s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage);
@@ -57,6 +60,7 @@ static void usb_drive__event(const msc_host_event_t *event, void *arg) {
  * through the filesystem when it goes. */
 static void usb_drive__release_locked(void) {
     if (s_device == NULL) return;
+    s_release_id = 0;
     if (s_vfs != NULL) {
         storage__usb_detached();
         (void)msc_host_vfs_unregister(s_vfs);
@@ -76,7 +80,6 @@ static void usb_drive__mount_locked(uint8_t address) {
     esp_err_t err = msc_host_install_device(address, &s_device);
     if (err != ESP_OK) {
         s_device = NULL;
-        ESP_LOGW(TAG, "could not open the drive at %u: %s", address, esp_err_to_name(err));
         char text[BRUCE_NOTIFICATION_TEXT_MAX];
         snprintf(text, sizeof(text), "Could not open it: %s", esp_err_to_name(err));
         usb_drive__notify("USB drive", text);
@@ -99,11 +102,12 @@ static void usb_drive__mount_locked(uint8_t address) {
         storage__usb_unmounted();
         (void)msc_host_uninstall_device(s_device);
         s_device = NULL;
-        ESP_LOGW(TAG, "could not mount the drive: %s", esp_err_to_name(err));
-        usb_drive__notify("USB drive", "No FAT filesystem on it");
+        usb_drive__notify("USB drive mount failed", esp_err_to_name(err));
         return;
     }
     storage__usb_attached(capacity);
+    s_address = address;
+    s_release_id = usb_host__new_release_id();
     ESP_LOGI(TAG, "mounted %04x:%04x at %s (%llu bytes)", info.idVendor, info.idProduct,
              STORAGE__USB_MOUNT_PATH, (unsigned long long)capacity);
     char text[48];
@@ -161,15 +165,27 @@ void usb_drive__host_stopping(void) {
     usb_drive__unlock();
 }
 
-bruce_result_t usb_drive__eject(void) {
+uint32_t usb_drive__release_id(uint8_t address) {
     usb_drive__lock();
-    bool mounted = s_vfs != NULL;
-    usb_drive__release_locked();
+    uint32_t id = s_address == address ? s_release_id : 0;
     usb_drive__unlock();
-    if (!mounted) return BRUCE_ERR_NOT_FOUND;
-    ESP_LOGI(TAG, "drive ejected");
-    usb_drive__notify("USB drive", "Safe to unplug");
-    return BRUCE_OK;
+    return id;
+}
+
+static bool usb_drive__eject_matching(uint32_t id) {
+    usb_drive__lock();
+    bool matches = id == 0 || s_release_id == id;
+    bool mounted = matches && s_vfs != NULL;
+    if (matches) usb_drive__release_locked();
+    usb_drive__unlock();
+    if (mounted) usb_drive__notify("USB drive", "Safe to unplug");
+    return mounted;
+}
+
+bool usb_drive__release(uint32_t id) { return usb_drive__eject_matching(id); }
+
+bruce_result_t usb_drive__eject(void) {
+    return usb_drive__eject_matching(0) ? BRUCE_OK : BRUCE_ERR_NOT_FOUND;
 }
 
 #else

@@ -2,12 +2,14 @@
 
 #include "core/storage/storage.h"
 
+#include "core_sdk/compress.h"
 #include "core_sdk/icon.h"
 #include "core_sdk/storage.h"
 
 #include "embedded_resources.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -43,8 +45,6 @@
 
 #define FILETYPE_HEADER_SAMPLE_SIZE 256
 
-static const char *FILETYPE_DEFAULT_CONFIG_JSON = json_extensions_json;
-
 static cJSON *s_config;
 static bool s_config_loaded;
 
@@ -62,13 +62,25 @@ static void filetype__load_config(void) {
         s_config = NULL;
     }
 
-    s_config = cJSON_Parse(FILETYPE_DEFAULT_CONFIG_JSON);
+    text = malloc(json_extensions_json_gz_decoded_size + 1);
+    if (text == NULL) {
+        s_config_loaded = false;
+        return;
+    }
+    if (decompress__compute(BRUCE_COMPRESS_FORMAT_GZIP, json_extensions_json_gz, json_extensions_json_gz_size, text,
+                            json_extensions_json_gz_decoded_size + 1, &size) != BRUCE_OK ||
+        size != json_extensions_json_gz_decoded_size) {
+        free(text);
+        s_config_loaded = false;
+        return;
+    }
+    text[size] = '\0';
+    s_config = cJSON_ParseWithLength(text, size + 1);
     if (s_config != NULL) {
         (void)storage__mkdir_internal("/config");
-        (void)storage__write_file_atomic(
-            "/config/extensions.conf", FILETYPE_DEFAULT_CONFIG_JSON, strlen(FILETYPE_DEFAULT_CONFIG_JSON)
-        );
+        (void)storage__write_file_atomic("/config/extensions.conf", text, size);
     }
+    free(text);
 }
 
 static bool filetype__string_field(const cJSON *entry, const char *name, char *out, size_t out_size) {

@@ -17,6 +17,11 @@ bool usb_host__control(usb_device_handle_t device, uint8_t request_type, uint8_t
 /* Serves the stack once (some milliseconds): transfer callbacks run in it. */
 void usb_host__step(void);
 
+/* Host task only. Identifies one attachment so a stale menu cannot release a replacement. */
+uint32_t usb_host__new_release_id(void);
+uint32_t usb_drive__release_id(uint8_t address);
+bool usb_drive__release(uint32_t id);
+
 /* core/usb/usb_ethernet.c: USB Ethernet adapters in CDC-ECM mode, as the
  * interface "USB_ETH" (NETWORK__USB_ETHERNET_KEY). Realtek RTL815x ones
  * (TP-Link UE300 and the like) start in a vendor mode; the enumeration

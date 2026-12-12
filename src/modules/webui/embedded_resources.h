@@ -455,6 +455,7 @@ static const uint8_t web_interface_index_html_gz[] = {
     0xf7, 0x90, 0x66, 0x00, 0x00,
 };
 static const size_t web_interface_index_html_gz_size = sizeof(web_interface_index_html_gz);
+enum { web_interface_index_html_gz_decoded_size = 26256 };
 
 /* web_interface/login.html (gzip) */
 static const uint8_t web_interface_login_html_gz[] = {
@@ -517,6 +518,7 @@ static const uint8_t web_interface_login_html_gz[] = {
     0x00, 0x00,
 };
 static const size_t web_interface_login_html_gz_size = sizeof(web_interface_login_html_gz);
+enum { web_interface_login_html_gz_decoded_size = 1718 };
 
 /* web_interface/index.css (gzip) */
 static const uint8_t web_interface_index_css_gz[] = {
@@ -735,6 +737,7 @@ static const uint8_t web_interface_index_css_gz[] = {
     0x00,
 };
 static const size_t web_interface_index_css_gz_size = sizeof(web_interface_index_css_gz);
+enum { web_interface_index_css_gz_decoded_size = 12166 };
 
 /* web_interface/index.js (gzip) */
 static const uint8_t web_interface_index_js_gz[] = {
@@ -2280,3 +2283,4 @@ static const uint8_t web_interface_index_js_gz[] = {
     0x01, 0x00,
 };
 static const size_t web_interface_index_js_gz_size = sizeof(web_interface_index_js_gz);
+enum { web_interface_index_js_gz_decoded_size = 70659 };

@@ -32,7 +32,7 @@ RESOURCES = [
     ("web_interface/index.css", "src/modules/webui/embedded_resources.h", True),
     ("web_interface/index.js", "src/modules/webui/embedded_resources.h", True),
     ("json/launcher.json", "src/modules/bruce_launcher/embedded_resources.h", False),
-    ("json/extensions.json", "src/core/filetype/embedded_resources.h", False),
+    ("json/extensions.json", "src/core/filetype/embedded_resources.h", True),
     ("json/filemanager.json", "src/modules/filemanager/embedded_resources.h", False),
 ]
 
@@ -78,9 +78,11 @@ def generate_header(entries: list[tuple[str, str, bool]], resources_dir: Path) -
         lines.append(f"/* {source}{' (gzip)' if gzip_it else ''} */")
         if gzip_it:
             gz_name = f"{name}_gz"
-            data = gzip_bytes(path.read_bytes())
+            source_data = path.read_bytes()
+            data = gzip_bytes(source_data)
             lines.extend(format_array(gz_name, data))
             lines.append(f"static const size_t {gz_name}_size = sizeof({gz_name});")
+            lines.append(f"enum {{ {gz_name}_decoded_size = {len(source_data)} }};")
         else:
             # NUL-terminated `char` (not uint8_t) so the array decays to a
             # plain `const char *` C string (strlen(), cJSON_Parse(), ...)

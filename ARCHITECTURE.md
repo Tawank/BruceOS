@@ -1260,6 +1260,15 @@ the SY6970 leaves its boost only above 6 V, so it would push 5 V against them.
   its interrupt endpoint. Reports go through `core/hid/hid_keyboard.c`, the
   same translation Bluetooth keyboards use (each keyboard with its own keys
   down), into `input__inject()`.
+  The device connection banner shows a snapshot of the controller's allocated
+  and total host channels from `hal/hal_usb.c`.
+- **Config > USB > USB Host devices** lists enumerated devices, including
+  hubs, with their USB addresses, vendor/product IDs and the controller's
+  channel usage. The ESP32-S3 has eight hardware channels. Each device uses
+  a control channel, and each claimed non-control endpoint uses another.
+  Release device gives up the interfaces Core claimed for HID input or
+  Ethernet or safely ejects a mounted USB drive. The device remains enumerated
+  until unplugged. Replug it to use it again.
 - **Mouse** (`core/pointer/pointer.c`): a mouse is a finger. The left button
   is a touch where the pointer is (press, drag, release), so every app that
   takes touch takes the mouse with no change; right is Back, middle Select,
@@ -1284,14 +1293,16 @@ the SY6970 leaves its boost only above 6 V, so it would push 5 V against them.
   stack, so transport-neutral apps such as HTTP clients can use it with
   Wi-Fi off. Ethernet has higher default route priority than Wi-Fi station.
   When USB host channels run out, input devices can use the Ethernet
-  adapter's optional link-notification channel. Ethernet traffic continues.
+  adapter's optional link-notification channel. An enumerated serial adapter
+  also reserves that channel until it is removed. Ethernet traffic continues.
   Cable changes may go unreported while notifications are paused. Adapter removal
   always brings the Ethernet route down. Known RTL815x
   adapters can select a secondary USB configuration for ECM when
   `CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK` is enabled. Adapters whose
   ECM configuration is discovered after enumeration need to be replugged.
-- **End:** the device unplugged, none within 15 s, or
-  `device__usb_host_stop()`. The task frees the host library, gives the pins
+- **End:** 15 seconds without a usable device or hub, or an explicit
+  `device__usb_host_stop()`. The idle window also lets a hub re-enumerate
+  after a brief disconnect. The task frees the host library, gives the pins
   back to the console (`usb_new_phy()` with `USB_PHY_CTRL_SERIAL_JTAG`; the
   library's uninstall doesn't) and turns the boost off. Nothing checks for a
   device otherwise, so the battery only powers the port when asked.

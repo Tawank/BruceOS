@@ -2082,6 +2082,8 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(usb__host_by_default),
     ESP_ELFSYM_EXPORT(usb__set_boot_mode),
     ESP_ELFSYM_EXPORT(usb__connected),
+    ESP_ELFSYM_EXPORT(usb__host_devices),
+    ESP_ELFSYM_EXPORT(usb__host_release),
     /* USB serial adapters in Host mode (core_sdk/usb_serial.h) */
     ESP_ELFSYM_EXPORT(usb_serial__supported),
     ESP_ELFSYM_EXPORT(usb_serial__open),
