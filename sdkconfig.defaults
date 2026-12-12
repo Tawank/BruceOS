@@ -48,6 +48,12 @@ CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="certs/extra_roots.pem"
 CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
 # CONFIG_MBEDTLS_SSL_TLS1_3_KEXM_PSK is not set
 # CONFIG_MBEDTLS_SSL_TLS1_3_KEXM_PSK_EPHEMERAL is not set
+# Bruce only connects out (HTTPS, Wi-Fi enterprise): no TLS server code
+# (about 9 KB), and no RSA signing with keys in the digital-signature
+# peripheral, for client certificates nothing here sets up (about 3 KB).
+CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y
+# CONFIG_ESP_TLS_USE_DS_PERIPHERAL is not set
+# CONFIG_MBEDTLS_HARDWARE_RSA_DS_PERIPHERAL is not set
 
 # LVGL itself is configured by src/core_sdk/lvgl/lv_conf.h; these only stop
 # its component from compiling examples and demos.
