@@ -232,9 +232,9 @@ bruce_result_t display__set_text_size(float size) {
 
 int display__ui_scale(void) { return fakes.ui_scale; }
 
-bruce_result_t motion__read(bruce_motion_t *out) {
-    *out = (bruce_motion_t){0};
-    return BRUCE_ERR_UNSUPPORTED;
+bruce_result_t motion__read_orientation(bruce_orientation_t *out) {
+    *out = fakes.orientation;
+    return BRUCE_OK;
 }
 
 bruce_result_t display__get_font_metrics(int16_t *out_char_width, int16_t *out_char_height) {

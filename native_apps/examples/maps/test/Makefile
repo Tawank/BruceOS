@@ -10,7 +10,7 @@ TESTS = test_main.c fakes.c test_geo.c test_map_view.c test_tiles.c test_setting
 test: maps_test
 	./maps_test
 
-maps_test: $(TESTS) $(APP) fakes.h test.h route_fixture.h
+maps_test: $(TESTS) $(APP) ../main/maps.c fakes.h test.h route_fixture.h
 	$(CC) $(CFLAGS) -o $@ $(TESTS) $(APP) $(LDLIBS)
 
 clean:

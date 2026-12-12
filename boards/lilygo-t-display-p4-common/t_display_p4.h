@@ -4,7 +4,7 @@
  *
  * Wiring from LilyGO's lilygo_device_driver (src/device/t_display_p4/v1/
  * config.h) and the V1.0 schematics; bring-up order from its driver.cpp.
- * Not yet in the HAL: PCF8563 RTC, ICM20948 IMU, AW86224 haptics,
+ * Not yet in the HAL: PCF8563 RTC, AW86224 haptics,
  * SGM38121 camera supply, IP101 Ethernet and the keyboard expansion. */
 
 #pragma once
@@ -13,6 +13,7 @@
 #include "hal/drivers/coprocessor/hosted.h"
 #include "hal/drivers/display/mipi_dsi.h"
 #include "hal/drivers/gpio/xl9555.h"
+#include "hal/drivers/imu/icm20948.h"
 #include "hal/drivers/power/esp_ldo.h"
 #include "hal/drivers/rf/sx1262.h"
 #include "hal/hal.h"
@@ -70,6 +71,7 @@ HAL_DEVICE(battery, .driver = &bq27220_driver, .bus = &i2c0, .address = 0x55);
 
 /* No driver: core/audio sets the ES8311 up on this bus. */
 HAL_DEVICE(codec, .bus = &i2c1, .address = 0x18);
+HAL_DEVICE(imu, .driver = &icm20948_driver, .bus = &i2c1, .address = 0x68);
 
 /* LoRa (CS 24) and the keyboard expansion's radios. */
 static const hal_spi_master_config_t spi2_config = {
@@ -119,4 +121,4 @@ HAL_DEVICE(usb_host);
 
 #define T_DISPLAY_P4_DEVICES                                                                      \
     &dphy_power, &io_power, &spi2_quiet, &i2c0, &i2c1, &xl9535, &battery, &codec, &spi2, &spi3, &sd_power, &sd, &lora,     \
-        &coprocessor, &usb_host
+        &coprocessor, &usb_host, &imu

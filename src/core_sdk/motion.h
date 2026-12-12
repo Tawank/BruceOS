@@ -34,3 +34,14 @@ bool motion__is_available(void);
  * @permission gps
  */
 bruce_result_t motion__read(bruce_motion_t *out);
+
+typedef struct {
+    bruce_motion_t motion;
+    bool has_compass;    /**< This session can supply magnetic heading. */
+    bool heading_valid; /**< A fresh magnetic heading is available. */
+    float heading_deg;  /**< Clockwise from magnetic north, in degrees. */
+} bruce_orientation_t;
+
+/** Reads relative yaw and, on boards with a compass, magnetic heading.
+ * Shares the motion sensor and gps permission with motion__read(). */
+bruce_result_t motion__read_orientation(bruce_orientation_t *out);

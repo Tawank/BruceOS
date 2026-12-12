@@ -13,8 +13,7 @@
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task;
 static bool s_on;
-static bool s_ready;
-static float s_yaw;
+static hal_imu_reading_t s_reading;
 static uint64_t s_read_at;
 static uint64_t s_failed_at;
 
@@ -35,18 +34,17 @@ static void motion__task(void *context) {
         bool started = hal_device_get(imu) == BRUCE_OK;
         while (started && motion__wanted()) {
             hal_imu_reading_t reading;
-            if (hal_imu_read(imu, &reading) == BRUCE_OK && reading.valid) {
-                portENTER_CRITICAL(&s_mux);
-                s_ready = true;
-                s_yaw = reading.yaw_deg;
-                portEXIT_CRITICAL(&s_mux);
-            }
+            if (hal_imu_read(imu, &reading) != BRUCE_OK) reading = (hal_imu_reading_t){0};
+            portENTER_CRITICAL(&s_mux);
+            s_reading = reading;
+            portEXIT_CRITICAL(&s_mux);
             vTaskDelay(pdMS_TO_TICKS(MOTION__POLL_MS));
         }
         if (started) hal_device_put(imu);
         portENTER_CRITICAL(&s_mux);
         if (!started) s_failed_at = motion__now();
-        s_on = s_ready = false;
+        s_on = false;
+        s_reading = (hal_imu_reading_t){0};
         portEXIT_CRITICAL(&s_mux);
     }
 }
@@ -71,11 +69,11 @@ static bool motion__start_task(const hal_device_t *imu) {
 
 bool motion__is_available(void) { return hal_device_first(HAL_CLASS_IMU) != NULL; }
 
-bruce_result_t motion__read(bruce_motion_t *out) {
+bruce_result_t motion__read_orientation(bruce_orientation_t *out) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_GPS);
     if (permission != BRUCE_OK) return permission;
     if (out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
-    *out = (bruce_motion_t){0};
+    *out = (bruce_orientation_t){0};
     const hal_device_t *imu = hal_device_first(HAL_CLASS_IMU);
     if (imu == NULL) return BRUCE_ERR_UNSUPPORTED;
     if (!motion__start_task(imu)) return BRUCE_ERR_NO_MEMORY;
@@ -84,9 +82,19 @@ bruce_result_t motion__read(bruce_motion_t *out) {
     s_read_at = now;
     bool wake = !s_on && (s_failed_at == 0 || now - s_failed_at >= MOTION__RETRY_MS);
     if (wake) s_on = true;
-    out->ready = s_ready;
-    out->yaw_deg = s_yaw;
+    out->motion.ready = s_reading.valid;
+    out->motion.yaw_deg = s_reading.yaw_deg;
+    out->has_compass = s_reading.has_compass;
+    out->heading_valid = s_reading.heading_valid;
+    out->heading_deg = s_reading.heading_deg;
     portEXIT_CRITICAL(&s_mux);
     if (wake) xTaskNotifyGive(s_task);
     return BRUCE_OK;
+}
+
+bruce_result_t motion__read(bruce_motion_t *out) {
+    bruce_orientation_t orientation = {0};
+    bruce_result_t result = motion__read_orientation(out != NULL ? &orientation : NULL);
+    if (out != NULL) *out = orientation.motion;
+    return result;
 }

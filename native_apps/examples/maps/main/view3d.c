@@ -251,40 +251,44 @@ static bool view3d__project_lat_lon(const view3d_camera_t *cam, double lat, doub
 }
 
 /* A pin standing up from the ground. */
-static void view3d__draw_pin(const view3d_camera_t *cam, double lat, double lon) {
+static void view3d__draw_pin(const view3d_camera_t *cam, double lat, double lon, int scale) {
     float sx, sy;
     if (!view3d__project_lat_lon(cam, lat, lon, &sx, &sy)) return;
     bool epaper = display__is_epaper();
     uint16_t color = epaper ? BRUCE_COLOR_BLACK : VIEW3D_PIN;
-    display__fill_rect((int16_t)sx - 1, (int16_t)sy - 14, 3, 14, color);
-    display__fill_circle((int16_t)sx, (int16_t)sy - 16, 6, color);
-    display__fill_circle((int16_t)sx, (int16_t)sy - 16, 2, BRUCE_COLOR_WHITE);
+    display__fill_rect((int16_t)sx - scale, (int16_t)sy - 14 * scale, 3 * scale, 14 * scale, color);
+    display__fill_circle((int16_t)sx, (int16_t)sy - 16 * scale, 6 * scale, color);
+    display__fill_circle((int16_t)sx, (int16_t)sy - 16 * scale, 2 * scale, BRUCE_COLOR_WHITE);
 }
 
 /* An arrow pointing the way the view faces. */
-static void view3d__draw_me(const view3d_camera_t *cam, double lat, double lon) {
+static void view3d__draw_me(const view3d_camera_t *cam, double lat, double lon, int scale) {
     float sx, sy;
     if (!view3d__project_lat_lon(cam, lat, lon, &sx, &sy)) return;
     bool epaper = display__is_epaper();
     int x = (int)sx, y = (int)sy;
-    display__fill_triangle(x, y - 11, x - 9, y + 8, x + 9, y + 8, BRUCE_COLOR_WHITE);
-    display__fill_triangle(x, y - 8, x - 6, y + 5, x + 6, y + 5, epaper ? BRUCE_COLOR_BLACK : VIEW3D_ME);
+    display__fill_triangle(x, y - 11 * scale, x - 9 * scale, y + 8 * scale, x + 9 * scale, y + 8 * scale,
+                           BRUCE_COLOR_WHITE);
+    display__fill_triangle(x, y - 8 * scale, x - 6 * scale, y + 5 * scale, x + 6 * scale, y + 5 * scale,
+                           epaper ? BRUCE_COLOR_BLACK : VIEW3D_ME);
 }
 
-static void view3d__draw_crosshair(const view3d_camera_t *cam) {
+static void view3d__draw_crosshair(const view3d_camera_t *cam, int scale) {
     int x = cam->width / 2, y = (int)cam->marker_y;
     uint16_t color = display__is_epaper() ? BRUCE_COLOR_BLACK : 0x2104;
-    display__fill_rect(x - 6, y, 13, 1, color);
-    display__fill_rect(x, y - 6, 1, 13, color);
+    int arm = 6 * scale;
+    display__fill_rect(x - arm, y, 2 * arm + 1, 1, color);
+    display__fill_rect(x, y - arm, 1, 2 * arm + 1, color);
 }
 
 void view3d__draw(const view3d_t *view3d, const map_view_t *view, tiles_t *tiles, const hud_state_t *hud, int width,
                   int height) {
     view3d_camera_t cam = view3d__camera(view3d, view, width, height);
+    int scale = hud__scale_for_viewport(width, height);
     view3d__draw_sky(&cam);
     view3d__draw_ground(&cam, tiles);
     if (hud->route != NULL) view3d__draw_route(&cam, hud->route);
-    if (hud->pin) view3d__draw_pin(&cam, hud->pin_lat, hud->pin_lon);
-    if (!hud->following) view3d__draw_crosshair(&cam);
-    if (hud->me) view3d__draw_me(&cam, hud->me_lat, hud->me_lon);
+    if (hud->pin) view3d__draw_pin(&cam, hud->pin_lat, hud->pin_lon, scale);
+    if (!hud->following) view3d__draw_crosshair(&cam, scale);
+    if (hud->me) view3d__draw_me(&cam, hud->me_lat, hud->me_lon, scale);
 }

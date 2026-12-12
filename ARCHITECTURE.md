@@ -496,9 +496,15 @@ vector, accel and gyro without a magnetometer). Yaw is relative and drifts
 slowly, so apps use its changes. The first call starts a Core task that
 takes the IMU with `hal_device_get()` (on the BHI260AP the first time after
 boot uploads its firmware, a few seconds, during which `ready` is false)
-and reads its FIFO at 25 Hz; 5 seconds without a call it puts the device
-back, which turns the sensor off but leaves the firmware loaded. Maps turns
-its 3D view with it.
+and polls the driver at 25 Hz. After five seconds without a call it puts the
+device back, which turns the sensor off and keeps any uploaded firmware loaded.
+The T-Display P4 V1.0 TFT and AMOLED boards use the ICM-20948 on their second
+I²C bus. Its gyro supplies relative yaw, and the accelerometer and AK09916
+magnetometer supply a tilt-compensated magnetic heading. Apps can read both
+through `motion__read_orientation()` with the same `gps` permission. Maps
+uses magnetic heading when available and gives GPS course priority while
+moving on compass-equipped devices. On IMUs without a compass it uses
+relative yaw, with GPS course still updating the direction of travel.
 
 ### Vibration
 

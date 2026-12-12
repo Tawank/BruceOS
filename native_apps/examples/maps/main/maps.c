@@ -57,9 +57,12 @@ typedef struct {
     uint64_t gps_at;
     uint64_t gps_started_at;
     uint64_t motion_at;
+    bool gps_course;
+    bool motion_compass;
     bool motion_have;  /* motion_yaw holds the last reading. */
     float motion_yaw;  /* Counterclockwise. */
     float motion_turn; /* Turned since the view last followed. */
+    float compass_offset; /* Manual turn relative to the compass. */
     char gps_text[40];
     /* What the running search is for. */
     enum { MAPS_FIND_PLACE, MAPS_FIND_DESTINATION, MAPS_FIND_START } finding;
@@ -671,8 +674,9 @@ static void maps__poll_gps(maps_t *app) {
     app->hud.me_lat = fix.latitude;
     app->hud.me_lon = fix.longitude;
     app->hud.speed_kmh = speed;
-    /* The 3D view faces the way of travel; standing still keeps the last heading. */
-    if (fix.speed_kmh >= 3.0f && view3d__set_heading(&app->view3d, fix.course_deg) && app->view3d.on) {
+    /* GPS course takes priority when the receiver is moving. */
+    app->gps_course = fix.speed_kmh >= 3.0f && isfinite(fix.course_deg);
+    if (app->gps_course && view3d__set_heading(&app->view3d, fix.course_deg) && app->view3d.on) {
         app->dirty = true;
     }
     if (app->locate_pending) maps__locate(app);
@@ -680,22 +684,31 @@ static void maps__poll_gps(maps_t *app) {
     maps__navigate(app, now);
 }
 
-/* The 3D view turns with the device, GPS or not; moving with GPS still sets it to the way of travel. */
+/* Use magnetic heading while stationary, with relative gyro yaw as a fallback. */
 static void maps__poll_motion(maps_t *app) {
     uint64_t now = runtime__now();
     if (!app->view3d.on) {
         app->motion_have = false;
+        app->motion_compass = false;
+        app->motion_turn = 0;
         return;
     }
     if (now < app->motion_at) return;
     app->motion_at = now + MAPS_MOTION_POLL_MS;
-    bruce_motion_t motion;
-    if (motion__read(&motion) != BRUCE_OK || !motion.ready) {
+    bruce_orientation_t orientation;
+    if (motion__read_orientation(&orientation) != BRUCE_OK || !orientation.motion.ready) {
         app->motion_have = false;
+        app->motion_compass = false;
+        app->motion_turn = 0;
         return;
     }
-    if (app->motion_have) {
-        float change = fmodf(motion.yaw_deg - app->motion_yaw + 540.0f, 360.0f) - 180.0f;
+    bool use_course = orientation.has_compass && app->gps && app->hud.me && app->gps_course;
+    if (use_course || orientation.heading_valid) {
+        app->motion_turn = 0;
+        if (use_course) app->compass_offset = 0;
+        else if (view3d__set_heading(&app->view3d, orientation.heading_deg + app->compass_offset)) app->dirty = true;
+    } else if (app->motion_have) {
+        float change = fmodf(orientation.motion.yaw_deg - app->motion_yaw + 540.0f, 360.0f) - 180.0f;
         /* Yaw turns counterclockwise, the heading clockwise. */
         app->motion_turn -= change;
         if (fabsf(app->motion_turn) >= MAPS_MOTION_STEP_DEG) {
@@ -704,7 +717,8 @@ static void maps__poll_motion(maps_t *app) {
             app->dirty = true;
         }
     }
-    app->motion_yaw = motion.yaw_deg;
+    app->motion_compass = orientation.heading_valid && !use_course;
+    app->motion_yaw = orientation.motion.yaw_deg;
     app->motion_have = true;
 }
 
@@ -728,6 +742,7 @@ static void maps__toggle_3d(maps_t *app) {
 /* Moving with GPS turns it back to the way of travel. */
 static void maps__turn(maps_t *app, float degrees) {
     if (!app->view3d.on) return;
+    if (app->motion_compass) app->compass_offset = fmodf(app->compass_offset + degrees, 360.0f);
     view3d__turn(&app->view3d, degrees);
     app->dirty = true;
 }

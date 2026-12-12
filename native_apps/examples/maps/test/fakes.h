@@ -10,6 +10,7 @@
 #include "core_sdk/http.h"
 #include "core_sdk/image.h"
 #include "core_sdk/input.h"
+#include "core_sdk/motion.h"
 #include "core_sdk/result.h"
 
 #define FAKE_DRAWS_MAX 2048
@@ -80,6 +81,7 @@ typedef struct {
     bool has_touch;
     bool epaper;
     bool gps;
+    bruce_orientation_t orientation;
     bruce_result_t gps_result;
     bruce_gps_fix_t gps_fix;
     int gps_reads;

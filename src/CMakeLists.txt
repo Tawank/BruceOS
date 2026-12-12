@@ -246,6 +246,7 @@ idf_component_register(SRCS
                     "hal/drivers/gpio/xl9555.c"
                     "hal/drivers/haptic/drv2605.c"
                     "hal/drivers/imu/bhi260ap.c"
+                    "hal/drivers/imu/icm20948.c"
                     "hal/drivers/keypad/tca8418.c"
                     "hal/drivers/led/pwm_led.c"
                     "hal/drivers/led/ws2812.c"

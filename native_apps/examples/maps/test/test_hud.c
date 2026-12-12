@@ -301,8 +301,24 @@ static void ui_scale_sizes_labels_and_keeps_touch_targets_separate(void) {
     hud_rect_t in = hud__button_rect(HUD_BUTTON_ZOOM_IN, 240, 135);
     hud_rect_t menu = hud__button_rect(HUD_BUTTON_MENU, 240, 135);
     CHECK(menu.x >= 0 && menu.x + menu.w <= in.x);
-    CHECK(plus != NULL && plus->y >= in.y && plus->y + plus->h <= in.y + in.h);
+    CHECK(plus != NULL && plus->w > 20 && plus->y >= in.y && plus->y + plus->h <= in.y + in.h);
     CHECK(in.y + in.h <= 135);
+}
+
+static void ui_scale_enlarges_controls_and_markers(void) {
+    fakes.ui_scale = 3;
+    hud_state_t state = {.zoom_buttons = true, .locate_button = true, .turn_buttons = true, .pin = true};
+    draw(0, 0, 15, state, 800, 480);
+    const fake_draw_t *zoom = fakes__find_icon("plus");
+    const fake_draw_t *locate = fakes__find_icon("crosshairs");
+    const fake_draw_t *turn = fakes__find_icon("arrow-left-bold");
+    const fake_draw_t *pin = fakes__find_icon("map-marker");
+    const fake_draw_t *search = fakes__find_icon("magnify");
+    CHECK(zoom != NULL && zoom->w == 60);
+    CHECK(locate != NULL && locate->w == 60);
+    CHECK(turn != NULL && turn->w == 60);
+    CHECK(pin != NULL && pin->w == 72);
+    CHECK(search != NULL && search->w == 36);
 }
 
 static void ui_scale_is_limited_by_the_viewport(void) {
@@ -319,6 +335,7 @@ static void ui_scale_is_limited_by_the_viewport(void) {
 
 SUITE(hud_tests,
       TEST(ui_scale_sizes_labels_and_keeps_touch_targets_separate),
+      TEST(ui_scale_enlarges_controls_and_markers),
       TEST(ui_scale_is_limited_by_the_viewport),
       TEST(epaper_panels_are_black),
       TEST(shows_centre_coordinates),

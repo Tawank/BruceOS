@@ -943,7 +943,63 @@ static void tapping_search_box_opens_search(void) {
     stop();
 }
 
+static void compass_orients_the_view_and_preserves_a_manual_turn(void) {
+    start();
+    app.view3d.on = true;
+    fakes.orientation = (bruce_orientation_t){
+        .motion.ready = true, .has_compass = true, .heading_valid = true, .heading_deg = 90,
+    };
+    maps__poll_motion(&app);
+    CHECK_EQ(app.view3d.heading_deg, 90);
+    maps__turn(&app, 15);
+    fakes.now_ms += MAPS_MOTION_POLL_MS;
+    fakes.orientation.heading_deg = 120;
+    maps__poll_motion(&app);
+    CHECK_EQ(app.view3d.heading_deg, 135);
+    fakes.orientation.heading_valid = false;
+    fakes.orientation.motion.yaw_deg = 10;
+    fakes.now_ms += MAPS_MOTION_POLL_MS;
+    maps__poll_motion(&app);
+    CHECK_EQ(app.view3d.heading_deg, 125);
+    stop();
+}
+
+static void moving_gps_course_overrides_the_compass(void) {
+    start();
+    app.view3d.on = app.gps = true;
+    fakes.gps_fix = (bruce_gps_fix_t){.fix = true, .speed_kmh = 10, .course_deg = 180};
+    fakes.orientation = (bruce_orientation_t){
+        .motion.ready = true, .has_compass = true, .heading_valid = true, .heading_deg = 90,
+    };
+    maps__poll_gps(&app);
+    maps__poll_motion(&app);
+    CHECK_EQ(app.view3d.heading_deg, 180);
+    fakes.gps_fix.speed_kmh = 0;
+    fakes.now_ms += MAPS_GPS_POLL_MS + MAPS_MOTION_POLL_MS;
+    maps__poll_gps(&app);
+    maps__poll_motion(&app);
+    CHECK_EQ(app.view3d.heading_deg, 90);
+    stop();
+}
+
+static void relative_yaw_still_turns_the_view_between_gps_fixes(void) {
+    start();
+    app.view3d.on = app.gps = true;
+    fakes.gps_fix = (bruce_gps_fix_t){.fix = true, .speed_kmh = 10, .course_deg = 180};
+    fakes.orientation.motion.ready = true;
+    maps__poll_gps(&app);
+    maps__poll_motion(&app);
+    fakes.orientation.motion.yaw_deg = 10;
+    fakes.now_ms += MAPS_MOTION_POLL_MS;
+    maps__poll_motion(&app);
+    CHECK_EQ(app.view3d.heading_deg, 170);
+    stop();
+}
+
 SUITE(maps_tests,
+      TEST(compass_orients_the_view_and_preserves_a_manual_turn),
+      TEST(moving_gps_course_overrides_the_compass),
+      TEST(relative_yaw_still_turns_the_view_between_gps_fixes),
       TEST(arrows_pan_a_quarter_screen),
       TEST(mouse_wheel_zooms),
       TEST(releases_are_ignored),

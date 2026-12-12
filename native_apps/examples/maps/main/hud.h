@@ -57,6 +57,7 @@ typedef struct {
 } hud_state_t;
 
 const char *hud__nav_icon(hud_nav_mode_t mode);
+int hud__scale_for_viewport(int width, int height);
 void hud__layout(int width, int height);
 hud_rect_t hud__button_rect(hud_button_t button, int width, int height);
 hud_rect_t hud__search_rect(const map_view_t *view, const hud_state_t *state, int width);

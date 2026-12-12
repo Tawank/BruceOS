@@ -2485,6 +2485,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(gps__read),
     ESP_ELFSYM_EXPORT(motion__is_available),
     ESP_ELFSYM_EXPORT(motion__read),
+    ESP_ELFSYM_EXPORT(motion__read_orientation),
     ESP_ELFSYM_EXPORT(haptic__is_available),
     ESP_ELFSYM_EXPORT(haptic__play),
 

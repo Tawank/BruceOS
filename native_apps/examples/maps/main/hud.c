@@ -19,6 +19,8 @@
 #define HUD_CROSS 6
 #define HUD_BUTTON_SIZE 28
 #define HUD_BUTTON_ICON 20
+#define HUD_BUTTON_GAP 4
+#define HUD_BUTTON_COUNT 6
 #define HUD_PIN_SIZE 24
 #define HUD_ME 0x1C9F
 #define HUD_ME_RADIUS 5
@@ -36,17 +38,49 @@ static int s_char_w = 6;
 static int s_char_h = 8;
 static int s_emphasis_h = 16;
 static bool s_compact_controls;
+static int s_button_size = HUD_BUTTON_SIZE;
+
+int hud__scale_for_viewport(int width, int height) {
+    int scale = display__ui_scale();
+    /* Leave room for the search and zoom labels and the navigation HUD. */
+    while (scale > 1 && (width < 100 * scale || height < 64 * scale)) --scale;
+    return scale;
+}
+
+static int hud__icon_size(void) { return s_char_h + 4 * s_scale; }
+
+static int hud__pill_height(void) {
+    int text_height = s_char_h + 2 * HUD_PAD;
+    int icon_height = hud__icon_size() + HUD_PAD;
+    return text_height > icon_height ? text_height : icon_height;
+}
+
+static int hud__top_clearance(void) { return HUD_MARGIN + hud__pill_height() + HUD_GAP; }
 
 void hud__layout(int width, int height) {
-    s_scale = display__ui_scale();
-    /* Leave room for the search and zoom labels and the navigation HUD. */
-    while (s_scale > 1 && (width < 100 * s_scale || height < 64 * s_scale)) --s_scale;
+    s_scale = hud__scale_for_viewport(width, height);
     int16_t char_w = 6, char_h = 8;
     display__get_font_metrics(&char_w, &char_h);
-    s_compact_controls = s_scale > 1 && height < 80 * s_scale && width >= 2 * HUD_MARGIN + 6 * (HUD_BUTTON_SIZE + 4);
     s_char_w = char_w * s_scale;
     s_char_h = char_h * s_scale;
     s_emphasis_h = char_h * (s_scale + 1);
+    s_button_size = HUD_BUTTON_SIZE;
+    s_compact_controls = false;
+    if (s_scale == 1) return;
+
+    /* Pick the arrangement that leaves room for larger non-overlapping targets. */
+    int desired = HUD_BUTTON_SIZE * s_scale;
+    int available_w = width - 2 * HUD_MARGIN;
+    int available_h = height - hud__top_clearance() - HUD_MARGIN - s_char_h - HUD_GAP;
+    int side_size = (available_h - 2 * HUD_BUTTON_GAP) / 3;
+    int side_width_limit = (available_w - 2 * HUD_BUTTON_GAP) / 3;
+    if (side_size > side_width_limit) side_size = side_width_limit;
+    int row_size = (available_w - (HUD_BUTTON_COUNT - 1) * HUD_BUTTON_GAP) / HUD_BUTTON_COUNT;
+    if (row_size > available_h - HUD_BUTTON_GAP) row_size = available_h - HUD_BUTTON_GAP;
+    s_compact_controls = row_size > side_size && side_size < desired;
+    int limit = s_compact_controls ? row_size : side_size;
+    s_button_size = desired < limit ? desired : limit;
+    if (s_button_size < HUD_BUTTON_SIZE) s_button_size = HUD_BUTTON_SIZE;
 }
 
 const char *hud__nav_icon(hud_nav_mode_t mode) {
@@ -60,10 +94,6 @@ static int hud__text_width(const char *text) {
     for (const unsigned char *c = (const unsigned char *)text; *c != '\0'; ++c) chars += (*c & 0xC0) != 0x80;
     return chars * s_char_w;
 }
-
-static int hud__pill_height(void) { return s_char_h + 2 * HUD_PAD; }
-
-static int hud__icon_size(void) { return s_char_h + 4; }
 
 static void hud__fit(const char *text, size_t len, int max_width, char *out, size_t capacity);
 
@@ -88,7 +118,7 @@ static void hud__pill(const char *text, const char *icon, int x, int y, bruce_di
         text_x += hud__icon_size() + HUD_GAP;
     }
     display__set_text_color(color);
-    display__draw_string(text, text_x, y + HUD_PAD);
+    display__draw_string(text, text_x, y + (h - s_char_h) / 2);
 }
 
 static int hud__row_y(int row) { return HUD_MARGIN + row * (hud__pill_height() + 2); }
@@ -99,24 +129,26 @@ static void hud__format_degrees(char *out, size_t capacity, double value) {
 }
 
 static void hud__draw_crosshair(int cx, int cy) {
-    display__fill_rect(cx - HUD_CROSS - 1, cy - 1, 2 * HUD_CROSS + 3, 3, BRUCE_COLOR_WHITE);
-    display__fill_rect(cx - 1, cy - HUD_CROSS - 1, 3, 2 * HUD_CROSS + 3, BRUCE_COLOR_WHITE);
-    display__fill_rect(cx - HUD_CROSS, cy, 2 * HUD_CROSS + 1, 1, s_ink);
-    display__fill_rect(cx, cy - HUD_CROSS, 1, 2 * HUD_CROSS + 1, s_ink);
-    display__fill_circle(cx, cy, 2, HUD_ACCENT);
+    int arm = HUD_CROSS * s_scale;
+    display__fill_rect(cx - arm - 1, cy - 1, 2 * arm + 3, 3, BRUCE_COLOR_WHITE);
+    display__fill_rect(cx - 1, cy - arm - 1, 3, 2 * arm + 3, BRUCE_COLOR_WHITE);
+    display__fill_rect(cx - arm, cy, 2 * arm + 1, 1, s_ink);
+    display__fill_rect(cx, cy - arm, 1, 2 * arm + 1, s_ink);
+    display__fill_circle(cx, cy, 2 * s_scale, HUD_ACCENT);
 }
 
 /* The marker's tip touches the place; a dark halo keeps it visible on any map colour. */
 static void hud__draw_pin(const map_view_t *view, double lat, double lon, int width, int height) {
     geo_point_t point = geo__from_lat_lon(lat, lon, view->zoom);
-    int x = point.x - view->center.x + width / 2 - HUD_PIN_SIZE / 2;
-    int y = point.y - view->center.y + height / 2 - HUD_PIN_SIZE + 2;
-    if (x < -HUD_PIN_SIZE || x > width || y < -HUD_PIN_SIZE || y > height) return;
+    int size = HUD_PIN_SIZE * s_scale;
+    int x = point.x - view->center.x + width / 2 - size / 2;
+    int y = point.y - view->center.y + height / 2 - size + 2 * s_scale;
+    if (x < -size || x > width || y < -size || y > height) return;
     static const int8_t halo[][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
     for (size_t i = 0; i < sizeof(halo) / sizeof(halo[0]); ++i) {
-        hud__icon("map-marker", x + halo[i][0], y + halo[i][1], HUD_PIN_SIZE, s_ink);
+        hud__icon("map-marker", x + halo[i][0] * s_scale, y + halo[i][1] * s_scale, size, s_ink);
     }
-    hud__icon("map-marker", x, y, HUD_PIN_SIZE, HUD_ACCENT);
+    hud__icon("map-marker", x, y, size, HUD_ACCENT);
 }
 
 /* A blue dot in a white ring, outlined so it shows on any map colour. */
@@ -124,11 +156,11 @@ static void hud__draw_me(const map_view_t *view, double lat, double lon, int wid
     geo_point_t point = geo__from_lat_lon(lat, lon, view->zoom);
     int x = point.x - view->center.x + width / 2;
     int y = point.y - view->center.y + height / 2;
-    int r = HUD_ME_RADIUS + 3;
+    int r = (HUD_ME_RADIUS + 3) * s_scale;
     if (x < -r || x > width + r || y < -r || y > height + r) return;
-    display__fill_circle(x, y, HUD_ME_RADIUS + 3, s_ink);
-    display__fill_circle(x, y, HUD_ME_RADIUS + 2, BRUCE_COLOR_WHITE);
-    display__fill_circle(x, y, HUD_ME_RADIUS, HUD_ME);
+    display__fill_circle(x, y, r, s_ink);
+    display__fill_circle(x, y, (HUD_ME_RADIUS + 2) * s_scale, BRUCE_COLOR_WHITE);
+    display__fill_circle(x, y, HUD_ME_RADIUS * s_scale, HUD_ME);
 }
 
 static int hud__round(double value) { return (int)floor(value + 0.5); }
@@ -387,7 +419,7 @@ static void hud__draw_search(const map_view_t *view, const hud_state_t *state, i
     char text[64];
     hud__fit_name(state->place != NULL ? state->place : "Search", box.x + box.w - HUD_PAD - text_x, text, sizeof(text));
     display__set_text_color(state->place != NULL ? HUD_TEXT : s_muted);
-    display__draw_string(text, text_x, box.y + HUD_PAD);
+    display__draw_string(text, text_x, box.y + (box.h - s_char_h) / 2);
 }
 
 static void hud__draw_scale(const map_view_t *view, int height) {
@@ -439,47 +471,53 @@ static void hud__draw_attribution(int width, int height) {
 
 /* My location sits in the bottom right corner; +/- are centred on the right edge, above it when short. */
 hud_rect_t hud__button_rect(hud_button_t button, int width, int height) {
-    hud_rect_t rect = {.x = width - HUD_MARGIN - HUD_BUTTON_SIZE, .w = HUD_BUTTON_SIZE, .h = HUD_BUTTON_SIZE};
-    int locate_y = height - HUD_MARGIN - s_char_h - HUD_GAP - HUD_BUTTON_SIZE;
+    hud_rect_t rect = {.x = width - HUD_MARGIN - s_button_size, .w = s_button_size, .h = s_button_size};
+    int pitch = s_button_size + HUD_BUTTON_GAP;
+    int locate_y = height - HUD_MARGIN - s_char_h - HUD_GAP - s_button_size;
     if (s_compact_controls) {
         static const int columns[] = {
             [HUD_BUTTON_LOCATE] = 0, [HUD_BUTTON_ZOOM_OUT] = 1, [HUD_BUTTON_ZOOM_IN] = 2,
             [HUD_BUTTON_MENU] = 3, [HUD_BUTTON_TURN_RIGHT] = 4, [HUD_BUTTON_TURN_LEFT] = 5,
         };
-        rect.x -= columns[button] * (HUD_BUTTON_SIZE + 4);
-        rect.y = locate_y + 4;
+        rect.x -= columns[button] * pitch;
+        rect.y = locate_y - HUD_BUTTON_GAP;
         return rect;
     }
     int out_y = height / 2 + 2;
-    if (out_y > locate_y - HUD_GAP - HUD_BUTTON_SIZE) out_y = locate_y - HUD_GAP - HUD_BUTTON_SIZE;
+    if (s_scale > 1 && out_y < hud__top_clearance() + pitch) out_y = hud__top_clearance() + pitch;
+    int last_out_y = locate_y - s_button_size - (s_scale == 1 ? HUD_GAP : HUD_BUTTON_GAP);
+    if (out_y > last_out_y) out_y = last_out_y;
     rect.y = button == HUD_BUTTON_LOCATE    ? locate_y
              : button == HUD_BUTTON_ZOOM_OUT ? out_y
-                                             : out_y - 4 - HUD_BUTTON_SIZE;
+                                             : out_y - pitch;
     if (button == HUD_BUTTON_TURN_LEFT || button == HUD_BUTTON_TURN_RIGHT) {
         rect.x = HUD_MARGIN;
-        rect.y = button == HUD_BUTTON_TURN_RIGHT ? out_y : out_y - 4 - HUD_BUTTON_SIZE;
+        rect.y = button == HUD_BUTTON_TURN_RIGHT ? out_y : out_y - pitch;
     }
     if (button == HUD_BUTTON_MENU) {
         int below_banner = HUD_MARGIN + hud__banner_height() + HUD_GAP;
-        if (rect.y - 4 - HUD_BUTTON_SIZE >= below_banner) rect.y -= 4 + HUD_BUTTON_SIZE;
-        else rect.x -= 4 + HUD_BUTTON_SIZE;
+        if (rect.y - pitch >= below_banner) rect.y -= pitch;
+        else rect.x -= pitch;
     }
     return rect;
 }
 
 static void hud__draw_button(hud_button_t button, const char *icon, bruce_display_color_t color, int width,
                              int height) {
-    const int inset = (HUD_BUTTON_SIZE - HUD_BUTTON_ICON) / 2;
     hud_rect_t rect = hud__button_rect(button, width, height);
-    display__fill_round_rect(rect.x, rect.y, rect.w, rect.h, 6, s_panel);
-    hud__icon(icon, rect.x + inset, rect.y + inset, HUD_BUTTON_ICON, color);
+    int size = rect.w * HUD_BUTTON_ICON / HUD_BUTTON_SIZE;
+    int inset = (rect.w - size) / 2;
+    display__fill_round_rect(rect.x, rect.y, rect.w, rect.h, rect.w * 6 / HUD_BUTTON_SIZE, s_panel);
+    hud__icon(icon, rect.x + inset, rect.y + inset, size, color);
 }
 
 static void hud__draw_menu_button(int width, int height) {
     hud_rect_t rect = hud__button_rect(HUD_BUTTON_MENU, width, height);
-    display__fill_round_rect(rect.x, rect.y, rect.w, rect.h, 6, s_panel);
+    display__fill_round_rect(rect.x, rect.y, rect.w, rect.h, rect.w * 6 / HUD_BUTTON_SIZE, s_panel);
+    int spacing = rect.w * 7 / HUD_BUTTON_SIZE;
+    int radius = rect.w * 2 / HUD_BUTTON_SIZE;
     for (int i = -1; i <= 1; ++i) {
-        display__fill_circle((int16_t)(rect.x + rect.w / 2 + i * 7), (int16_t)(rect.y + rect.h / 2), 2, HUD_TEXT);
+        display__fill_circle((int16_t)(rect.x + rect.w / 2 + i * spacing), (int16_t)(rect.y + rect.h / 2), radius, HUD_TEXT);
     }
 }
 
