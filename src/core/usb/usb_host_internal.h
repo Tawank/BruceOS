@@ -28,6 +28,10 @@ bool usb_ethernet__is_adapter(const usb_device_desc_t *device, const usb_config_
 bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t device,
                         const usb_device_desc_t *descriptor, const usb_config_desc_t *config);
 void usb_ethernet__poll(void);
+/* Lends the optional link-notification channel to USB input when the
+ * controller is out of channels. The bulk data interfaces stay claimed. */
+bool usb_ethernet__pause_notifications(void);
+void usb_ethernet__resume_notifications(void);
 /* Takes the interface down and lets go of the adapter's interfaces; the
  * caller closes the device. */
 void usb_ethernet__close(void);

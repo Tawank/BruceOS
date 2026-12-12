@@ -52,9 +52,9 @@ dependencies:
     override_path: ../components/usb_storage_lib
     rules:
       - if: target in [esp32s2, esp32s3, esp32p4]
-  # USB host for keyboards (core/usb/usb_host.c), on targets with USB OTG.
+  # USB host on OTG targets. 1.6.1 fixes unplugging a hub during a control transfer.
   espressif/usb:
-    version: ^1.6.0
+    version: ^1.6.1
     rules:
       - if: target in [esp32s2, esp32s3, esp32p4]
   # USB serial adapters in Host mode (core/usb/usb_serial.c): CDC-ACM, and the

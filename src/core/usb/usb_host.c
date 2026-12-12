@@ -24,6 +24,9 @@
 #define USB_HOST__STEP_MS 10
 #define USB_HOST__CONTROL_MS 500
 #define USB_HOST__STACK 4096
+#define USB_HOST__MAX_DEVICES 4
+#define USB_HOST__ADDRESS_COUNT 128
+#define USB_HOST__HUB_CLASS 0x09
 /* Interfaces taken from one device: a keyboard and mouse combo receiver has
  * one of each, sometimes a third for media keys we don't take. */
 #define USB_HOST__MAX_INPUTS 4
@@ -35,32 +38,30 @@
 #define USB_HOST__HID_SET_PROTOCOL 0x0B
 #define TAG "bruce_usb_host"
 
-struct usb_host__session;
+struct usb_host__device;
 
 /* One boot keyboard or mouse interface and its interrupt IN endpoint. */
 typedef struct {
-    struct usb_host__session *session;
+    struct usb_host__device *session;
     uint8_t interface;
     uint8_t protocol; /* USB_HOST__HID_KEYBOARD or USB_HOST__HID_MOUSE. */
     uint8_t endpoint;
     uint16_t size;
     bool claimed;
     usb_transfer_t *in;
-    volatile bool in_busy;
+    bool in_busy;
     hid_keyboard_t keys;
 } usb_host__input_t;
 
-typedef struct usb_host__session {
-    usb_host_client_handle_t client;
+typedef struct usb_host__device {
     usb_device_handle_t device;
-    uint8_t new_address; /* 0: none waiting to be opened. */
     bool gone;
     bool control_done;
     bool ethernet;
     bool mouse; /* Some input is a mouse: the pointer needs polling. */
     int input_count;
     usb_host__input_t inputs[USB_HOST__MAX_INPUTS];
-} usb_host__session_t;
+} usb_host__device_t;
 
 /* What powers the port's 5 V: a charger's OTG boost, or the board's
  * "usb_host" device (its rails, if any). */
@@ -72,7 +73,11 @@ typedef struct {
 static volatile bruce_usb_host_state_t s_state = BRUCE_USB_HOST_OFF;
 static volatile bool s_stop;
 static bool s_stays_on; /* This session: usb_host__stays_on(). */
-static usb_host__session_t s_session;
+static struct {
+    usb_host_client_handle_t client;
+    bool pending[USB_HOST__ADDRESS_COUNT];
+    usb_host__device_t devices[USB_HOST__MAX_DEVICES];
+} s_host;
 static usb_host__power_t s_power;
 
 static usb_host__power_t usb_host__power_source(void) {
@@ -119,18 +124,28 @@ static void usb_host__power_off(const usb_host__power_t *power) {
     }
 }
 
-static void usb_host__pump(usb_host__session_t *session) {
+void usb_host__step(void) {
     uint32_t flags = 0;
     (void)usb_host_lib_handle_events(pdMS_TO_TICKS(USB_HOST__STEP_MS), &flags);
-    (void)usb_host_client_handle_events(session->client, pdMS_TO_TICKS(USB_HOST__STEP_MS));
+    (void)usb_host_client_handle_events(s_host.client, pdMS_TO_TICKS(USB_HOST__STEP_MS));
+}
+
+static usb_host__device_t *usb_host__find_device(usb_device_handle_t device) {
+    for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) {
+        if (s_host.devices[i].device == device) return &s_host.devices[i];
+    }
+    return NULL;
 }
 
 static void usb_host__client_event(const usb_host_client_event_msg_t *message, void *arg) {
-    usb_host__session_t *session = arg;
-    if (message->event == USB_HOST_CLIENT_EVENT_NEW_DEV && session->device == NULL) {
-        session->new_address = message->new_dev.address;
-    } else if (message->event == USB_HOST_CLIENT_EVENT_DEV_GONE && message->dev_gone.dev_hdl == session->device) {
-        session->gone = true;
+    (void)arg;
+    if (message->event == USB_HOST_CLIENT_EVENT_DEV_GONE) {
+        usb_host__device_t *device = usb_host__find_device(message->dev_gone.dev_hdl);
+        if (device != NULL) device->gone = true;
+    } else if (message->event == USB_HOST_CLIENT_EVENT_NEW_DEV || message->event == USB_HOST_CLIENT_EVENT_DEV_REMOVED) {
+        bool attached = message->event == USB_HOST_CLIENT_EVENT_NEW_DEV;
+        uint8_t address = attached ? message->new_dev.address : message->dev_removed.address;
+        if (address < USB_HOST__ADDRESS_COUNT) s_host.pending[address] = attached;
     }
 }
 
@@ -149,19 +164,15 @@ static void usb_host__report(usb_transfer_t *transfer) {
     input->in_busy = usb_host_transfer_submit(transfer) == ESP_OK;
 }
 
-void usb_host__step(void) {
-    usb_host__pump(&s_session);
-}
-
 static void usb_host__control_done(usb_transfer_t *transfer) {
-    ((usb_host__session_t *)transfer->context)->control_done = true;
+    ((usb_host__device_t *)transfer->context)->control_done = true;
 }
 
 bool usb_host__control(usb_device_handle_t device, uint8_t request_type, uint8_t request, uint16_t value,
                        uint16_t index, void *data, uint16_t length, uint16_t *received) {
-    usb_host__session_t *session = &s_session;
+    usb_host__device_t *session = usb_host__find_device(device);
     if (received != NULL) *received = 0;
-    if (session->gone || s_stop) return false;
+    if (session == NULL || session->gone || s_stop) return false;
 
     bool in = (request_type & USB_BM_REQUEST_TYPE_DIR_IN) != 0;
     size_t wire_length = length;
@@ -186,7 +197,7 @@ bool usb_host__control(usb_device_handle_t device, uint8_t request_type, uint8_t
     control->context = session;
     session->control_done = false;
 
-    bool sent = usb_host_transfer_submit_control(session->client, control) == ESP_OK;
+    bool sent = usb_host_transfer_submit_control(s_host.client, control) == ESP_OK;
     TickType_t start = xTaskGetTickCount();
     while (sent && !session->control_done && !session->gone && !s_stop &&
            xTaskGetTickCount() - start < pdMS_TO_TICKS(USB_HOST__CONTROL_MS)) {
@@ -197,7 +208,7 @@ bool usb_host__control(usb_device_handle_t device, uint8_t request_type, uint8_t
         /* EP0 belongs to the USB stack. Power down the host controller's
          * root port to cancel the request before closing its device. */
         if (!session->gone) {
-            ESP_LOGW(TAG, "control request interrupted, stopping USB host");
+            ESP_LOGD(TAG, "USB control transfer interrupted");
             s_stop = true;
             (void)usb_host_lib_set_root_port_power(false);
         }
@@ -218,7 +229,7 @@ bool usb_host__control(usb_device_handle_t device, uint8_t request_type, uint8_t
 
 /* Boot devices send boot reports only once asked to. One that refuses may
  * still send boot-like reports, so the answer doesn't matter. */
-static void usb_host__set_boot_protocol(usb_host__session_t *session, uint8_t interface) {
+static void usb_host__set_boot_protocol(usb_host__device_t *session, uint8_t interface) {
     (void)usb_host__control(session->device,
                            USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_CLASS |
                                USB_BM_REQUEST_TYPE_RECIP_INTERFACE,
@@ -227,7 +238,7 @@ static void usb_host__set_boot_protocol(usb_host__session_t *session, uint8_t in
 
 /* Every boot keyboard and mouse interface of the device (a combo receiver has
  * both) with its interrupt IN endpoint, into session->inputs. */
-static void usb_host__find_inputs(usb_host__session_t *session, const usb_config_desc_t *config) {
+static void usb_host__find_inputs(usb_host__device_t *session, const usb_config_desc_t *config) {
     int offset = 0;
     const usb_standard_desc_t *descriptor = (const usb_standard_desc_t *)config;
     while (session->input_count < USB_HOST__MAX_INPUTS &&
@@ -248,7 +259,6 @@ static void usb_host__find_inputs(usb_host__session_t *session, const usb_config
             if (endpoint != NULL && USB_EP_DESC_GET_EP_DIR(endpoint) &&
                 USB_EP_DESC_GET_XFERTYPE(endpoint) == USB_TRANSFER_TYPE_INTR) {
                 usb_host__input_t *input = &session->inputs[session->input_count++];
-                memset(input, 0, sizeof(*input));
                 input->session = session;
                 input->interface = interface->bInterfaceNumber;
                 input->protocol = interface->bInterfaceProtocol;
@@ -271,7 +281,7 @@ static void usb_host__notify(const char *title, const char *text) {
 static const char *usb_host__kind(const usb_device_desc_t *device, const usb_config_desc_t *config) {
     if (usb_ethernet__is_adapter(device, config)) return "Ethernet adapter";
     bool keyboard = false, mouse = false, hid = false, drive = false, serial = false, audio = false,
-         hub = device != NULL && device->bDeviceClass == 0x09, vendor = false;
+         hub = device != NULL && device->bDeviceClass == USB_HOST__HUB_CLASS, vendor = false;
     if (config != NULL) {
         int offset = 0;
         const usb_standard_desc_t *descriptor = (const usb_standard_desc_t *)config;
@@ -290,7 +300,7 @@ static const char *usb_host__kind(const usb_device_desc_t *device, const usb_con
                     }
                     break;
                 case 0x08: drive = true; break;
-                case 0x09: hub = true; break;
+                case USB_HOST__HUB_CLASS: hub = true; break;
                 case 0xFF: vendor = true; break;
                 default: break;
             }
@@ -310,48 +320,45 @@ static const char *usb_host__kind(const usb_device_desc_t *device, const usb_con
     return "Unsupported device";
 }
 
-static void usb_host__close_input(usb_host__session_t *session, usb_host__input_t *input) {
+static void usb_host__close_input(usb_host__device_t *session, usb_host__input_t *input) {
     if (input->in != NULL) {
         if (input->in_busy) {
             (void)usb_host_endpoint_halt(session->device, input->endpoint);
             (void)usb_host_endpoint_flush(session->device, input->endpoint);
             for (int waited = 0; input->in_busy && waited < USB_HOST__CONTROL_MS; waited += 2 * USB_HOST__STEP_MS) {
-                usb_host__pump(session);
+                usb_host__step();
             }
-            (void)usb_host_endpoint_clear(session->device, input->endpoint);
         }
         if (!input->in_busy) (void)usb_host_transfer_free(input->in);
         input->in = NULL;
     }
-    if (input->claimed) (void)usb_host_interface_release(session->client, session->device, input->interface);
+    if (input->claimed) (void)usb_host_interface_release(s_host.client, session->device, input->interface);
     input->claimed = false;
     if (input->protocol == USB_HOST__HID_KEYBOARD) hid_keyboard__release_all(&input->keys);
+    input->protocol = 0;
 }
 
-static void usb_host__close(usb_host__session_t *session) {
+static void usb_host__close(usb_host__device_t *session) {
     if (session->device == NULL) return;
-    if (session->ethernet) {
-        usb_ethernet__close();
-        session->ethernet = false;
-    }
+    if (session->ethernet) usb_ethernet__close();
     for (int i = 0; i < session->input_count; ++i) usb_host__close_input(session, &session->inputs[i]);
-    (void)usb_host_device_close(session->client, session->device);
-    session->device = NULL;
+    (void)usb_host_device_close(s_host.client, session->device);
     if (session->mouse) pointer__end();
-    session->mouse = false;
-    session->input_count = 0;
+    memset(session, 0, sizeof(*session));
 }
 
 /* Claims the interface and starts its reports; false leaves it for closing. */
-static bool usb_host__start_input(usb_host__session_t *session, usb_host__input_t *input) {
-    input->claimed = usb_host_interface_claim(session->client, session->device, input->interface, 0) == ESP_OK;
+static bool usb_host__start_input(usb_host__device_t *session, usb_host__input_t *input) {
+    esp_err_t err = usb_host_interface_claim(s_host.client, session->device, input->interface, 0);
+    if (err == ESP_ERR_NOT_SUPPORTED && usb_ethernet__pause_notifications()) {
+        err = usb_host_interface_claim(s_host.client, session->device, input->interface, 0);
+        if (err != ESP_OK) usb_ethernet__resume_notifications();
+    }
+    input->claimed = err == ESP_OK;
     if (!input->claimed) return false;
     usb_host__set_boot_protocol(session, input->interface);
     if (session->gone || s_stop) return false;
-    if (usb_host_transfer_alloc(input->size, 0, &input->in) != ESP_OK) {
-        input->in = NULL;
-        return false;
-    }
+    if (usb_host_transfer_alloc(input->size, 0, &input->in) != ESP_OK) return false;
     input->in->num_bytes = input->size;
     input->in->device_handle = session->device;
     input->in->bEndpointAddress = input->endpoint;
@@ -362,13 +369,8 @@ static bool usb_host__start_input(usb_host__session_t *session, usb_host__input_
 }
 
 /* Keeps an Ethernet adapter or a device with boot keyboard/mouse interfaces. */
-static void usb_host__open(usb_host__session_t *session, uint8_t address) {
-    if (usb_host_device_open(session->client, address, &session->device) != ESP_OK) {
-        session->device = NULL;
-        usb_host__notify("USB device connected", "Could not read it");
-        return;
-    }
-    session->input_count = 0;
+static void usb_host__open(usb_host__device_t *session, uint8_t address) {
+    if (usb_host_device_open(s_host.client, address, &session->device) != ESP_OK) return;
     const usb_config_desc_t *config = NULL;
     if (usb_host_get_active_config_descriptor(session->device, &config) == ESP_OK) {
         usb_host__find_inputs(session, config);
@@ -376,61 +378,90 @@ static void usb_host__open(usb_host__session_t *session, uint8_t address) {
     const usb_device_desc_t *descriptor = NULL;
     if (usb_host_get_device_descriptor(session->device, &descriptor) != ESP_OK) descriptor = NULL;
     const char *kind = usb_host__kind(descriptor, config);
-    char text[BRUCE_NOTIFICATION_TEXT_MAX];
+    char identified[BRUCE_NOTIFICATION_TEXT_MAX];
     if (descriptor != NULL) {
-        snprintf(text, sizeof(text), "%s (%04x:%04x)", kind, descriptor->idVendor, descriptor->idProduct);
-    } else {
-        snprintf(text, sizeof(text), "%s", kind);
+        snprintf(identified, sizeof(identified), "%s (%04x:%04x)", kind, descriptor->idVendor, descriptor->idProduct);
+        kind = identified;
     }
-    ESP_LOGI(TAG, "device at %u: %s", address, text);
-    usb_host__notify("USB device connected", text);
-    session->ethernet = usb_ethernet__open(session->client, session->device, descriptor, config);
-    int started = 0;
+    ESP_LOGI(TAG, "device at %u: %s", address, kind);
+    usb_host__notify("USB device connected", kind);
+    session->ethernet = usb_ethernet__open(s_host.client, session->device, descriptor, config);
+    bool usable = session->ethernet;
     for (int i = 0; i < session->input_count; ++i) {
         usb_host__input_t *input = &session->inputs[i];
         if (usb_host__start_input(session, input)) {
-            ++started;
+            usable = true;
             if (input->protocol == USB_HOST__HID_MOUSE) session->mouse = true;
         } else {
             usb_host__close_input(session, input);
-            input->protocol = 0; /* Closed: no reports, nothing to release again. */
         }
     }
-    if (started == 0 && !session->ethernet) {
-        usb_host__close(session);
-        return;
-    }
-    s_state = BRUCE_USB_HOST_CONNECTED;
+    if (!usable) usb_host__close(session);
 }
 
-/* Until the device is unplugged, none comes within USB_HOST__WAIT_MS, or a
- * stop; with s_stays_on, until a stop, taking each device plugged in.
- * Boot keyboards and mice (also both on one combo receiver) are the
- * session's devices; pendrives and serial adapters have drivers of their own. */
-static void usb_host__serve(usb_host__session_t *session) {
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(USB_HOST__WAIT_MS);
+/* ESP-IDF claims hubs internally and omits them from the client events.
+ * The address list still includes them while they are attached. */
+static bool usb_host__hub_present(void) {
+    uint8_t addresses[USB_HOST__ADDRESS_COUNT - 1];
+    int count = 0;
+    (void)usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count);
+    for (int i = 0; i < count; ++i) {
+        usb_device_handle_t device;
+        if (usb_host_device_open(s_host.client, addresses[i], &device) != ESP_OK) continue;
+        const usb_device_desc_t *descriptor = NULL;
+        (void)usb_host_get_device_descriptor(device, &descriptor);
+        bool hub = descriptor != NULL && descriptor->bDeviceClass == USB_HOST__HUB_CLASS;
+        (void)usb_host_device_close(s_host.client, device);
+        if (hub) return true;
+    }
+    return false;
+}
+
+static void usb_host__serve(void) {
+    const TickType_t wait = pdMS_TO_TICKS(USB_HOST__WAIT_MS);
+    TickType_t deadline = xTaskGetTickCount() + wait;
     while (!s_stop) {
-        /* A serial adapter or pendrive isn't the session's device: Host waits on for it. */
-        bool keep = s_stays_on || usb_serial__holds_host() || usb_drive__holds_host();
-        if (session->gone) {
-            usb_host__notify("USB device removed", NULL);
-            if (!keep) break;
-            usb_host__close(session);
-            session->gone = false;
-            s_state = BRUCE_USB_HOST_WAITING;
-        }
-        usb_host__pump(session);
+        usb_host__step();
         usb_drive__poll();
-        if (session->ethernet && !session->gone) usb_ethernet__poll();
-        if (session->mouse) pointer__poll();
-        if (session->new_address != 0) {
-            uint8_t address = session->new_address;
-            session->new_address = 0;
-            usb_host__open(session, address);
+
+        bool removed = false;
+        for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) {
+            usb_host__device_t *device = &s_host.devices[i];
+            if (device->gone) {
+                usb_host__close(device);
+                removed = true;
+            }
         }
-        if (!keep && session->device == NULL && (int32_t)(xTaskGetTickCount() - deadline) >= 0) {
-            usb_host__notify("USB host off", "Nothing usable was plugged in");
-            break;
+        if (removed) usb_host__notify("USB device removed", NULL);
+        for (unsigned address = 1; address < USB_HOST__ADDRESS_COUNT && !s_stop; ++address) {
+            if (!s_host.pending[address]) continue;
+            usb_host__device_t *slot = usb_host__find_device(NULL);
+            if (slot == NULL) break;
+            s_host.pending[address] = false;
+            usb_host__open(slot, address);
+        }
+        if (removed) usb_ethernet__resume_notifications();
+
+        bool connected = false;
+        bool has_mouse = false;
+        for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) {
+            const usb_host__device_t *device = &s_host.devices[i];
+            if (device->gone) continue;
+            connected |= device->device != NULL;
+            has_mouse |= device->mouse;
+            if (device->ethernet) usb_ethernet__poll();
+        }
+        if (has_mouse) pointer__poll();
+        s_state = connected ? BRUCE_USB_HOST_CONNECTED : BRUCE_USB_HOST_WAITING;
+
+        bool keep = s_stays_on || connected || usb_serial__holds_host() || usb_drive__holds_host();
+        TickType_t now = xTaskGetTickCount();
+        if (!keep && (removed || (int32_t)(now - deadline) >= 0)) {
+            if (!usb_host__hub_present()) {
+                if (!removed) usb_host__notify("USB host off", "Nothing usable was plugged in");
+                break;
+            }
+            deadline = now + wait;
         }
     }
 }
@@ -439,13 +470,12 @@ static void usb_host__serve(usb_host__session_t *session) {
  * the session and takes them down. */
 static void usb_host__task(void *context) {
     const usb_host__power_t *power = context;
-    usb_host__session_t *session = &s_session;
     usb_drive__host_started();
-    usb_host__serve(session);
+    usb_host__serve();
     usb_drive__host_stopping();
     usb_serial__host_stopping();
-    usb_host__close(session);
-    (void)usb_host_client_deregister(session->client);
+    for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) usb_host__close(&s_host.devices[i]);
+    (void)usb_host_client_deregister(s_host.client);
     if (usb_host_device_free_all() == ESP_ERR_NOT_FINISHED) {
         for (int waited = 0; waited < 1000; waited += USB_HOST__STEP_MS) {
             uint32_t flags = 0;
@@ -474,8 +504,7 @@ bruce_result_t device__usb_host_start(void) {
     if (result != BRUCE_OK) return result;
     /* The stack comes up here, so a failure reaches the caller (the console,
      * where its log goes, is off meanwhile). */
-    usb_host__session_t *session = &s_session;
-    memset(session, 0, sizeof(*session));
+    memset(&s_host, 0, sizeof(s_host));
     usb__console_detach();
     /* Any low or medium level: level 1 alone runs out once the board's other
      * drivers (RMT for the LEDs, GPIO interrupts) have taken their lines.
@@ -483,6 +512,9 @@ bruce_result_t device__usb_host_start(void) {
      * (the port the device modes use too). */
     const usb_host_config_t host_config = {
         .intr_flags = ESP_INTR_FLAG_LOWMED,
+#if CONFIG_BRUCE_USB_HOST_FULL_SPEED_ONLY
+        .fsls_only = true,
+#endif
 #if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
         .enum_filter_cb = usb_ethernet__enum_filter,
 #endif
@@ -491,11 +523,12 @@ bruce_result_t device__usb_host_start(void) {
     esp_err_t err = usb_host_install(&host_config);
     if (err == ESP_OK) {
         const usb_host_client_config_t client_config = {
-            .max_num_event_msg = 4,
-            .async = {.client_event_callback = usb_host__client_event, .callback_arg = session},
+            .max_num_event_msg = 16,
+            .flags.notify_dev_removed = true,
+            .async = {.client_event_callback = usb_host__client_event},
         };
         step = "client";
-        err = usb_host_client_register(&client_config, &session->client);
+        err = usb_host_client_register(&client_config, &s_host.client);
         if (err != ESP_OK) (void)usb_host_uninstall();
     }
     if (err != ESP_OK) {
@@ -512,7 +545,7 @@ bruce_result_t device__usb_host_start(void) {
     s_stop = false;
     s_state = BRUCE_USB_HOST_WAITING;
     if (xTaskCreate(usb_host__task, "usb_host", USB_HOST__STACK, power, 5, NULL) != pdPASS) {
-        (void)usb_host_client_deregister(session->client);
+        (void)usb_host_client_deregister(s_host.client);
         (void)usb_host_uninstall();
         usb__console_attach();
         usb_host__power_off(power);

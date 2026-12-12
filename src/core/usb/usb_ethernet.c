@@ -291,7 +291,6 @@ static void usb_ethernet__notified(usb_transfer_t *transfer) {
         data[5] == 0 && data[6] == 0 && data[7] == 0) {
         s_eth.link = data[2] != 0;
     }
-    if (s_eth.running) s_eth.notify_busy = usb_host_transfer_submit(transfer) == ESP_OK;
 }
 
 static void usb_ethernet__received(usb_transfer_t *transfer) {
@@ -392,17 +391,41 @@ static usb_transfer_t *usb_ethernet__transfer(size_t size, uint8_t endpoint, usb
     return transfer;
 }
 
+static void usb_ethernet__flush(uint8_t endpoint) {
+    (void)usb_host_endpoint_halt(s_eth.device, endpoint);
+    (void)usb_host_endpoint_flush(s_eth.device, endpoint);
+}
+
+bool usb_ethernet__pause_notifications(void) {
+    if (!s_eth.control_claimed) return false;
+    uint8_t endpoint = s_eth.layout.notify_endpoint;
+    usb_ethernet__flush(endpoint);
+    while (s_eth.notify_busy) usb_host__step();
+    if (usb_host_interface_release(s_eth.client, s_eth.device, s_eth.layout.control_interface) != ESP_OK) {
+        (void)usb_host_endpoint_clear(s_eth.device, endpoint);
+        return false;
+    }
+    s_eth.control_claimed = false;
+    s_eth.link = -1; /* DHCP can still start while cable notifications are paused. */
+    return true;
+}
+
+void usb_ethernet__resume_notifications(void) {
+    if (s_eth.running && s_eth.notify != NULL && !s_eth.control_claimed) {
+        s_eth.control_claimed =
+            usb_host_interface_claim(s_eth.client, s_eth.device, s_eth.layout.control_interface, 0) == ESP_OK;
+    }
+}
+
 /* Halt and flush cancel every submitted transfer. Pump their completion
  * callbacks before releasing the claimed interfaces. */
 static void usb_ethernet__free_transfers(void) {
-    const uint8_t endpoints[] = {s_eth.layout.notify_endpoint, s_eth.layout.in_endpoint, s_eth.layout.out_endpoint};
-    for (size_t i = 0; i < sizeof(endpoints); ++i) {
-        if (endpoints[i] == 0 || (i > 0 && !s_eth.data_claimed) || (i == 0 && !s_eth.control_claimed)) continue;
-        (void)usb_host_endpoint_halt(s_eth.device, endpoints[i]);
-        (void)usb_host_endpoint_flush(s_eth.device, endpoints[i]);
+    if (s_eth.data_claimed) {
+        usb_ethernet__flush(s_eth.layout.in_endpoint);
+        usb_ethernet__flush(s_eth.layout.out_endpoint);
     }
     while (true) {
-        bool busy = s_eth.notify_busy;
+        bool busy = false;
         for (int i = 0; i < USB_ETHERNET__RX; ++i) busy |= s_eth.rx_busy[i];
         for (int i = 0; i < USB_ETHERNET__TX; ++i) busy |= s_eth.tx_busy[i];
         if (!busy) break;
@@ -428,11 +451,9 @@ void usb_ethernet__close(void) {
         s_eth.netif = NULL;
     }
     if (s_eth.address != 0) (void)status_icon__remove(USB_ETHERNET__STATUS_ICON_KEY);
+    (void)usb_ethernet__pause_notifications();
     usb_ethernet__free_transfers();
     if (s_eth.data_claimed) (void)usb_host_interface_release(s_eth.client, s_eth.device, s_eth.layout.data_interface);
-    if (s_eth.control_claimed) {
-        (void)usb_host_interface_release(s_eth.client, s_eth.device, s_eth.layout.control_interface);
-    }
     memset(&s_eth, 0, sizeof(s_eth));
     ESP_LOGI(TAG, "adapter closed");
 }
@@ -457,10 +478,9 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
     }
     const usb_ethernet__layout_t *layout = &s_eth.layout;
     const char *failed = NULL;
-    s_eth.control_claimed = usb_host_interface_claim(client, device, layout->control_interface, 0) == ESP_OK;
     s_eth.data_claimed =
         usb_host_interface_claim(client, device, layout->data_interface, layout->data_alternate) == ESP_OK;
-    if (!s_eth.control_claimed || !s_eth.data_claimed) failed = "claim";
+    if (!s_eth.data_claimed) failed = "claim";
     /* Claiming is the library's bookkeeping; the device hears of the
      * setting with the data endpoints only from SET_INTERFACE. */
     if (failed == NULL && layout->data_alternate != 0 &&
@@ -473,7 +493,7 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
         if (esp_read_mac(s_eth.mac, ESP_MAC_ETH) != ESP_OK) {
             failed = "MAC address";
         } else {
-            ESP_LOGW(TAG, "no address from the adapter: requesting promiscuous mode");
+            ESP_LOGW(TAG, "Using fallback MAC");
         }
     }
     if (failed == NULL) {
@@ -489,7 +509,6 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
         /* A link notification can occupy a whole packet. Request one so
          * its callback does not have to wait for the next notification. */
         s_eth.notify = usb_ethernet__transfer(layout->notify_size, layout->notify_endpoint, usb_ethernet__notified, 0);
-        if (s_eth.notify == NULL) failed = "memory";
     }
     for (int i = 0; failed == NULL && i < USB_ETHERNET__RX; ++i) {
         s_eth.rx[i] = usb_ethernet__transfer(USB_ETHERNET__FRAME, layout->in_endpoint, usb_ethernet__received, i);
@@ -508,10 +527,8 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
         }
     }
     if (failed != NULL) {
-        ESP_LOGW(TAG, "adapter not started: %s", failed);
-        char text[BRUCE_NOTIFICATION_TEXT_MAX];
-        snprintf(text, sizeof(text), "Could not start it (%s)", failed);
-        usb_ethernet__notify("Ethernet adapter", text);
+        ESP_LOGW(TAG, "Adapter init: %s", failed);
+        usb_ethernet__notify("Ethernet setup failed", failed);
         usb_ethernet__close();
         return false;
     }
@@ -522,6 +539,7 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
     s_eth.opened = xTaskGetTickCount();
     ESP_LOGI(TAG, "adapter %02x:%02x:%02x:%02x:%02x:%02x up", s_eth.mac[0], s_eth.mac[1], s_eth.mac[2], s_eth.mac[3],
              s_eth.mac[4], s_eth.mac[5]);
+    usb_ethernet__resume_notifications();
     usb_ethernet__poll();
     return true;
 }
@@ -530,7 +548,7 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
  * of the cable and the address. */
 void usb_ethernet__poll(void) {
     if (!s_eth.running) return;
-    if (s_eth.notify != NULL && !s_eth.notify_busy) {
+    if (s_eth.control_claimed && !s_eth.notify_busy) {
         s_eth.notify_busy = usb_host_transfer_submit(s_eth.notify) == ESP_OK;
     }
     for (int i = 0; i < USB_ETHERNET__RX; ++i) {

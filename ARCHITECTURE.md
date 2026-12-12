@@ -1270,12 +1270,23 @@ the SY6970 leaves its boost only above 6 V, so it would push 5 V against them.
   the overlay moves, and a drag is sent, at most every 30 ms (150 ms on
   e-paper, where each move is a partial refresh), repainting just the old
   and new 8x12 boxes, and the pointer hides after 3 s still.
+- **USB hubs** keep Host mode available while a hub is attached. Built-in
+  USB drivers handle supported downstream devices, including a keyboard
+  and a USB Ethernet adapter in the same session. ESP-IDF does not support
+  transaction translation, so a hub running at high speed can only serve
+  high-speed downstream devices. On boards with a high-speed host PHY,
+  `CONFIG_BRUCE_USB_HOST_FULL_SPEED_ONLY` allows low- and full-speed devices
+  behind a hub by limiting the whole port to USB full speed. The hub's HDMI
+  output is outside USB Host.
 - **USB Ethernet** uses one adapter exposing CDC-ECM. In Host mode, plug in
   the adapter and connect it to a network with DHCP. Bruce reports the
   assigned IPv4 address. The `USB_ETH` interface shares the Core network
   stack, so transport-neutral apps such as HTTP clients can use it with
   Wi-Fi off. Ethernet has higher default route priority than Wi-Fi station.
-  Cable or adapter removal brings the Ethernet route down. Known RTL815x
+  When USB host channels run out, input devices can use the Ethernet
+  adapter's optional link-notification channel. Ethernet traffic continues.
+  Cable changes may go unreported while notifications are paused. Adapter removal
+  always brings the Ethernet route down. Known RTL815x
   adapters can select a secondary USB configuration for ECM when
   `CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK` is enabled. Adapters whose
   ECM configuration is discovered after enumeration need to be replugged.

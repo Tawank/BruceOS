@@ -1,5 +1,19 @@
 menu "Bruce hardware configuration"
 
+    config BRUCE_USB_HOST_HUBS
+        bool
+        default y if SOC_USB_OTG_SUPPORTED
+        select USB_HOST_HUBS_SUPPORTED
+
+    config BRUCE_USB_HOST_FULL_SPEED_ONLY
+        bool "Run the high-speed USB host port at full speed"
+        depends on SOC_USB_UTMI_PHY_NUM > 0
+        default n
+        help
+            Use this for low- or full-speed devices behind a USB hub.
+            ESP-IDF does not translate transactions through high-speed hubs,
+            so this runs the entire port at full or low speed instead.
+
     config BRUCE_USB_ETHERNET
         bool
         default y if SOC_USB_OTG_SUPPORTED
