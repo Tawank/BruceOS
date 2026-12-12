@@ -31,8 +31,23 @@ static bruce_display_color_t s_panel = HUD_GREY_PANEL;
 static bruce_display_color_t s_muted = HUD_GREY_MUTED;
 static bruce_display_color_t s_ink = HUD_GREY_INK;
 
-static int16_t s_char_w = 6;
-static int16_t s_char_h = 8;
+static int s_scale = 1;
+static int s_char_w = 6;
+static int s_char_h = 8;
+static int s_emphasis_h = 16;
+static bool s_compact_controls;
+
+void hud__layout(int width, int height) {
+    s_scale = display__ui_scale();
+    /* Leave room for the search and zoom labels and the navigation HUD. */
+    while (s_scale > 1 && (width < 100 * s_scale || height < 64 * s_scale)) --s_scale;
+    int16_t char_w = 6, char_h = 8;
+    display__get_font_metrics(&char_w, &char_h);
+    s_compact_controls = s_scale > 1 && height < 80 * s_scale && width >= 2 * HUD_MARGIN + 6 * (HUD_BUTTON_SIZE + 4);
+    s_char_w = char_w * s_scale;
+    s_char_h = char_h * s_scale;
+    s_emphasis_h = char_h * (s_scale + 1);
+}
 
 const char *hud__nav_icon(hud_nav_mode_t mode) {
     static const char *const icons[HUD_NAV_COUNT] = {"plus", "arrow-up-down", "arrow-left-right", "rotate"};
@@ -49,6 +64,8 @@ static int hud__text_width(const char *text) {
 static int hud__pill_height(void) { return s_char_h + 2 * HUD_PAD; }
 
 static int hud__icon_size(void) { return s_char_h + 4; }
+
+static void hud__fit(const char *text, size_t len, int max_width, char *out, size_t capacity);
 
 static void hud__icon(const char *name, int x, int y, int size, bruce_display_color_t color) {
     const bruce_icon_t *icon = name != NULL ? icon__get(name) : NULL;
@@ -223,14 +240,16 @@ static void hud__draw_maneuver(const route_step_t *step, int x, int y, int size,
     hud__arrowhead(tip_x, tip_y, dx, dy, head, color);
 }
 
-static void hud__draw_coordinates(const map_view_t *view) {
+static void hud__draw_coordinates(const map_view_t *view, int width) {
     double lat = 0, lon = 0;
     char lat_text[16], lon_text[16], text[40];
     map_view__center(view, &lat, &lon);
     hud__format_degrees(lat_text, sizeof(lat_text), lat);
     hud__format_degrees(lon_text, sizeof(lon_text), lon);
     snprintf(text, sizeof(text), "%s, %s", lat_text, lon_text);
-    hud__pill(text, NULL, HUD_MARGIN, hud__row_y(1), HUD_TEXT);
+    char fitted[sizeof(text)];
+    hud__fit(text, strlen(text), width - 2 * HUD_MARGIN - 2 * HUD_PAD, fitted, sizeof(fitted));
+    hud__pill(fitted, NULL, HUD_MARGIN, hud__row_y(1), HUD_TEXT);
 }
 
 static void hud__zoom_text(const map_view_t *view, hud_nav_mode_t mode, char *text, size_t capacity,
@@ -260,17 +279,26 @@ hud_rect_t hud__search_rect(const map_view_t *view, const hud_state_t *state, in
 static void hud__fit(const char *text, size_t len, int max_width, char *out, size_t capacity) {
     snprintf(out, capacity, "%.*s", (int)len, text);
     if (hud__text_width(out) <= max_width) return;
-    int keep = max_width / s_char_w - 3;
+    int columns = max_width > 0 ? max_width / s_char_w : 0;
+    int dots = columns < 3 ? columns : 3;
+    int keep = columns - dots;
     size_t bytes = 0;
     for (int chars = 0; out[bytes] != '\0'; ++bytes) {
         if (((unsigned char)out[bytes] & 0xC0) != 0x80 && chars++ == keep) break;
     }
-    snprintf(out + bytes, capacity - bytes, "...");
+    snprintf(out + bytes, capacity - bytes, "%.*s", dots, "...");
 }
 
 /* The name up to its first comma. */
 static void hud__fit_name(const char *name, int max_width, char *out, size_t capacity) {
     hud__fit(name, strcspn(name, ","), max_width, out, capacity);
+}
+
+static void hud__draw_status(const char *status, const char *icon, int y, int width, bruce_display_color_t color) {
+    char text[96];
+    int icon_width = icon != NULL ? hud__icon_size() + HUD_GAP : 0;
+    hud__fit(status, strlen(status), width - 2 * HUD_MARGIN - 2 * HUD_PAD - icon_width, text, sizeof(text));
+    hud__pill(text, icon, HUD_MARGIN, y, color);
 }
 
 /* Splits at the last space that lets the first line fit; the rest is cut to one more line. */
@@ -295,7 +323,9 @@ static void hud__wrap(const char *text, int max_width, char *first, char *second
     hud__fit(text + split + 1, strlen(text + split + 1), max_width, second, capacity);
 }
 
-static int hud__banner_height(void) { return 2 * HUD_PAD + 2 * s_char_h + 2 + 2 * s_char_h + 1; }
+static int hud__banner_distance_height(void) { return s_compact_controls ? s_char_h : s_emphasis_h; }
+
+static int hud__banner_height(void) { return 2 * HUD_PAD + hud__banner_distance_height() + 2 * s_char_h + 3; }
 
 hud_rect_t hud__banner_rect(int width) {
     return (hud_rect_t){.x = HUD_MARGIN, .y = HUD_MARGIN, .w = width - 2 * HUD_MARGIN, .h = hud__banner_height()};
@@ -306,19 +336,25 @@ static int hud__draw_banner(const hud_state_t *state, int width) {
     hud_rect_t box = hud__banner_rect(width);
     display__fill_round_rect(box.x, box.y, box.w, box.h, 6, s_panel);
     int arrow = box.h - 2 * HUD_PAD;
+    if (arrow > width / 4) arrow = width / 4;
     hud__draw_maneuver(state->banner_step, box.x + HUD_PAD, box.y + HUD_PAD, arrow, HUD_TEXT);
     int text_x = box.x + HUD_PAD + arrow + HUD_GAP + 2;
     int text_w = box.x + box.w - HUD_PAD - text_x;
     int y = box.y + HUD_PAD;
     if (state->banner_distance != NULL) {
+        int distance_scale = s_compact_controls ? s_scale : s_scale + 1;
+        char distance[32];
+        hud__fit(state->banner_distance, strlen(state->banner_distance), text_w * s_scale / distance_scale,
+                 distance, sizeof(distance));
         display__set_text_color(HUD_TEXT);
-        display__set_text_size(2);
-        display__draw_string(state->banner_distance, text_x, y);
-        display__set_text_size(1);
+        display__set_text_size(distance_scale);
+        display__draw_string(distance, text_x, y);
+        display__set_text_size(s_scale);
     }
-    y += 2 * s_char_h + 2;
+    y += hud__banner_distance_height() + 2;
     char lines[2][96];
-    hud__wrap(state->banner_text != NULL ? state->banner_text : "", text_w, lines[0], lines[1], sizeof(lines[0]));
+    const char *instruction = state->banner_text != NULL ? state->banner_text : "";
+    hud__wrap(instruction, text_w, lines[0], lines[1], sizeof(lines[0]));
     display__set_text_color(HUD_TEXT);
     display__draw_string(lines[0], text_x, y);
     display__draw_string(lines[1], text_x, y + s_char_h + 1);
@@ -337,7 +373,9 @@ static int hud__draw_banner(const hud_state_t *state, int width) {
 /* Bottom centre, above the scale bar and attribution. */
 static void hud__draw_summary(const char *summary, int width, int height) {
     int y = height - HUD_MARGIN - s_char_h - 6 - hud__pill_height();
-    hud__pill(summary, NULL, (width - hud__pill_width(summary, NULL)) / 2, y, HUD_TEXT);
+    char text[96];
+    hud__fit(summary, strlen(summary), width - 2 * HUD_MARGIN - 2 * HUD_PAD, text, sizeof(text));
+    hud__pill(text, NULL, (width - hud__pill_width(text, NULL)) / 2, y, HUD_TEXT);
 }
 
 static void hud__draw_search(const map_view_t *view, const hud_state_t *state, int width) {
@@ -347,9 +385,9 @@ static void hud__draw_search(const map_view_t *view, const hud_state_t *state, i
     hud__icon("magnify", icon_x, box.y + (box.h - hud__icon_size()) / 2, hud__icon_size(), HUD_TEXT);
     int text_x = icon_x + hud__icon_size() + HUD_GAP;
     char text[64];
-    if (state->place != NULL) hud__fit_name(state->place, box.x + box.w - HUD_PAD - text_x, text, sizeof(text));
+    hud__fit_name(state->place != NULL ? state->place : "Search", box.x + box.w - HUD_PAD - text_x, text, sizeof(text));
     display__set_text_color(state->place != NULL ? HUD_TEXT : s_muted);
-    display__draw_string(state->place != NULL ? text : "Search", text_x, box.y + HUD_PAD);
+    display__draw_string(text, text_x, box.y + HUD_PAD);
 }
 
 static void hud__draw_scale(const map_view_t *view, int height) {
@@ -382,20 +420,36 @@ static void hud__draw_scale(const map_view_t *view, int height) {
 /* On e-paper black on white, so it shows over the outlined map. */
 static void hud__draw_attribution(int width, int height) {
     const char *text = "(c) OpenStreetMap";
-    int x = width - HUD_MARGIN - hud__text_width(text), y = height - HUD_MARGIN - s_char_h;
+    int base_w = hud__text_width(text) / s_scale;
+    int scale = s_scale;
+    while (scale > 1 && base_w * scale + HUD_SCALE_MAX_PX + 3 * HUD_MARGIN > width) --scale;
+    int text_w = base_w * scale;
+    int text_h = s_char_h / s_scale * scale;
+    int x = width - HUD_MARGIN - text_w, y = height - HUD_MARGIN - text_h;
     if (display__is_epaper()) {
-        display__fill_rect(x - 2, y - 1, hud__text_width(text) + 4, s_char_h + 2, BRUCE_COLOR_WHITE);
+        display__fill_rect(x - 2, y - 1, text_w + 4, text_h + 2, BRUCE_COLOR_WHITE);
         display__set_text_color(BRUCE_COLOR_BLACK);
     } else {
         display__set_text_color(s_muted);
     }
+    display__set_text_size(scale);
     display__draw_string(text, x, y);
+    display__set_text_size(s_scale);
 }
 
 /* My location sits in the bottom right corner; +/- are centred on the right edge, above it when short. */
 hud_rect_t hud__button_rect(hud_button_t button, int width, int height) {
     hud_rect_t rect = {.x = width - HUD_MARGIN - HUD_BUTTON_SIZE, .w = HUD_BUTTON_SIZE, .h = HUD_BUTTON_SIZE};
     int locate_y = height - HUD_MARGIN - s_char_h - HUD_GAP - HUD_BUTTON_SIZE;
+    if (s_compact_controls) {
+        static const int columns[] = {
+            [HUD_BUTTON_LOCATE] = 0, [HUD_BUTTON_ZOOM_OUT] = 1, [HUD_BUTTON_ZOOM_IN] = 2,
+            [HUD_BUTTON_MENU] = 3, [HUD_BUTTON_TURN_RIGHT] = 4, [HUD_BUTTON_TURN_LEFT] = 5,
+        };
+        rect.x -= columns[button] * (HUD_BUTTON_SIZE + 4);
+        rect.y = locate_y + 4;
+        return rect;
+    }
     int out_y = height / 2 + 2;
     if (out_y > locate_y - HUD_GAP - HUD_BUTTON_SIZE) out_y = locate_y - HUD_GAP - HUD_BUTTON_SIZE;
     rect.y = button == HUD_BUTTON_LOCATE    ? locate_y
@@ -407,8 +461,8 @@ hud_rect_t hud__button_rect(hud_button_t button, int width, int height) {
     }
     if (button == HUD_BUTTON_MENU) {
         int below_banner = HUD_MARGIN + hud__banner_height() + HUD_GAP;
-        rect.y -= 4 + HUD_BUTTON_SIZE;
-        if (rect.y < below_banner) rect.y = below_banner;
+        if (rect.y - 4 - HUD_BUTTON_SIZE >= below_banner) rect.y -= 4 + HUD_BUTTON_SIZE;
+        else rect.x -= 4 + HUD_BUTTON_SIZE;
     }
     return rect;
 }
@@ -441,19 +495,19 @@ static void hud__draw_speed(int speed_kmh, int height) {
     char number[8];
     snprintf(number, sizeof(number), "%d", speed_kmh);
     const char *unit = "km/h";
-    int number_w = (int)strlen(number) * s_char_w * 2;
+    int number_w = (int)strlen(number) * (s_char_w / s_scale) * (s_scale + 1);
     int unit_w = hud__text_width(unit);
     int w = (number_w > unit_w ? number_w : unit_w) + 2 * HUD_PAD;
-    int h = 3 * s_char_h + 2 * HUD_PAD;
+    int h = s_emphasis_h + s_char_h + 2 * HUD_PAD;
     int x = HUD_MARGIN;
     int y = height - HUD_MARGIN - s_char_h - 8 - h;
     display__fill_round_rect(x, y, w, h, 6, s_panel);
     display__set_text_color(HUD_TEXT);
-    display__set_text_size(2);
+    display__set_text_size(s_scale + 1);
     display__draw_string(number, x + (w - number_w) / 2, y + HUD_PAD);
-    display__set_text_size(1);
+    display__set_text_size(s_scale);
     display__set_text_color(s_muted);
-    display__draw_string(unit, x + (w - unit_w) / 2, y + HUD_PAD + 2 * s_char_h);
+    display__draw_string(unit, x + (w - unit_w) / 2, y + HUD_PAD + s_emphasis_h);
 }
 
 /* Sits on the bottom edge, over the scale bar and attribution while it shows. */
@@ -462,15 +516,18 @@ static void hud__draw_hint(const char *const hint[2], const char *icon, int widt
     int y = height - HUD_MARGIN - lines * (hud__pill_height() + 2) + 2;
     for (int i = 0; i < lines; ++i) {
         const char *line_icon = i == 0 ? icon : NULL;
-        int x = (width - hud__pill_width(hint[i], line_icon)) / 2;
-        hud__pill(hint[i], line_icon, x, y, i == 0 ? HUD_TEXT : s_muted);
+        char text[96];
+        int icon_width = line_icon != NULL ? hud__icon_size() + HUD_GAP : 0;
+        hud__fit(hint[i], strlen(hint[i]), width - 2 * HUD_MARGIN - 2 * HUD_PAD - icon_width, text, sizeof(text));
+        int x = (width - hud__pill_width(text, line_icon)) / 2;
+        hud__pill(text, line_icon, x, y, i == 0 ? HUD_TEXT : s_muted);
         y += hud__pill_height() + 2;
     }
 }
 
 void hud__draw(const map_view_t *view, const hud_state_t *state, int width, int height) {
-    display__set_text_size(1);
-    display__get_font_metrics(&s_char_w, &s_char_h);
+    hud__layout(width, height);
+    display__set_text_size(s_scale);
     display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
     bool epaper = display__is_epaper();
     s_panel = epaper ? BRUCE_COLOR_BLACK : HUD_GREY_PANEL;
@@ -487,7 +544,7 @@ void hud__draw(const map_view_t *view, const hud_state_t *state, int width, int 
     } else {
         hud__draw_search(view, state, width);
         hud__draw_zoom(view, state->nav_mode, width);
-        hud__draw_coordinates(view);
+        hud__draw_coordinates(view, width);
     }
     hud__draw_scale(view, height);
     hud__draw_attribution(width, height);
@@ -502,10 +559,10 @@ void hud__draw(const map_view_t *view, const hud_state_t *state, int width, int 
         hud__draw_button(HUD_BUTTON_TURN_RIGHT, "arrow-right-bold", HUD_TEXT, width, height);
     }
     if (state->status != NULL) {
-        hud__pill(state->status, state->status_icon, HUD_MARGIN, top, HUD_ACCENT);
+        hud__draw_status(state->status, state->status_icon, top, width, HUD_ACCENT);
         top += hud__pill_height() + 2;
     }
-    if (state->gps_status != NULL) hud__pill(state->gps_status, "crosshairs", HUD_MARGIN, top, HUD_TEXT);
+    if (state->gps_status != NULL) hud__draw_status(state->gps_status, "crosshairs", top, width, HUD_TEXT);
     if (state->speed) hud__draw_speed(state->speed_kmh, height);
     if (state->summary != NULL) hud__draw_summary(state->summary, width, height);
     hud__draw_hint(state->hint, state->hint_icon, width, height);

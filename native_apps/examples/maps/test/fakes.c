@@ -10,6 +10,7 @@
 #include "core_sdk/http.h"
 #include "core_sdk/icon.h"
 #include "core_sdk/memory.h"
+#include "core_sdk/motion.h"
 #include "core_sdk/runtime.h"
 #include "core_sdk/storage.h"
 #include "core_sdk/net.h"
@@ -20,6 +21,8 @@ void fakes__reset(void) {
     memset(&fakes, 0, sizeof(fakes));
     fakes.width = 240;
     fakes.height = 135;
+    fakes.ui_scale = 1;
+    fakes.text_size = 1;
     fakes.decode_size = 256;
     fakes.http_status = 200;
     fakes.http_body_len = 1000;
@@ -168,7 +171,7 @@ bruce_result_t display__draw_rgb_bitmap(int16_t x, int16_t y, const uint16_t *bi
 static bruce_display_color_t s_text_color;
 
 bruce_result_t display__draw_string(const char *text, int16_t x, int16_t y) {
-    fake_draw_t *draw = fakes__record(FAKE_STRING, x, y, 0, 0, s_text_color);
+    fake_draw_t *draw = fakes__record(FAKE_STRING, x, y, 0, (int)(8 * fakes.text_size), s_text_color);
     if (draw != NULL) snprintf(draw->text, sizeof(draw->text), "%s", text);
     return BRUCE_OK;
 }
@@ -223,8 +226,15 @@ bruce_result_t display__set_text_bg_color(uint32_t color) {
 }
 
 bruce_result_t display__set_text_size(float size) {
-    (void)size;
+    fakes.text_size = size;
     return BRUCE_OK;
+}
+
+int display__ui_scale(void) { return fakes.ui_scale; }
+
+bruce_result_t motion__read(bruce_motion_t *out) {
+    *out = (bruce_motion_t){0};
+    return BRUCE_ERR_UNSUPPORTED;
 }
 
 bruce_result_t display__get_font_metrics(int16_t *out_char_width, int16_t *out_char_height) {

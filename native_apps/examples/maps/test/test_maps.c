@@ -16,7 +16,11 @@ static void start(void) {
     app.running = true;
 }
 
-static void stop(void) { tiles__deinit(&app.tiles); }
+static void stop(void) {
+    search__cancel(&app.search);
+    maps__end_route(&app);
+    tiles__deinit(&app.tiles);
+}
 
 static void press(bruce_input_type_t type, int32_t code) {
     bruce_input_event_t event = {.type = type, .action = BRUCE_INPUT_PRESS, .code = code};
@@ -390,12 +394,12 @@ static void menu_offers_clear_pin_with_a_pin(void) {
     fakes.choice_result = BRUCE_OK;
     fakes.choice = 3;
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 8u);
+    CHECK_EQ(fakes.choice_count, 9u);
     CHECK_STR(fakes.choice_labels[3], "Clear pin");
     CHECK(!app.hud.pin);
     CHECK(app.hud.place == NULL);
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 7u);
+    CHECK_EQ(fakes.choice_count, 8u);
     stop();
 }
 
@@ -410,13 +414,13 @@ static void coordinates_name_the_pin(void) {
 static void menu_toggles_online_and_saves(void) {
     start();
     fakes.choice_result = BRUCE_OK;
-    fakes.choice = 3;
+    fakes.choice = 4;
     maps__menu(&app);
-    CHECK_STR(fakes.choice_right_text[3], "Off");
+    CHECK_STR(fakes.choice_right_text[4], "Off");
     CHECK(app.tiles.online);
     CHECK_STR(fakes__config_get("tiles.online"), "true");
     maps__menu(&app);
-    CHECK_STR(fakes.choice_right_text[3], "On");
+    CHECK_STR(fakes.choice_right_text[4], "On");
     CHECK(!app.tiles.online);
     stop();
 }
@@ -424,14 +428,14 @@ static void menu_toggles_online_and_saves(void) {
 static void menu_toggles_big_and_saves(void) {
     start();
     fakes.choice_result = BRUCE_OK;
-    fakes.choice = 4;
+    fakes.choice = 5;
     maps__menu(&app);
-    CHECK_STR(fakes.choice_labels[4], "Bigger text");
-    CHECK_STR(fakes.choice_right_text[4], "Off");
+    CHECK_STR(fakes.choice_labels[5], "Bigger text");
+    CHECK_STR(fakes.choice_right_text[5], "Off");
     CHECK(app.view.big);
     CHECK_STR(fakes__config_get("view.big"), "true");
     maps__menu(&app);
-    CHECK_STR(fakes.choice_right_text[4], "On");
+    CHECK_STR(fakes.choice_right_text[5], "On");
     CHECK(!app.view.big);
     stop();
 }
@@ -440,12 +444,12 @@ static void menu_hides_nav_mode_with_keyboard_or_touch(void) {
     start();
     fakes.has_keyboard = true;
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 6u);
+    CHECK_EQ(fakes.choice_count, 7u);
     CHECK_STR(fakes.choice_labels[0], "Search");
     fakes.has_keyboard = false;
     fakes.has_touch = true;
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 6u);
+    CHECK_EQ(fakes.choice_count, 7u);
     CHECK_STR(fakes.choice_labels[0], "Search");
     stop();
 }
@@ -453,7 +457,7 @@ static void menu_hides_nav_mode_with_keyboard_or_touch(void) {
 static void menu_exit_stops(void) {
     start();
     fakes.choice_result = BRUCE_OK;
-    fakes.choice = 5;
+    fakes.choice = 6;
     maps__menu(&app);
     CHECK(!app.running);
     stop();
@@ -492,12 +496,12 @@ static void status_reflects_loading_and_network(void) {
 static void menu_has_icons_and_back_last(void) {
     start();
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 7u);
+    CHECK_EQ(fakes.choice_count, 8u);
     CHECK_STR(fakes.choice_icons[0], "arrow-up-down");
-    CHECK_STR(fakes.choice_labels[6], "Back");
-    CHECK_STR(fakes.choice_icons[6], "arrow-left");
-    CHECK_STR(fakes.choice_icons[4], "format-size");
-    CHECK_STR(fakes.choice_icons[5], "power");
+    CHECK_STR(fakes.choice_labels[7], "Back");
+    CHECK_STR(fakes.choice_icons[7], "arrow-left");
+    CHECK_STR(fakes.choice_icons[5], "format-size");
+    CHECK_STR(fakes.choice_icons[6], "power");
     app.hud.nav_mode = HUD_NAV_LEFT_RIGHT;
     maps__menu(&app);
     CHECK_STR(fakes.choice_icons[0], "plus");
@@ -507,7 +511,7 @@ static void menu_has_icons_and_back_last(void) {
 static void menu_back_just_closes(void) {
     start();
     fakes.choice_result = BRUCE_OK;
-    fakes.choice = 6;
+    fakes.choice = 7;
     map_view_t before = app.view;
     maps__menu(&app);
     CHECK(app.running);
@@ -533,6 +537,8 @@ static void first_touch_shows_zoom_buttons(void) {
 
 static void tapping_zoom_buttons_zooms(void) {
     start();
+    fakes.ui_scale = 2;
+    hud__layout(240, 135);
     hud_rect_t in = hud__button_rect(HUD_BUTTON_ZOOM_IN, 240, 135);
     hud_rect_t out = hud__button_rect(HUD_BUTTON_ZOOM_OUT, 240, 135);
     touch(BRUCE_INPUT_PRESS, in.x + 2, in.y + 2);
@@ -541,6 +547,8 @@ static void tapping_zoom_buttons_zooms(void) {
     touch(BRUCE_INPUT_PRESS, out.x + out.w - 1, out.y + out.h - 1);
     touch(BRUCE_INPUT_RELEASE, out.x + out.w - 1, out.y + out.h - 1);
     CHECK_EQ(app.view.zoom, 10);
+    fakes.ui_scale = 1;
+    hud__layout(240, 135);
     stop();
 }
 
@@ -690,7 +698,7 @@ static void menu_turns_gps_off(void) {
     start();
     app.gps_available = true;
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 8u);
+    CHECK_EQ(fakes.choice_count, 9u);
     maps__locate(&app);
     gps_here(50.1, 20.1);
     fakes.choice_result = BRUCE_OK;
@@ -745,7 +753,7 @@ static void gps_error_hides_location(void) {
     CHECK(!app.hud.locate_button);
     CHECK(app.hud.gps_status == NULL);
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 7u);
+    CHECK_EQ(fakes.choice_count, 8u);
     stop();
 }
 
@@ -779,7 +787,7 @@ static void directions_preview_steps_through_the_route(void) {
     touch(BRUCE_INPUT_PRESS, banner.x + 10, banner.y + 10);
     CHECK_STR(app.hud.banner_text, "Turn left onto N1");
     CHECK_STR(app.hud.banner_then, "Arrive at the destination");
-    press(BRUCE_INPUT_KEY, BRUCE_INPUT_CODE_BACK);
+    press(BRUCE_INPUT_BUTTON, BRUCE_INPUT_CODE_BACK);
     CHECK(app.running);
     CHECK_EQ(app.route.point_count, 0u);
     CHECK(app.hud.banner_step == NULL);

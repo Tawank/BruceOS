@@ -46,6 +46,8 @@ typedef struct {
 
 typedef struct {
     int width, height;
+    int ui_scale;
+    float text_size;
     fake_draw_t draws[FAKE_DRAWS_MAX];
     size_t draw_count;
     int frames;

@@ -807,6 +807,7 @@ static bool maps__hit_button(hud_button_t button, int32_t x, int32_t y) {
 /* Drag pans; the +/- buttons show from the start on touch screens, and with the first touch (a mouse) otherwise. */
 static void maps__touch(maps_t *app, const bruce_input_event_t *event) {
     if (event->action == BRUCE_INPUT_PRESS) {
+        hud__layout(display__width(), display__height());
         app->dirty |= !app->hud.zoom_buttons;
         app->hud.zoom_buttons = true;
         app->touch_on_button = true;

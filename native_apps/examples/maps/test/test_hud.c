@@ -291,7 +291,35 @@ static void epaper_panels_are_black(void) {
     CHECK(fakes__count(FAKE_ROUND_RECT) > 0 && fakes.draws[0].color != BRUCE_COLOR_BLACK);
 }
 
+static void ui_scale_sizes_labels_and_keeps_touch_targets_separate(void) {
+    fakes.ui_scale = 2;
+    hud_state_t state = {.zoom_buttons = true, .menu_button = true, .locate_button = true};
+    draw(0, 0, 15, state, 240, 135);
+    const fake_draw_t *search = fakes__find_string("Search");
+    const fake_draw_t *plus = fakes__find_icon("plus");
+    CHECK(search != NULL && search->h == 16);
+    hud_rect_t in = hud__button_rect(HUD_BUTTON_ZOOM_IN, 240, 135);
+    hud_rect_t menu = hud__button_rect(HUD_BUTTON_MENU, 240, 135);
+    CHECK(menu.x >= 0 && menu.x + menu.w <= in.x);
+    CHECK(plus != NULL && plus->y >= in.y && plus->y + plus->h <= in.y + in.h);
+    CHECK(in.y + in.h <= 135);
+}
+
+static void ui_scale_is_limited_by_the_viewport(void) {
+    fakes.ui_scale = 4;
+    draw(0, 0, 15, (hud_state_t){0}, 240, 135);
+    const fake_draw_t *zoom = fakes__find_string("z15");
+    CHECK(zoom != NULL && zoom->h == 16);
+    fakes__reset();
+    fakes.ui_scale = 4;
+    draw(0, 0, 15, (hud_state_t){0}, 480, 320);
+    zoom = fakes__find_string("z15");
+    CHECK(zoom != NULL && zoom->h == 32);
+}
+
 SUITE(hud_tests,
+      TEST(ui_scale_sizes_labels_and_keeps_touch_targets_separate),
+      TEST(ui_scale_is_limited_by_the_viewport),
       TEST(epaper_panels_are_black),
       TEST(shows_centre_coordinates),
       TEST(negative_coordinates_keep_sign),
