@@ -9,6 +9,7 @@
 
 #include "core/hid/hid_keyboard.h"
 #include "core/pointer/pointer.h"
+#include "core/usb/usb_host_internal.h"
 #include "core/usb/usb_internal.h"
 #include "esp_intr_alloc.h"
 #include "esp_log.h"
@@ -17,7 +18,7 @@
 #include "freertos/task.h"
 #include "hal/hal.h"
 #include "hal/hal_charger.h"
-#include "usb/usb_host.h"
+#include "usb/usb_helpers.h"
 
 #define USB_HOST__WAIT_MS 15000
 #define USB_HOST__STEP_MS 10
@@ -55,6 +56,7 @@ typedef struct usb_host__session {
     uint8_t new_address; /* 0: none waiting to be opened. */
     bool gone;
     bool control_done;
+    bool ethernet;
     bool mouse; /* Some input is a mouse: the pointer needs polling. */
     int input_count;
     usb_host__input_t inputs[USB_HOST__MAX_INPUTS];
@@ -147,32 +149,80 @@ static void usb_host__report(usb_transfer_t *transfer) {
     input->in_busy = usb_host_transfer_submit(transfer) == ESP_OK;
 }
 
+void usb_host__step(void) {
+    usb_host__pump(&s_session);
+}
+
 static void usb_host__control_done(usb_transfer_t *transfer) {
     ((usb_host__session_t *)transfer->context)->control_done = true;
+}
+
+bool usb_host__control(usb_device_handle_t device, uint8_t request_type, uint8_t request, uint16_t value,
+                       uint16_t index, void *data, uint16_t length, uint16_t *received) {
+    usb_host__session_t *session = &s_session;
+    if (received != NULL) *received = 0;
+    if (session->gone || s_stop) return false;
+
+    bool in = (request_type & USB_BM_REQUEST_TYPE_DIR_IN) != 0;
+    size_t wire_length = length;
+    if (in && length != 0) {
+        const usb_device_desc_t *descriptor;
+        if (usb_host_get_device_descriptor(device, &descriptor) != ESP_OK || descriptor->bMaxPacketSize0 == 0) {
+            return false;
+        }
+        wire_length = usb_round_up_to_mps(length, descriptor->bMaxPacketSize0);
+    }
+    usb_transfer_t *control = NULL;
+    if (usb_host_transfer_alloc(USB_SETUP_PACKET_SIZE + wire_length, 0, &control) != ESP_OK) return false;
+
+    usb_setup_packet_t *setup = (usb_setup_packet_t *)control->data_buffer;
+    *setup = (usb_setup_packet_t){
+        .bmRequestType = request_type, .bRequest = request, .wValue = value, .wIndex = index, .wLength = length,
+    };
+    if (!in && length != 0) memcpy(control->data_buffer + USB_SETUP_PACKET_SIZE, data, length);
+    control->num_bytes = USB_SETUP_PACKET_SIZE + wire_length;
+    control->device_handle = device;
+    control->callback = usb_host__control_done;
+    control->context = session;
+    session->control_done = false;
+
+    bool sent = usb_host_transfer_submit_control(session->client, control) == ESP_OK;
+    TickType_t start = xTaskGetTickCount();
+    while (sent && !session->control_done && !session->gone && !s_stop &&
+           xTaskGetTickCount() - start < pdMS_TO_TICKS(USB_HOST__CONTROL_MS)) {
+        usb_host__step();
+    }
+    bool interrupted = sent && !session->control_done;
+    if (interrupted) {
+        /* EP0 belongs to the USB stack. Power down the host controller's
+         * root port to cancel the request before closing its device. */
+        if (!session->gone) {
+            ESP_LOGW(TAG, "control request interrupted, stopping USB host");
+            s_stop = true;
+            (void)usb_host_lib_set_root_port_power(false);
+        }
+        while (!session->control_done) usb_host__step();
+    }
+
+    bool ok = sent && !interrupted && control->status == USB_TRANSFER_STATUS_COMPLETED &&
+              control->actual_num_bytes >= USB_SETUP_PACKET_SIZE;
+    if (ok && in && length != 0) {
+        size_t count = control->actual_num_bytes - USB_SETUP_PACKET_SIZE;
+        if (count > length) count = length;
+        memcpy(data, control->data_buffer + USB_SETUP_PACKET_SIZE, count);
+        if (received != NULL) *received = count;
+    }
+    (void)usb_host_transfer_free(control);
+    return ok;
 }
 
 /* Boot devices send boot reports only once asked to. One that refuses may
  * still send boot-like reports, so the answer doesn't matter. */
 static void usb_host__set_boot_protocol(usb_host__session_t *session, uint8_t interface) {
-    usb_transfer_t *control = NULL;
-    if (usb_host_transfer_alloc(USB_SETUP_PACKET_SIZE, 0, &control) != ESP_OK) return;
-    usb_setup_packet_t *setup = (usb_setup_packet_t *)control->data_buffer;
-    setup->bmRequestType = USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_CLASS | USB_BM_REQUEST_TYPE_RECIP_INTERFACE;
-    setup->bRequest = USB_HOST__HID_SET_PROTOCOL;
-    setup->wValue = 0;
-    setup->wIndex = interface;
-    setup->wLength = 0;
-    control->num_bytes = USB_SETUP_PACKET_SIZE;
-    control->device_handle = session->device;
-    control->bEndpointAddress = 0;
-    control->callback = usb_host__control_done;
-    control->context = session;
-    session->control_done = false;
-    bool sent = usb_host_transfer_submit_control(session->client, control) == ESP_OK;
-    for (int waited = 0; sent && !session->control_done && waited < USB_HOST__CONTROL_MS; waited += 2 * USB_HOST__STEP_MS) {
-        usb_host__pump(session);
-    }
-    if (session->control_done || !sent) (void)usb_host_transfer_free(control);
+    (void)usb_host__control(session->device,
+                           USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_CLASS |
+                               USB_BM_REQUEST_TYPE_RECIP_INTERFACE,
+                           USB_HOST__HID_SET_PROTOCOL, 0, interface, NULL, 0, NULL);
 }
 
 /* Every boot keyboard and mouse interface of the device (a combo receiver has
@@ -219,6 +269,7 @@ static void usb_host__notify(const char *title, const char *text) {
 /* What a device is, for the user: the most telling class among its
  * interfaces, as the USB-IF assigns them. */
 static const char *usb_host__kind(const usb_device_desc_t *device, const usb_config_desc_t *config) {
+    if (usb_ethernet__is_adapter(device, config)) return "Ethernet adapter";
     bool keyboard = false, mouse = false, hid = false, drive = false, serial = false, audio = false,
          hub = device != NULL && device->bDeviceClass == 0x09, vendor = false;
     if (config != NULL) {
@@ -279,6 +330,10 @@ static void usb_host__close_input(usb_host__session_t *session, usb_host__input_
 
 static void usb_host__close(usb_host__session_t *session) {
     if (session->device == NULL) return;
+    if (session->ethernet) {
+        usb_ethernet__close();
+        session->ethernet = false;
+    }
     for (int i = 0; i < session->input_count; ++i) usb_host__close_input(session, &session->inputs[i]);
     (void)usb_host_device_close(session->client, session->device);
     session->device = NULL;
@@ -292,6 +347,7 @@ static bool usb_host__start_input(usb_host__session_t *session, usb_host__input_
     input->claimed = usb_host_interface_claim(session->client, session->device, input->interface, 0) == ESP_OK;
     if (!input->claimed) return false;
     usb_host__set_boot_protocol(session, input->interface);
+    if (session->gone || s_stop) return false;
     if (usb_host_transfer_alloc(input->size, 0, &input->in) != ESP_OK) {
         input->in = NULL;
         return false;
@@ -305,8 +361,7 @@ static bool usb_host__start_input(usb_host__session_t *session, usb_host__input_
     return input->in_busy;
 }
 
-/* Opens a new device; keeps it if it has a boot keyboard or mouse, taking
- * every one it has, so a combo receiver feeds both. */
+/* Keeps an Ethernet adapter or a device with boot keyboard/mouse interfaces. */
 static void usb_host__open(usb_host__session_t *session, uint8_t address) {
     if (usb_host_device_open(session->client, address, &session->device) != ESP_OK) {
         session->device = NULL;
@@ -329,6 +384,7 @@ static void usb_host__open(usb_host__session_t *session, uint8_t address) {
     }
     ESP_LOGI(TAG, "device at %u: %s", address, text);
     usb_host__notify("USB device connected", text);
+    session->ethernet = usb_ethernet__open(session->client, session->device, descriptor, config);
     int started = 0;
     for (int i = 0; i < session->input_count; ++i) {
         usb_host__input_t *input = &session->inputs[i];
@@ -340,7 +396,7 @@ static void usb_host__open(usb_host__session_t *session, uint8_t address) {
             input->protocol = 0; /* Closed: no reports, nothing to release again. */
         }
     }
-    if (started == 0) {
+    if (started == 0 && !session->ethernet) {
         usb_host__close(session);
         return;
     }
@@ -365,6 +421,7 @@ static void usb_host__serve(usb_host__session_t *session) {
         }
         usb_host__pump(session);
         usb_drive__poll();
+        if (session->ethernet && !session->gone) usb_ethernet__poll();
         if (session->mouse) pointer__poll();
         if (session->new_address != 0) {
             uint8_t address = session->new_address;
@@ -424,7 +481,12 @@ bruce_result_t device__usb_host_start(void) {
      * drivers (RMT for the LEDs, GPIO interrupts) have taken their lines.
      * Peripheral 0, the default: the S3's only OTG, the P4's high-speed one
      * (the port the device modes use too). */
-    const usb_host_config_t host_config = {.intr_flags = ESP_INTR_FLAG_LOWMED};
+    const usb_host_config_t host_config = {
+        .intr_flags = ESP_INTR_FLAG_LOWMED,
+#if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+        .enum_filter_cb = usb_ethernet__enum_filter,
+#endif
+    };
     const char *step = "install";
     esp_err_t err = usb_host_install(&host_config);
     if (err == ESP_OK) {

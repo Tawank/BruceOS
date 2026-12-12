@@ -1432,21 +1432,23 @@ static void cellular__data_stop(void) {
 }
 
 /* esp-netif keeps a started Wi-Fi station as the default interface even
- * while it is not connected, so pick it here: Wi-Fi when connected, else the
- * data link, whose DNS servers come back since Wi-Fi's DHCP replaced them. */
+ * while it is not connected. Prefer a wired connection with an address,
+ * then connected Wi-Fi, then mobile data. */
 static void cellular__data_route(void) {
     esp_netif_t *wifi = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     esp_netif_ip_info_t info;
     bool use_wifi = wifi != NULL && wifi__is_connected_internal() && esp_netif_get_ip_info(wifi, &info) == ESP_OK &&
                     info.ip.addr != 0;
-    esp_netif_t *route = use_wifi ? wifi : s_data_connected ? s_ppp : NULL;
+    esp_netif_t *route = network__usb_ethernet_online();
+    if (route == NULL) route = use_wifi ? wifi : s_data_connected ? s_ppp : NULL;
     if (route == NULL || esp_netif_get_default_netif() == route) return;
     (void)esp_netif_set_default_netif(route);
     if (route == s_ppp) {
         (void)esp_netif_set_dns_info(s_ppp, ESP_NETIF_DNS_MAIN, &s_ppp_dns[0]);
         (void)esp_netif_set_dns_info(s_ppp, ESP_NETIF_DNS_BACKUP, &s_ppp_dns[1]);
     }
-    ESP_LOGW(TAG, "internet now goes over %s", route == s_ppp ? "mobile data" : "Wi-Fi");
+    const char *transport = route == s_ppp ? "mobile data" : route == wifi ? "Wi-Fi" : "Ethernet";
+    ESP_LOGW(TAG, "internet now goes over %s", transport);
 }
 
 /* Keeps the data link up while mobile data is on. Runs on the modem task. */

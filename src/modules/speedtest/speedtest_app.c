@@ -53,7 +53,7 @@ typedef struct {
     const char *failure;
     bool running;
     bool restart;
-    bool wifi; /* The link in use when the test began. */
+    const char *test_link; /* The uplink when the test began. */
     /* One request at a time. */
     bruce_http_job_id_t job;
     bool job_active;
@@ -140,8 +140,13 @@ static void speed__fail(speed_t *speed, const char *failure) {
 
 /* ---- Phases ------------------------------------------------------------------ */
 
+static const char *speed__online_link(void) {
+    if (net__is_using_ethernet()) return "Ethernet";
+    return wifi__is_connected() ? "Wi-Fi" : "Mobile data";
+}
+
 static void speed__start_latency(speed_t *speed) {
-    speed->wifi = wifi__is_connected();
+    speed->test_link = speed__online_link();
     speed->phase = PHASE_LATENCY;
     speed->pings = 0;
     speed->latency_ms = 0;
@@ -184,6 +189,7 @@ static void speed__start_upload(speed_t *speed) {
 
 static void speed__start(speed_t *speed) {
     speed__stop_job(speed);
+    speed->test_link = NULL;
     speed->down_mbps = 0;
     speed->up_mbps = 0;
     speed->live_mbps = 0;
@@ -384,10 +390,10 @@ static int speed__progress(const speed_t *speed) {
 
 static void speed__update(speed_t *speed) {
     char text[48];
-    bool online = speed__testing(speed) || speed->phase == PHASE_DONE ? true : net__is_online();
-    const char *link = !online ? "Not connected" : (speed->phase == PHASE_IDLE ? wifi__is_connected() : speed->wifi)
-                                                       ? "Wi-Fi"
-                                                       : "Mobile data";
+    const char *link = speed->test_link;
+    if (link == NULL || (speed->phase == PHASE_FAILED && !net__is_online())) {
+        link = net__is_online() ? speed__online_link() : "Not connected";
+    }
     snprintf(text, sizeof(text), "Speed test - %s", link);
     speed__set_text(speed->link, text);
 

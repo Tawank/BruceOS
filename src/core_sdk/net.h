@@ -17,10 +17,13 @@
  */
 
 /**
- * @brief Whether the device can reach the internet now, over Wi-Fi or mobile
- * data. Not permission-gated.
+ * @brief Whether the device can reach the internet now, over USB Ethernet, Wi-Fi,
+ * or mobile data. Not permission-gated.
  */
 bool net__is_online(void);
+
+/** Whether USB Ethernet is online and selected as the default uplink. */
+bool net__is_using_ethernet(void);
 
 /**
  * @brief Starts getting online without waiting.

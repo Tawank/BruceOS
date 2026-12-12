@@ -236,6 +236,7 @@ idf_component_register(SRCS
                     "core/usb/usb.c"
                     "core/usb/usb_device.c"
                     "core/usb/usb_drive.c"
+                    "core/usb/usb_ethernet.c"
                     "core/usb/usb_host.c"
                     "core/usb/usb_serial.c"
                     "hal/drivers/display/lcd.c"

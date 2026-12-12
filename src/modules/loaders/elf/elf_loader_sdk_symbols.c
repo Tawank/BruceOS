@@ -2380,6 +2380,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(wifi__connect_known_start),
     ESP_ELFSYM_EXPORT(wifi__connect_known_poll),
     ESP_ELFSYM_EXPORT(net__is_online),
+    ESP_ELFSYM_EXPORT(net__is_using_ethernet),
     ESP_ELFSYM_EXPORT(net__connect_start),
     ESP_ELFSYM_EXPORT(net__connect_poll),
     ESP_ELFSYM_EXPORT(wifi__setup_ap),

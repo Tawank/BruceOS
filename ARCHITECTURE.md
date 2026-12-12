@@ -654,15 +654,15 @@ frame size of 1500) and opens DLC 0 to 2. From then on the UART carries
 and DLC 2 dials `ATD*99#` (after `AT+CGDCONT=1` when an APN is set) and then
 carries PPP for an esp-netif PPP interface. esp-netif keeps a started Wi-Fi
 station as the default interface even while it is not connected, so Core
-picks the default itself: Wi-Fi while it is connected with an address,
-otherwise the data link, with the DNS servers the network gave it put back.
+picks the default itself in this order: USB Ethernet with an address,
+connected Wi-Fi with an address, then mobile data with its DNS servers.
 Core watches the PPP phase and dials again 10 seconds after the link drops
 (LCP echo notices a dead one); a registration report in between does not
 end a running link. A DLC 2 that still sits in data mode from the last link
 gets `+++` (a second of silence on each side, per the manual) and `ATH`.
 
 Apps that only need the internet don't touch Wi-Fi: `net__is_online()` is
-true while Wi-Fi or mobile data is up, and `net__connect_start()` /
+true while USB Ethernet, Wi-Fi or mobile data is up, and `net__connect_start()` /
 `net__connect_poll()` first wait up to 15 seconds for mobile data that is
 turned on and still connecting (e.g. just after boot), and only then, or
 when it is off, join a saved Wi-Fi network (Wi-Fi's own connect, without the
@@ -1249,10 +1249,7 @@ after TinyUSB is uninstalled.
 
 ### USB host
 
-`device__usb_host_start()` (`core/usb/usb_host.c`; Config > USB Mode > Host, `config usb host [on|off]`) turns the USB port into a host for one input
-device; boot-protocol keyboards and mice are the classes taken so far,
-every boot keyboard and mouse interface of the device at once (a combo
-receiver has one of each, each with its own interrupt endpoint and keys down).
+`device__usb_host_start()` (`core/usb/usb_host.c`; Config > USB Mode > Host, `config usb host [on|off]`) turns the USB port into a host. Boot-protocol keyboards and mice can use every boot interface on the same device, each with its own interrupt endpoint and key state.
 It refuses with `BRUCE_ERR_BUSY` while a USB device mode holds the port. It needs a charger chip that can power the port (`hal_charger_set_otg()`:
 the SY6970's boost, which the T-Deck MAX enables with its OTG pin pulled high)
 and refuses with `BRUCE_ERR_BUSY` while a computer or charger is plugged in:
@@ -1273,6 +1270,15 @@ the SY6970 leaves its boost only above 6 V, so it would push 5 V against them.
   the overlay moves, and a drag is sent, at most every 30 ms (150 ms on
   e-paper, where each move is a partial refresh), repainting just the old
   and new 8x12 boxes, and the pointer hides after 3 s still.
+- **USB Ethernet** uses one adapter exposing CDC-ECM. In Host mode, plug in
+  the adapter and connect it to a network with DHCP. Bruce reports the
+  assigned IPv4 address. The `USB_ETH` interface shares the Core network
+  stack, so transport-neutral apps such as HTTP clients can use it with
+  Wi-Fi off. Ethernet has higher default route priority than Wi-Fi station.
+  Cable or adapter removal brings the Ethernet route down. Known RTL815x
+  adapters can select a secondary USB configuration for ECM when
+  `CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK` is enabled. Adapters whose
+  ECM configuration is discovered after enumeration need to be replugged.
 - **End:** the device unplugged, none within 15 s, or
   `device__usb_host_stop()`. The task frees the host library, gives the pins
   back to the console (`usb_new_phy()` with `USB_PHY_CTRL_SERIAL_JTAG`; the

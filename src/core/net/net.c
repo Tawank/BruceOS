@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "core/cellular/cellular.h"
+#include "core/network/network.h"
 #include "core/wifi/wifi_common.h"
 #include "esp_timer.h"
 
@@ -11,7 +12,14 @@
 static volatile int64_t s_connect_started_us;
 static volatile bool s_wifi_started;
 
-bool net__is_online(void) { return wifi__is_connected_internal() || cellular__data_online(); }
+bool net__is_online(void) {
+    return network__usb_ethernet_online() != NULL || wifi__is_connected_internal() || cellular__data_online();
+}
+
+bool net__is_using_ethernet(void) {
+    esp_netif_t *ethernet = network__usb_ethernet_online();
+    return ethernet != NULL && esp_netif_get_default_netif() == ethernet;
+}
 
 static bool net__mobile_waiting(void) {
     return cellular__data_pending() && esp_timer_get_time() - s_connect_started_us < NET__MOBILE_WAIT_US;

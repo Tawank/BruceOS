@@ -1,5 +1,11 @@
 menu "Bruce hardware configuration"
 
+    config BRUCE_USB_ETHERNET
+        bool
+        default y if SOC_USB_OTG_SUPPORTED
+        select USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+        select ESP_NETIF_SET_DNS_PER_DEFAULT_NETIF
+
     config BRUCE_QEMU_TEST_MODE
         bool "QEMU self-test mode"
         default n
