@@ -1268,13 +1268,16 @@ the SY6970 leaves its boost only above 6 V, so it would push 5 V against them.
   down), into `input__inject()`.
   The device connection banner shows a snapshot of the controller's allocated
   and total host channels from `hal/hal_usb.c`.
-- **Config > USB > USB Host devices** lists enumerated devices, including
-  hubs, with their USB addresses, vendor/product IDs and the controller's
-  channel usage. The ESP32-S3 has eight hardware channels. Each device uses
-  a control channel, and each claimed non-control endpoint uses another.
-  Release device gives up the interfaces Core claimed for HID input or
-  Ethernet or safely ejects a mounted USB drive. The device remains enumerated
-  until unplugged. Replug it to use it again.
+- **Config > USB > USB Host devices** starts Host mode on entry and lists
+  enumerated devices, including hubs, with their USB addresses, vendor/product IDs and the controller's
+  channel usage. The list refreshes automatically while open. Each row shows
+  the channels allocated to that device. The ESP32-S3 has eight hardware
+  channels. Each device uses a control channel, and each claimed non-control
+  endpoint uses another.
+  Device rows show icons by type. `Release device` gives up the interfaces
+  Core claimed for HID input or Ethernet. `Eject drive` safely unmounts a
+  USB drive. After either action succeeds, the row shows `Released` until
+  the device is unplugged. The control channel remains allocated until then.
 - **Mouse** (`core/pointer/pointer.c`): a mouse is a finger. The left button
   is a touch where the pointer is (press, drag, release), so every app that
   takes touch takes the mouse with no change; right is Back, middle Select,

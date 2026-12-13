@@ -198,9 +198,14 @@ uint32_t usb_drive__release_id(uint8_t address) {
 }
 
 static bruce_result_t usb_drive__eject_locked(unsigned index) {
+    uint8_t address = s_drives[index].address;
     bruce_result_t result = usb_drive__release_locked(index, false);
-    if (result == BRUCE_OK) usb_drive__notify("Safe to unplug", storage__usb_mount_path(index));
-    else if (result == BRUCE_ERR_BUSY) usb_drive__notify("USB drive in use", storage__usb_mount_path(index));
+    if (result == BRUCE_OK) {
+        usb_host__mark_released(address);
+        usb_drive__notify("Safe to unplug", storage__usb_mount_path(index));
+    } else if (result == BRUCE_ERR_BUSY) {
+        usb_drive__notify("USB drive in use", storage__usb_mount_path(index));
+    }
     return result;
 }
 

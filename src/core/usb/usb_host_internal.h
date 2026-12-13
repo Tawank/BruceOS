@@ -19,6 +19,7 @@ void usb_host__step(void);
 
 /* Host task only. Identifies one attachment so a stale menu cannot release a replacement. */
 uint32_t usb_host__new_release_id(void);
+void usb_host__mark_released(uint8_t address);
 uint32_t usb_drive__release_id(uint8_t address);
 bool usb_drive__release(uint32_t id);
 

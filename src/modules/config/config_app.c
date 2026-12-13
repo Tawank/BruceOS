@@ -900,16 +900,15 @@ typedef struct {
 } config_app__usb_mode_info_t;
 
 static const config_app__usb_mode_info_t s_usb_modes[] = {
-    {BRUCE_USB_MODE_CONSOLE, "console", "Serial", "Default: the USB port is Bruce's serial console."},
+    {BRUCE_USB_MODE_CONSOLE, "console", "Serial", "USB serial console (default)."},
     {BRUCE_USB_MODE_HOST, "host", "Host",
-     "Plug in a keyboard, mouse, pendrive (opens at /usb) or serial adapter."},
+     "Keyboard, mouse, USB drive (/usb), or serial adapter."},
     {BRUCE_USB_MODE_DRIVE, "drive", "USB Drive (SD Card)",
-     "Plug Bruce into a computer: the SD card shows up as a drive. Bruce can't use the card meanwhile; eject it "
-     "on the computer before switching back."},
+     "Shares the SD card with a computer. Eject it there before switching back."},
     {BRUCE_USB_MODE_MTP, "mtp", "MTP File Transfer",
-     "Plug Bruce into a computer: internal storage and SD card show up like a phone's. macOS needs an MTP app."},
+     "Shares internal storage and SD. macOS needs an MTP app."},
     {BRUCE_USB_MODE_HID, "hid", "HID BadUSB",
-     "Plug Bruce into a computer: Bruce types and clicks on it (BadUSB, Remote Keyboard, Clicker)."},
+     "Keyboard and mouse for BadUSB, Remote Keyboard, and Clicker."},
 };
 #define CONFIG_APP__USB_MODE_COUNT (sizeof(s_usb_modes) / sizeof(s_usb_modes[0]))
 
@@ -953,7 +952,11 @@ static int config_app__usb_mode_gui(void) {
             if (!usb__mode_supported(s_usb_modes[i].mode)) continue;
             /* Host takes Serial's place as the default: the console isn't on this port. */
             if (s_usb_modes[i].mode == BRUCE_USB_MODE_CONSOLE && usb__host_by_default()) continue;
-            choices[count++] = (bruce_dialog_choice_t){.label = s_usb_modes[i].label, .value = s_usb_modes[i].name};
+            choices[count++] = (bruce_dialog_choice_t){
+                .label = s_usb_modes[i].label,
+                .value = s_usb_modes[i].name,
+                .icon_name = s_usb_modes[i].mode == BRUCE_USB_MODE_DRIVE ? "sd" : NULL,
+            };
         }
         choices[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
         size_t selected = 0;
@@ -969,42 +972,77 @@ static int config_app__usb_mode_gui(void) {
     }
 }
 
+static const char *config_app__usb_device_icon(const bruce_usb_host_device_t *device) {
+    const char *kind = device->kind;
+    if (device->released) return "eject";
+    if (strcmp(kind, "Keyboard") == 0) return "keyboard";
+    if (strcmp(kind, "Mouse") == 0) return "mouse";
+    if (strcmp(kind, "USB hub") == 0) return "usb";
+    if (strcmp(kind, "USB drive") == 0) return "sd";
+    if (strcmp(kind, "Ethernet adapter") == 0) return "lan-connect";
+    if (strcmp(kind, "Serial adapter") == 0) return "console";
+    if (strcmp(kind, "Audio device") == 0) return "volume-high";
+    return "usb";
+}
+
+static bruce_result_t config_app__usb_devices_poll(void *context, bool *complete) {
+    *complete = usb__host_devices_changed(context);
+    return BRUCE_OK;
+}
+
 static int config_app__usb_devices_gui(void) {
+    bruce_result_t result = usb__set_mode(BRUCE_USB_MODE_HOST);
+    if (result != BRUCE_OK) {
+        return dialog__message(BRUCE_DIALOG_ERROR, "USB Host devices", config_app__usb_error(BRUCE_USB_MODE_HOST, result));
+    }
     for (;;) {
         bruce_usb_host_devices_t list;
-        bruce_result_t result = usb__host_devices(&list);
+        result = usb__host_devices(&list);
         if (result != BRUCE_OK) {
-            const char *reason = usb__mode() == BRUCE_USB_MODE_HOST ? result__to_string(result) : "Select Host in USB Mode first.";
-            return dialog__message(BRUCE_DIALOG_INFO, "USB Host devices", reason);
+            return dialog__message(BRUCE_DIALOG_INFO, "USB Host devices", result__to_string(result));
         }
         char title[32];
         snprintf(title, sizeof(title), "USB Host devices (%u/%u)", (unsigned)list.channels_used, (unsigned)list.channels_total);
         char labels[BRUCE_USB_HOST_DEVICE_LIMIT][40];
-        bruce_dialog_choice_t choices[BRUCE_USB_HOST_DEVICE_LIMIT + 2] = {0};
+        char usage[BRUCE_USB_HOST_DEVICE_LIMIT][16];
+        bruce_dialog_choice_t choices[BRUCE_USB_HOST_DEVICE_LIMIT + 1] = {0};
         for (size_t i = 0; i < list.count; ++i) {
             const bruce_usb_host_device_t *device = &list.devices[i];
             snprintf(labels[i], sizeof(labels[i]), "%u  %s", (unsigned)device->address, device->kind);
             choices[i].label = labels[i];
+            choices[i].icon_name = config_app__usb_device_icon(device);
+            snprintf(usage[i], sizeof(usage[i]), "%u ch%s", (unsigned)device->channels_used,
+                     device->released ? " Released" : "");
+            choices[i].right_text = usage[i];
         }
-        choices[list.count].label = "Refresh";
-        choices[list.count + 1].label = "Back";
+        choices[list.count].label = "Back";
         size_t selected = 0;
-        result = dialog__choice_ex(title, list.count == 0 ? "No devices enumerated" : NULL,
-                                   choices, list.count + 2, &selected, BRUCE_DIALOG_WINDOW);
-        if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == list.count + 1u)) return BRUCE_OK;
+        bool changed;
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW,
+            .poll = config_app__usb_devices_poll,
+            .poll_context = &list,
+            .poll_interval_ms = 250,
+            .out_poll_complete = &changed,
+        };
+        result = dialog__choice_ex(title, NULL, choices, list.count + 1, &selected, &options);
+        if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
-        if (selected == list.count) continue;
+        if (changed) continue;
+        if (selected == list.count) return BRUCE_OK;
 
         const bruce_usb_host_device_t *device = &list.devices[selected];
-        char details[96];
-        snprintf(details, sizeof(details), "%04x:%04x at address %u\n%s", (unsigned)device->vid, (unsigned)device->pid,
-                 (unsigned)device->address, device->release_id ? "Replug to use it again." : "Unplug to remove.");
+        char details[12];
+        snprintf(details, sizeof(details), "%04x:%04x", (unsigned)device->vid, (unsigned)device->pid);
         if (device->release_id == 0) {
             (void)dialog__message(BRUCE_DIALOG_INFO, device->kind, details);
             continue;
         }
-        static const bruce_dialog_choice_t actions[] = {{.label = "Back"}, {.label = "Release device"}};
-        selected = 0;
+        const bruce_dialog_choice_t actions[] = {
+            {.label = "Back"},
+            {.label = strcmp(device->kind, "USB drive") == 0 ? "Eject drive" : "Release device",
+             .icon_name = "eject"},
+        };
         result = dialog__choice_ex(device->kind, details, actions, 2, &selected, BRUCE_DIALOG_WINDOW);
         if (result != BRUCE_OK || selected == 0) continue;
         result = usb__host_release(device->release_id);

@@ -79,6 +79,7 @@ static bool s_stays_on; /* This session: usb_host__stays_on(). */
 static struct {
     usb_host_client_handle_t client;
     bool pending[USB_HOST__ADDRESS_COUNT];
+    bool released[USB_HOST__ADDRESS_COUNT];
     usb_host__device_t devices[USB_HOST__MAX_DEVICES];
 } s_host;
 static usb_host__power_t s_power;
@@ -86,6 +87,19 @@ static portMUX_TYPE s_inventory_lock = portMUX_INITIALIZER_UNLOCKED;
 /* The host task owns USB handles. Other tasks exchange snapshots and release IDs here. */
 static bruce_usb_host_devices_t s_inventory;
 static uint32_t s_requested, s_published, s_release, s_next_device_id;
+
+void usb_host__mark_released(uint8_t address) {
+    portENTER_CRITICAL(&s_inventory_lock);
+    s_host.released[address] = true;
+    portEXIT_CRITICAL(&s_inventory_lock);
+}
+
+static bool usb_host__is_released(uint8_t address) {
+    portENTER_CRITICAL(&s_inventory_lock);
+    bool released = s_host.released[address];
+    portEXIT_CRITICAL(&s_inventory_lock);
+    return released;
+}
 
 uint32_t usb_host__new_release_id(void) {
     if (++s_next_device_id == 0) ++s_next_device_id;
@@ -101,12 +115,20 @@ bruce_result_t usb__host_devices(bruce_usb_host_devices_t *out) {
         if (s_state == BRUCE_USB_HOST_OFF || s_stop) return BRUCE_ERR_INVALID_STATE;
         portENTER_CRITICAL(&s_inventory_lock);
         bool ready = (int32_t)(s_published - request) >= 0;
-        if (ready) *out = s_inventory;
+        if (ready) memcpy(out, &s_inventory, sizeof(*out));
         portEXIT_CRITICAL(&s_inventory_lock);
         if (ready) return BRUCE_OK;
         vTaskDelay(pdMS_TO_TICKS(USB_HOST__STEP_MS));
     }
     return BRUCE_ERR_TIMEOUT;
+}
+
+bool usb__host_devices_changed(const bruce_usb_host_devices_t *snapshot) {
+    portENTER_CRITICAL(&s_inventory_lock);
+    ++s_requested;
+    bool changed = memcmp(snapshot, &s_inventory, sizeof(s_inventory)) != 0;
+    portEXIT_CRITICAL(&s_inventory_lock);
+    return changed || s_state == BRUCE_USB_HOST_OFF || s_stop;
 }
 
 bruce_result_t usb__host_release(uint32_t release_id) {
@@ -191,7 +213,12 @@ static void usb_host__client_event(const usb_host_client_event_msg_t *message, v
     } else if (message->event == USB_HOST_CLIENT_EVENT_NEW_DEV || message->event == USB_HOST_CLIENT_EVENT_DEV_REMOVED) {
         bool attached = message->event == USB_HOST_CLIENT_EVENT_NEW_DEV;
         uint8_t address = attached ? message->new_dev.address : message->dev_removed.address;
-        if (address < USB_HOST__ADDRESS_COUNT) s_host.pending[address] = attached;
+        if (address < USB_HOST__ADDRESS_COUNT) {
+            s_host.pending[address] = attached;
+            portENTER_CRITICAL(&s_inventory_lock);
+            s_host.released[address] = false;
+            portEXIT_CRITICAL(&s_inventory_lock);
+        }
     }
 }
 
@@ -458,11 +485,12 @@ static void usb_host__open(usb_host__device_t *session, uint8_t address) {
 
 /* ESP-IDF claims hubs internally and omits them from the client events.
  * The address list still includes them while they are attached. */
-static bool usb_host__hub_present(void) {
+static bool usb_host__waiting_device_present(void) {
     uint8_t addresses[USB_HOST__ADDRESS_COUNT - 1];
     int count = 0;
     (void)usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count);
     for (int i = 0; i < count; ++i) {
+        if (usb_host__is_released(addresses[i])) return true;
         usb_device_handle_t device;
         if (usb_host_device_open(s_host.client, addresses[i], &device) != ESP_OK) continue;
         const usb_device_desc_t *descriptor = NULL;
@@ -479,7 +507,11 @@ static void usb_host__publish_inventory(uint32_t request) {
     int count = 0;
     (void)usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count);
     hal_usb_channels_t channels = hal_usb_host_channels();
-    bruce_usb_host_devices_t snapshot = {.channels_used = channels.used, .channels_total = channels.total};
+    bruce_usb_host_devices_t snapshot;
+    /* Inventory comparisons include padding and unused rows. */
+    memset(&snapshot, 0, sizeof(snapshot));
+    snapshot.channels_used = channels.used;
+    snapshot.channels_total = channels.total;
     for (int i = 0; i < count; ++i) {
         usb_device_handle_t device = NULL;
         uint32_t release_id = usb_drive__release_id(addresses[i]);
@@ -496,16 +528,19 @@ static void usb_host__publish_inventory(uint32_t request) {
         const usb_config_desc_t *config = NULL;
         if (usb_host_get_device_descriptor(device, &descriptor) == ESP_OK) {
             (void)usb_host_get_active_config_descriptor(device, &config);
-            snapshot.devices[snapshot.count++] = (bruce_usb_host_device_t){
-                .kind = usb_host__kind(descriptor, config),
-                .release_id = release_id,
-                .vid = descriptor->idVendor, .pid = descriptor->idProduct, .address = addresses[i],
-            };
+            bruce_usb_host_device_t *entry = &snapshot.devices[snapshot.count++];
+            entry->kind = usb_host__kind(descriptor, config);
+            entry->release_id = release_id;
+            entry->channels_used = hal_usb_host_device_channels(addresses[i]);
+            entry->released = release_id == 0 && usb_host__is_released(addresses[i]);
+            entry->vid = descriptor->idVendor;
+            entry->pid = descriptor->idProduct;
+            entry->address = addresses[i];
         }
         if (temporary) (void)usb_host_device_close(s_host.client, device);
     }
     portENTER_CRITICAL(&s_inventory_lock);
-    s_inventory = snapshot;
+    memcpy(&s_inventory, &snapshot, sizeof(s_inventory));
     s_published = request;
     portEXIT_CRITICAL(&s_inventory_lock);
 }
@@ -527,7 +562,9 @@ static void usb_host__serve(void) {
         bool removed = false;
         for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) {
             usb_host__device_t *device = &s_host.devices[i];
-            if (device->gone || (release != 0 && device->release_id == release)) {
+            bool releasing = release != 0 && device->release_id == release;
+            if (releasing && !device->gone) usb_host__mark_released(device->address);
+            if (device->gone || releasing) {
                 usb_host__close(device);
                 removed = true;
             }
@@ -563,7 +600,7 @@ static void usb_host__serve(void) {
             /* A hub can briefly disappear and enumerate again on insertion. */
             deadline = now + wait;
         } else if ((int32_t)(now - deadline) >= 0) {
-            if (!usb_host__hub_present()) {
+            if (!usb_host__waiting_device_present()) {
                 usb_host__notify("USB host off", "Nothing usable was plugged in");
                 break;
             }
@@ -672,6 +709,11 @@ bruce_usb_host_state_t device__usb_host_state(void) { return s_state; }
 bruce_result_t usb__host_devices(bruce_usb_host_devices_t *out) {
     (void)out;
     return BRUCE_ERR_UNSUPPORTED;
+}
+
+bool usb__host_devices_changed(const bruce_usb_host_devices_t *snapshot) {
+    (void)snapshot;
+    return false;
 }
 
 bruce_result_t usb__host_release(uint32_t release_id) {

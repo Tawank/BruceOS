@@ -73,6 +73,8 @@ typedef struct {
     uint16_t vid;
     uint16_t pid;
     uint8_t address;
+    bool released;       /**< Bruce released this device while it is still plugged in. */
+    uint8_t channels_used; /**< Allocated host channels, including the control channel. */
 } bruce_usb_host_device_t;
 
 typedef struct {
@@ -84,6 +86,9 @@ typedef struct {
 
 /** Snapshot enumerated devices, including hubs, and controller channel usage in Host mode. */
 bruce_result_t usb__host_devices(bruce_usb_host_devices_t *out);
+
+/** Request an updated inventory without waiting and report whether it has changed since snapshot. */
+bool usb__host_devices_changed(const bruce_usb_host_devices_t *snapshot);
 
 /** Queue release of Bruce's interfaces or safe ejection of the selected drive. Replug to use it again.
  * The USB device remains enumerated until physically unplugged. */
