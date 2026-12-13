@@ -902,14 +902,17 @@ static void maps__update_status(maps_t *app, size_t loading) {
     bool connecting = app->search.state == SEARCH_CONNECTING || app->route_request.state == ROUTE_CONNECTING ||
                       (loading == 0 && app->tiles.connecting);
     bool offline = !searching && !connecting && loading == 0 && app->tiles.network_down;
+    bool cache_error = app->tiles.online && app->tiles.disk_cache_failed;
     app->hud.status = searching    ? "Searching"
                       : routing    ? "Routing"
+                      : cache_error ? "Tile cache unavailable"
                       : connecting ? "Connecting"
                       : loading > 0 ? "Loading"
                       : offline    ? "Offline"
                                    : NULL;
     app->hud.status_icon = searching    ? "magnify"
                            : routing    ? "compass"
+                           : cache_error ? NULL
                            : connecting ? "web"
                            : offline    ? "wifi-cancel"
                                         : NULL;

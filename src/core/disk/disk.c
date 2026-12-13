@@ -38,6 +38,15 @@ static bool disk__caller_is_built_in(void) {
     return process_registry__current_context(&built_in, NULL, 0, NULL) == BRUCE_OK && built_in;
 }
 
+static const char *const s_usb_names[] = {"usb0", "usb1", "usb2"};
+
+static int disk__usb_slot(const char *target) {
+    for (int i = 0; i < STORAGE__USB_DRIVE_COUNT; ++i) {
+        if (strcmp(target, s_usb_names[i]) == 0 || strcmp(target, storage__usb_mount_path(i)) == 0) return i;
+    }
+    return -1;
+}
+
 bruce_result_t disk__list(bruce_disk_entry_t *entries, size_t capacity, size_t *out_count) {
     if (out_count == NULL || (entries == NULL && capacity != 0)) return BRUCE_ERR_INVALID_ARGUMENT;
 
@@ -77,11 +86,12 @@ bruce_result_t disk__list(bruce_disk_entry_t *entries, size_t capacity, size_t *
         );
     }
 
-    uint64_t usb_size = 0;
-    if (storage__get_usb_capacity(&usb_size)) {
-        disk__write_entry(
-            entries, capacity, count++, "usb0", "", STORAGE__USB_MOUNT_PATH, BRUCE_DISK_TYPE_DISK, 0, usb_size, true
-        );
+    for (unsigned i = 0; i < STORAGE__USB_DRIVE_COUNT; ++i) {
+        uint64_t usb_size;
+        if (storage__get_usb_capacity(i, &usb_size)) {
+            disk__write_entry(entries, capacity, count++, s_usb_names[i], "", storage__usb_mount_path(i),
+                              BRUCE_DISK_TYPE_DISK, 0, usb_size, true);
+        }
     }
 
     *out_count = count;
@@ -90,12 +100,12 @@ bruce_result_t disk__list(bruce_disk_entry_t *entries, size_t capacity, size_t *
 
 /* Rejects anything that isn't an absolute, single-level-clean VFS path, plus
  * the prefixes that are never available to a partition mount: "/sdcard"
- * (owned by sd0), "/usb" (usb0) and "/" itself (the root littlefs fallback VFS - too short
+ * (owned by sd0), the USB drive paths and "/" itself (the root littlefs fallback VFS - too short
  * to be a VFS prefix at all, see STORAGE__MOUNT_PATH). */
 static bool disk__mount_point_valid(const char *mount_point) {
     size_t length = strlen(mount_point);
     if (mount_point[0] != '/' || length < 2 || length >= BRUCE_DISK_MOUNT_POINT_MAX) return false;
-    if (strcmp(mount_point, "/sdcard") == 0 || strcmp(mount_point, STORAGE__USB_MOUNT_PATH) == 0) return false;
+    if (strcmp(mount_point, "/sdcard") == 0 || storage__is_usb_path(mount_point)) return false;
     const char *component = mount_point + 1;
     while (*component != '\0') {
         const char *end = strchr(component, '/');
@@ -183,9 +193,10 @@ bruce_result_t disk__mount(const char *name, const char *mount_point) {
     }
 
     /* A pendrive mounts itself when plugged in (core/usb/usb_drive.c). */
-    if (strcmp(name, "usb0") == 0) {
-        if (strcmp(mount_point, STORAGE__USB_MOUNT_PATH) != 0) return BRUCE_ERR_INVALID_PATH;
-        return storage__usb_is_ready() ? BRUCE_OK : BRUCE_ERR_NOT_FOUND;
+    int usb = disk__usb_slot(name);
+    if (usb >= 0) {
+        if (strcmp(mount_point, storage__usb_mount_path(usb)) != 0) return BRUCE_ERR_INVALID_PATH;
+        return storage__get_usb_capacity(usb, NULL) ? BRUCE_OK : BRUCE_ERR_NOT_FOUND;
     }
 
     /* Anything else is a label from core/partition_manager's user area
@@ -222,8 +233,7 @@ bruce_result_t disk__unmount(const char *name_or_mount_point) {
 #endif
         return result;
     }
-    if (strcmp(name_or_mount_point, "usb0") == 0 || strcmp(name_or_mount_point, STORAGE__USB_MOUNT_PATH) == 0) {
-        return usb_drive__eject();
-    }
+    int usb = disk__usb_slot(name_or_mount_point);
+    if (usb >= 0) return usb_drive__eject(usb);
     return storage__unmount_partition(name_or_mount_point);
 }

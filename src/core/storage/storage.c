@@ -50,8 +50,12 @@ static sdmmc_card_t *s_sd_card;
 static storage__sd_config_t s_sd_config;
 /* storage__sd_lend() gave the card away: no filesystem, no remount. */
 static bool s_sd_lent;
-static bool s_usb_ready;
-static uint64_t s_usb_capacity;
+static struct {
+    bool ready;
+    uint64_t capacity;
+} s_usb[STORAGE__USB_DRIVE_COUNT];
+
+static const char *const s_usb_mount_paths[] = {STORAGE__USB_MOUNT_PATH, "/usb1", "/usb2"};
 static const esp_partition_t *s_littlefs_partition;
 
 /* Extra internal LittleFS partitions mounted via storage__mount_partition()
@@ -204,23 +208,32 @@ bool storage__is_sd_path(const char *path) {
            (path[mount_length] == '\0' || path[mount_length] == '/');
 }
 
-bool storage__is_usb_path(const char *path) {
-    size_t mount_length = strlen(STORAGE__USB_MOUNT_PATH);
-    return path != NULL && strncmp(path, STORAGE__USB_MOUNT_PATH, mount_length) == 0 &&
-           (path[mount_length] == '\0' || path[mount_length] == '/');
+const char *storage__usb_mount_path(unsigned slot) { return s_usb_mount_paths[slot]; }
+
+static int storage__usb_slot(const char *path) {
+    if (path == NULL) return -1;
+    for (int i = 0; i < STORAGE__USB_DRIVE_COUNT; ++i) {
+        const char *mount = s_usb_mount_paths[i];
+        size_t length = strlen(mount);
+        if (strncmp(path, mount, length) == 0 && (path[length] == '\0' || path[length] == '/')) return i;
+    }
+    return -1;
 }
 
-/* Which filesystem `path` is on, among those rename() can't cross: 0 internal, 1 SD, 2 USB. */
+bool storage__is_usb_path(const char *path) { return storage__usb_slot(path) >= 0; }
+
+/* Each USB slot has its own volume, so rename cannot cross between drives. */
 static int storage__volume(const char *path) {
     if (storage__is_sd_path(path)) return 1;
-    if (storage__is_usb_path(path)) return 2;
-    return 0;
+    int usb = storage__usb_slot(path);
+    return usb < 0 ? 0 : usb + 2;
 }
 
 static bool storage__is_ready(const char *path) {
     if (path == NULL) return false;
     if (storage__is_sd_path(path)) return s_sd_ready;
-    if (storage__is_usb_path(path)) return s_usb_ready;
+    int usb = storage__usb_slot(path);
+    if (usb >= 0) return s_usb[usb].ready;
     if (storage__extra_mount_index_for_path_locked(path) >= 0) return true;
     return s_ready;
 }
@@ -385,6 +398,7 @@ bool storage__get_usage_internal(const char *path, size_t *total_bytes, size_t *
     bool known = false;
     if (total_bytes != NULL && used_bytes != NULL && path != NULL) {
         int extra_index = storage__extra_mount_index_for_path_locked(path);
+        int usb = storage__usb_slot(path);
         if (storage__is_sd_path(path) && s_sd_ready) {
             uint64_t total = 0;
             uint64_t free_bytes = 0;
@@ -393,10 +407,10 @@ bool storage__get_usage_internal(const char *path, size_t *total_bytes, size_t *
                 *used_bytes = (size_t)(total - free_bytes);
                 known = true;
             }
-        } else if (storage__is_usb_path(path)) {
+        } else if (usb >= 0) {
             uint64_t total = 0;
             uint64_t free_bytes = 0;
-            if (s_usb_ready && esp_vfs_fat_info(STORAGE__USB_MOUNT_PATH, &total, &free_bytes) == ESP_OK) {
+            if (s_usb[usb].ready && esp_vfs_fat_info(s_usb_mount_paths[usb], &total, &free_bytes) == ESP_OK) {
                 *total_bytes = (size_t)total;
                 *used_bytes = (size_t)(total - free_bytes);
                 known = true;
@@ -770,51 +784,37 @@ bool storage__sd_reclaim(void) {
 bool storage__is_mount_point(const char *path) {
     if (path == NULL) return false;
     storage__lock();
-    bool found = strcmp(path, STORAGE__SD_MOUNT_PATH) == 0 || strcmp(path, STORAGE__USB_MOUNT_PATH) == 0 ||
+    int usb = storage__usb_slot(path);
+    bool found = strcmp(path, STORAGE__SD_MOUNT_PATH) == 0 || (usb >= 0 && strcmp(path, s_usb_mount_paths[usb]) == 0) ||
                  storage__extra_mount_find_by_point_locked(path) >= 0;
     storage__unlock();
     return found;
 }
 
-bool storage__usb_prepare(void) {
+bool storage__usb_prepare(unsigned slot) {
     storage__lock();
-    bool ready = s_ready && storage__ensure_mount_directory_locked(STORAGE__USB_MOUNT_PATH, NULL);
+    bool ready = s_ready && storage__ensure_mount_directory_locked(s_usb_mount_paths[slot], NULL);
     storage__unlock();
     return ready;
 }
 
-void storage__usb_attached(uint64_t capacity) {
+void storage__usb_attached(unsigned slot, uint64_t capacity) {
     storage__lock();
-    s_usb_capacity = capacity;
-    s_usb_ready = true;
+    s_usb[slot].capacity = capacity;
+    s_usb[slot].ready = true;
     storage__unlock();
 }
 
-void storage__usb_detached(void) {
+void storage__usb_unmounted(unsigned slot) {
     storage__lock();
-    s_usb_ready = false;
-    s_usb_capacity = 0;
+    if (s_ready && !s_usb[slot].ready) (void)rmdir(s_usb_mount_paths[slot]);
     storage__unlock();
 }
 
-void storage__usb_unmounted(void) {
+bool storage__get_usb_capacity(unsigned slot, uint64_t *out_size) {
     storage__lock();
-    if (s_ready && !s_usb_ready) (void)rmdir(STORAGE__USB_MOUNT_PATH);
-    storage__unlock();
-}
-
-bool storage__usb_is_ready(void) {
-    storage__lock();
-    bool ready = s_usb_ready;
-    storage__unlock();
-    return ready;
-}
-
-bool storage__get_usb_capacity(uint64_t *out_size) {
-    if (out_size == NULL) return false;
-    storage__lock();
-    bool ready = s_usb_ready;
-    if (ready) *out_size = s_usb_capacity;
+    bool ready = s_usb[slot].ready;
+    if (ready && out_size != NULL) *out_size = s_usb[slot].capacity;
     storage__unlock();
     return ready;
 }
@@ -987,6 +987,7 @@ void storage__free(void *data) { free(data); }
 typedef struct {
     bool in_use;
     bool sd;
+    int usb;
     int extra_mount; /* Index into s_extra_mounts, or -1 when not under one. */
     int fd;
     bruce_file_id_t id;
@@ -997,6 +998,24 @@ typedef struct {
 
 static storage__file_slot_t s_open_files[STORAGE__MAX_OPEN_FILES];
 static uint32_t s_next_file_id = 1;
+
+bruce_result_t storage__usb_detached(unsigned slot, bool force) {
+    storage__lock();
+    for (size_t i = 0; i < STORAGE__MAX_OPEN_FILES; ++i) {
+        storage__file_slot_t *file = &s_open_files[i];
+        if (!file->in_use || file->usb != (int)slot || file->fd < 0) continue;
+        if (!force) {
+            storage__unlock();
+            return BRUCE_ERR_BUSY;
+        }
+        close(file->fd);
+        file->fd = -1;
+    }
+    s_usb[slot].ready = false;
+    s_usb[slot].capacity = 0;
+    storage__unlock();
+    return BRUCE_OK;
+}
 
 static bool storage__has_open_sd_files_locked(void) {
     for (int i = 0; i < STORAGE__MAX_OPEN_FILES; ++i) {
@@ -1070,7 +1089,7 @@ static void storage__file_cleanup(void *context) {
     storage__file_slot_t *slot = (storage__file_slot_t *)context;
     storage__lock();
     if (slot->in_use) {
-        close(slot->fd);
+        if (slot->fd >= 0) close(slot->fd);
         slot->in_use = false;
         slot->id = BRUCE_FILE_ID_INVALID;
     }
@@ -1120,20 +1139,22 @@ static bruce_result_t storage__open_at(const char *path, uint32_t flags, bruce_f
         storage__unlock();
         return BRUCE_ERR_RESOURCE_LIMIT;
     }
-    /* Reserve the slot before releasing the lock: open() and
-     * process_registry__resource_register() must never run while
-     * s_storage_mutex is held. The cleanup callback above re-enters
-     * s_storage_mutex from inside the process registry's own lock during process
-     * teardown, so nesting the two locks in the opposite order here would
-     * be a lock-order inversion. */
-    s_open_files[slot_index].in_use = true;
-    s_open_files[slot_index].sd = storage__is_sd_path(path);
-    s_open_files[slot_index].extra_mount = storage__extra_mount_index_for_path_locked(path);
-    s_open_files[slot_index].id = BRUCE_FILE_ID_INVALID;
-    s_open_files[slot_index].fd = -1;
+    /* Open USB files under the storage lock so detach cannot remove the
+     * VFS while open() is using it. Register process resources outside it. */
+    storage__file_slot_t *slot = &s_open_files[slot_index];
+    slot->in_use = true;
+    slot->sd = storage__is_sd_path(path);
+    slot->usb = storage__usb_slot(path);
+    slot->extra_mount = storage__extra_mount_index_for_path_locked(path);
+    slot->id = BRUCE_FILE_ID_INVALID;
+    int fd = -1;
+    if (slot->usb >= 0) fd = open(path, posix_flags, 0644);
+    slot->fd = fd;
+    bool usb = slot->usb >= 0;
+    if (usb && fd < 0) slot->in_use = false;
     storage__unlock();
-
-    int fd = open(path, posix_flags, 0644);
+    if (usb && fd < 0) return errno == ENOENT ? BRUCE_ERR_NOT_FOUND : BRUCE_ERR_IO;
+    if (!usb) fd = open(path, posix_flags, 0644);
     if (fd < 0) {
         storage__lock();
         s_open_files[slot_index].in_use = false;
@@ -1147,15 +1168,16 @@ static bruce_result_t storage__open_at(const char *path, uint32_t flags, bruce_f
         resource_id = process_registry__resource_register(storage__file_cleanup, &s_open_files[slot_index]);
     }
     if (owner != BRUCE_PROCESS_ID_INVALID && resource_id == BRUCE_RESOURCE_ID_INVALID) {
-        close(fd);
         storage__lock();
-        s_open_files[slot_index].in_use = false;
+        int active_fd = usb ? slot->fd : fd;
+        if (active_fd >= 0) close(active_fd);
+        slot->in_use = false;
         storage__unlock();
         return BRUCE_ERR_RESOURCE_LIMIT;
     }
 
     storage__lock();
-    s_open_files[slot_index].fd = fd;
+    if (!usb) slot->fd = fd;
     s_open_files[slot_index].resource_id = resource_id;
     s_open_files[slot_index].owner = owner;
     s_open_files[slot_index].service_owner =
@@ -1255,15 +1277,16 @@ bruce_result_t storage__close(bruce_file_id_t file) {
     }
     int fd = s_open_files[slot_index].fd;
     bruce_resource_id_t resource_id = s_open_files[slot_index].resource_id;
-    s_open_files[slot_index].in_use = false;
+    s_open_files[slot_index].fd = -1;
     s_open_files[slot_index].id = BRUCE_FILE_ID_INVALID;
+    if (fd >= 0) close(fd);
     storage__unlock();
 
-    close(fd);
-    /* The handle is already released above; this only removes the now-
-     * redundant teardown-time cleanup registration, it does not close fd
-     * again. */
+    /* Keep this slot reserved until its cleanup registration is removed. */
     if (resource_id != BRUCE_RESOURCE_ID_INVALID) process_registry__resource_release(resource_id);
+    storage__lock();
+    s_open_files[slot_index].in_use = false;
+    storage__unlock();
     return BRUCE_OK;
 }
 

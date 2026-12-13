@@ -32,7 +32,7 @@ void usb_drive__host_started(void);
 void usb_drive__poll(void);
 bool usb_drive__holds_host(void);
 void usb_drive__host_stopping(void);
-bruce_result_t usb_drive__eject(void);
+bruce_result_t usb_drive__eject(unsigned index);
 
 /* core/usb/usb_device.c: Drive, MTP and HID. One at a time; the caller
  * (core/usb/usb.c) serializes them and stops Host first. */

@@ -57,8 +57,11 @@ typedef struct {
     int mkdir_count;
     bruce_result_t storage_exists_result;
     bruce_result_t storage_mkdir_result;
+    bruce_result_t storage_write_result;
+    int storage_write_count;
 
     int decode_count;
+    bruce_result_t decode_memory_result;
     uint16_t decode_size;
 
     int http_calls; /* Background requests started. */

@@ -10,7 +10,7 @@ static tiles_t tiles;
 
 static void init(bool online) { CHECK(tiles__init(&tiles, 6, DIR, URL, online)); }
 
-/* Download, store on SD, then decode: the whole trip for one tile. */
+/* Download and decode one tile. */
 static void fetch(tile_key_t key) {
     CHECK_EQ(tiles__load(&tiles, key), TILE_DOWNLOADING);
     CHECK(tiles__poll(&tiles));
@@ -73,7 +73,7 @@ static void download_lands_in_sd_cache(void) {
     CHECK(fakes__file_exists(DIR "/12/2271/1388.png"));
     CHECK(!fakes__file_exists(DIR "/12/2271/1388.png.part"));
     CHECK(fakes.mkdir_count >= 5);
-    CHECK(tiles__needs_load(&tiles, key));
+    CHECK(!tiles__needs_load(&tiles, key));
     CHECK_EQ(tiles__load(&tiles, key), TILE_LOADED);
     CHECK_EQ(fakes.http_calls, 1);
     tiles__deinit(&tiles);
@@ -139,25 +139,70 @@ static void failed_downloads_leave_no_file(void) {
     tiles__deinit(&tiles);
 }
 
-static void tile_lookup_io_error_does_not_start_download(void) {
+static void tile_lookup_io_error_blocks_downloads(void) {
     init(true);
     fakes.storage_exists_result = BRUCE_ERR_IO;
     tile_key_t key = {5, 1, 1};
     CHECK_EQ(tiles__load(&tiles, key), TILE_MISSING);
-    CHECK(tiles__is_missing(&tiles, key));
+    CHECK(tiles.disk_cache_failed);
+    CHECK_EQ(fakes.storage_write_count, 0);
     CHECK_EQ(fakes.http_calls, 0);
+    CHECK(!fakes__file_exists(DIR "/5/1/1.png"));
     tiles__deinit(&tiles);
 }
 
 static void cache_stops_at_first_directory_failure(void) {
     init(true);
     tile_key_t key = {5, 1, 1};
-    CHECK_EQ(tiles__load(&tiles, key), TILE_DOWNLOADING);
     fakes.storage_mkdir_result = BRUCE_ERR_IO;
-    tiles__poll(&tiles);
+    CHECK_EQ(tiles__load(&tiles, key), TILE_MISSING);
     CHECK_EQ(fakes.mkdir_count, 1);
-    CHECK(tiles__is_missing(&tiles, key));
+    CHECK_EQ(fakes.http_calls, 0);
     CHECK(!fakes__file_exists(DIR "/5/1/1.png.part"));
+    tiles__deinit(&tiles);
+}
+
+static void disk_write_timeout_cancels_and_blocks_downloads(void) {
+    init(true);
+    tile_key_t key = {5, 1, 1};
+    tile_key_t pending = {5, 1, 2};
+    CHECK_EQ(tiles__load(&tiles, key), TILE_DOWNLOADING);
+    CHECK_EQ(tiles__load(&tiles, pending), TILE_DOWNLOADING);
+    fakes.storage_write_result = BRUCE_ERR_TIMEOUT;
+    CHECK(tiles__poll(&tiles));
+    CHECK(tiles__get(&tiles, key) == NULL);
+    CHECK(tiles.disk_cache_failed);
+    CHECK_EQ(fakes.storage_write_count, 1);
+    CHECK(!fakes__file_exists(DIR "/5/1/1.png"));
+    CHECK_EQ(fakes.http_cancels, 1);
+    CHECK_EQ(tiles__load(&tiles, pending), TILE_MISSING);
+    CHECK_EQ(fakes.http_calls, 2);
+    CHECK_EQ(fakes.storage_write_count, 1);
+    fakes__add_file(DIR "/5/1/3.png", 500);
+    CHECK_EQ(tiles__load(&tiles, (tile_key_t){5, 1, 3}), TILE_LOADED);
+    tiles__deinit(&tiles);
+}
+
+static void invalid_download_never_reaches_disk(void) {
+    init(true);
+    fakes.decode_memory_result = BRUCE_ERR_IO;
+    tile_key_t key = {5, 1, 1};
+    CHECK_EQ(tiles__load(&tiles, key), TILE_DOWNLOADING);
+    CHECK(tiles__poll(&tiles));
+    CHECK(tiles__is_missing(&tiles, key));
+    CHECK_EQ(fakes.storage_write_count, 0);
+    tiles__deinit(&tiles);
+}
+
+static void invalid_cached_tile_can_be_fetched_again(void) {
+    init(true);
+    tile_key_t key = {5, 1, 1};
+    fakes__add_file(DIR "/5/1/1.png", 500);
+    fakes.decode_size = 128;
+    CHECK_EQ(tiles__load(&tiles, key), TILE_DOWNLOADING);
+    fakes.decode_size = 256;
+    CHECK(tiles__poll(&tiles));
+    CHECK(tiles__get(&tiles, key) != NULL);
     tiles__deinit(&tiles);
 }
 
@@ -372,8 +417,11 @@ SUITE(tiles_tests,
       TEST(at_most_five_downloads_at_once),
       TEST(core_job_limit_defers),
       TEST(failed_downloads_leave_no_file),
-      TEST(tile_lookup_io_error_does_not_start_download),
+      TEST(tile_lookup_io_error_blocks_downloads),
       TEST(cache_stops_at_first_directory_failure),
+      TEST(disk_write_timeout_cancels_and_blocks_downloads),
+      TEST(invalid_download_never_reaches_disk),
+      TEST(invalid_cached_tile_can_be_fetched_again),
       TEST(lost_wifi_during_download_shows_no_wifi),
       TEST(empty_response_is_rejected),
       TEST(cancel_unless_drops_unwanted_downloads),

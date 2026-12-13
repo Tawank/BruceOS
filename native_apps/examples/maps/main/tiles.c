@@ -189,11 +189,7 @@ bool tiles__needs_load(tiles_t *tiles, tile_key_t key) {
     return tiles__get(tiles, key) == NULL;
 }
 
-static bool tiles__decode(tiles_t *tiles, tile_key_t key, const char *path) {
-    bruce_image_draw_options_t options = {.background = BRUCE_COLOR_WHITE};
-    tile_slot_t *slot = tiles__oldest_slot(tiles);
-    image__bitmap_release(&slot->bitmap);
-    if (image__get_bitmap_from_file(path, &options, &slot->bitmap) != BRUCE_OK) return false;
+static bool tiles__store_bitmap(tiles_t *tiles, tile_key_t key, tile_slot_t *slot) {
     if (slot->bitmap.width != GEO_TILE_SIZE || slot->bitmap.height != GEO_TILE_SIZE) {
         image__bitmap_release(&slot->bitmap);
         return false;
@@ -206,6 +202,13 @@ static bool tiles__decode(tiles_t *tiles, tile_key_t key, const char *path) {
 
 static tile_load_t tiles__start_download(tiles_t *tiles, tile_key_t key) {
     if (tiles->download_count >= TILES_DOWNLOADS_MAX) return TILE_DEFERRED;
+    char path[BRUCE_STORAGE_PATH_MAX];
+    tiles__path(tiles, key, path, sizeof(path));
+    if (!tiles__make_parent_dirs(path)) {
+        tiles->disk_cache_failed = true;
+        tiles__mark_missing(tiles, key);
+        return TILE_MISSING;
+    }
     char url[192];
     tiles__url(tiles, key, url, sizeof(url));
     static const char *const headers[] = {"User-Agent", TILES_USER_AGENT};
@@ -228,13 +231,25 @@ static tile_load_t tiles__start_download(tiles_t *tiles, tile_key_t key) {
 }
 
 tile_load_t tiles__load(tiles_t *tiles, tile_key_t key) {
-    char path[BRUCE_STORAGE_PATH_MAX];
-    tiles__path(tiles, key, path, sizeof(path));
-    bool exists = false;
-    if (storage__exists(path, &exists) == BRUCE_OK) {
-        if (exists && tiles__decode(tiles, key, path)) return TILE_LOADED;
-        if (!exists && tiles__network_ready(tiles)) return tiles__start_download(tiles, key);
+    if (tiles__get(tiles, key) != NULL) return TILE_LOADED;
+    if (!tiles->disk_reads_failed) {
+        char path[BRUCE_STORAGE_PATH_MAX];
+        tiles__path(tiles, key, path, sizeof(path));
+        bool exists = false;
+        bruce_result_t result = storage__exists(path, &exists);
+        if (result != BRUCE_OK) tiles->disk_reads_failed = tiles->disk_cache_failed = true;
+        else if (exists) {
+            const bruce_image_draw_options_t options = {.background = BRUCE_COLOR_WHITE};
+            tile_slot_t *slot = tiles__oldest_slot(tiles);
+            image__bitmap_release(&slot->bitmap);
+            result = image__get_bitmap_from_file(path, &options, &slot->bitmap);
+            if (result == BRUCE_OK && tiles__store_bitmap(tiles, key, slot)) return TILE_LOADED;
+            if (result == BRUCE_ERR_IO || result == BRUCE_ERR_INVALID_STATE) {
+                tiles->disk_reads_failed = tiles->disk_cache_failed = true;
+            }
+        }
     }
+    if (!tiles->disk_cache_failed && tiles__network_ready(tiles)) return tiles__start_download(tiles, key);
     tiles__mark_missing(tiles, key);
     return TILE_MISSING;
 }
@@ -245,8 +260,6 @@ static bool tiles__save(const tiles_t *tiles, tile_key_t key, const bruce_http_r
     char part_path[BRUCE_STORAGE_PATH_MAX + sizeof(".part")];
     tiles__path(tiles, key, path, sizeof(path));
     snprintf(part_path, sizeof(part_path), "%s.part", path);
-    if (!tiles__make_parent_dirs(path)) return false;
-
     bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
     uint32_t flags = BRUCE_STORAGE_OPEN_WRITE | BRUCE_STORAGE_OPEN_CREATE | BRUCE_STORAGE_OPEN_TRUNCATE;
     if (storage__open(part_path, flags, &file) != BRUCE_OK) return false;
@@ -254,20 +267,34 @@ static bool tiles__save(const tiles_t *tiles, tile_key_t key, const bruce_http_r
     bool ok = storage__write(file, response->body, response->body_len, &written) == BRUCE_OK &&
               written == response->body_len;
     ok = storage__close(file) == BRUCE_OK && ok;
-    ok = ok && storage__rename(part_path, path) == BRUCE_OK;
-    if (!ok) (void)storage__remove(part_path);
-    return ok;
+    return ok && storage__rename(part_path, path) == BRUCE_OK;
 }
 
 static void
 tiles__finish(tiles_t *tiles, tile_key_t key, bruce_result_t result, const bruce_http_response_t *response) {
-    bool ok = result == BRUCE_OK && response->status_code == 200 && response->body_len > 0 &&
-              tiles__save(tiles, key, response);
+    bool ok = false;
+    if (result == BRUCE_OK && response->status_code == 200 && response->body_len > 0) {
+        const bruce_image_draw_options_t options = {.background = BRUCE_COLOR_WHITE};
+        tile_slot_t *slot = tiles__oldest_slot(tiles);
+        image__bitmap_release(&slot->bitmap);
+        ok = image__get_bitmap_from_memory(response->body, response->body_len, &options, &slot->bitmap) == BRUCE_OK &&
+             tiles__store_bitmap(tiles, key, slot);
+        if (ok && !tiles__save(tiles, key, response)) {
+            image__bitmap_release(&slot->bitmap);
+            tiles->disk_cache_failed = true;
+            ok = false;
+        }
+    }
     if (!ok) tiles__mark_missing(tiles, key);
     if (result == BRUCE_ERR_IO && !net__is_online()) tiles->network_down = true;
 }
 
 bool tiles__poll(tiles_t *tiles) {
+    if (tiles->disk_cache_failed) {
+        bool pending = tiles->download_count != 0;
+        tiles__cancel_downloads(tiles);
+        return pending;
+    }
     bool finished = false;
     for (size_t i = 0; i < tiles->download_count;) {
         tile_download_t download = tiles->downloads[i];
@@ -281,6 +308,10 @@ bool tiles__poll(tiles_t *tiles) {
         http__response_free(&response);
         tiles->downloads[i] = tiles->downloads[--tiles->download_count];
         finished = true;
+        if (tiles->disk_cache_failed) {
+            tiles__cancel_downloads(tiles);
+            break;
+        }
     }
     return finished;
 }

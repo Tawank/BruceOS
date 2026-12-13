@@ -1293,6 +1293,11 @@ the SY6970 leaves its boost only above 6 V, so it would push 5 V against them.
   `CONFIG_BRUCE_USB_HOST_FULL_SPEED_ONLY` allows low- and full-speed devices
   behind a hub by limiting the whole port to USB full speed. The hub's HDMI
   output is outside USB Host.
+- **USB drives** mount independently as usb0, usb1 and usb2 at `/usb`,
+  `/usb1` and `/usb2` when the controller has enough host channels.
+  `unmount usb1` ejects only that drive and refuses while it has an open file.
+  The default FAT configuration reserves four volumes for the SD card and
+  three USB drives.
 - **USB Ethernet** uses one adapter exposing CDC-ECM. In Host mode, plug in
   the adapter and connect it to a network with DHCP. Bruce reports the
   assigned IPv4 address. The `USB_ETH` interface shares the Core network

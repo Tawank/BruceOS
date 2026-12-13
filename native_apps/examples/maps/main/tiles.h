@@ -46,6 +46,8 @@ typedef struct {
     const char *dir;
     const char *url;
     bool online;
+    bool disk_cache_failed;
+    bool disk_reads_failed;
     bool connecting; /* Background net__connect_start() in progress. */
     bool network_down;
     uint64_t network_checked_ms;
@@ -67,10 +69,10 @@ bool tiles__is_missing(const tiles_t *tiles, tile_key_t key);
 /* Not cached, not missing and not downloading: worth a tiles__load(). */
 bool tiles__needs_load(tiles_t *tiles, tile_key_t key);
 
-/* Decodes from SD, or starts a background download into the SD cache. */
+/* Decodes a cached tile or fetches one in the background. */
 tile_load_t tiles__load(tiles_t *tiles, tile_key_t key);
 
-/* Stores finished downloads on SD. Returns true when any finished. */
+/* Validates and persists finished downloads before exposing them to the map. */
 bool tiles__poll(tiles_t *tiles);
 
 /* Cancels downloads for tiles `keep` no longer wants, e.g. after fast scrolling. Returns true if any. */

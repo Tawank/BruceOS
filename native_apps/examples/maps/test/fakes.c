@@ -269,6 +269,11 @@ bruce_result_t storage__open(const char *path, uint32_t flags, bruce_file_id_t *
 
 bruce_result_t storage__write(bruce_file_id_t file, const void *buffer, size_t size, size_t *out_size) {
     (void)buffer;
+    fakes.storage_write_count++;
+    if (fakes.storage_write_result != BRUCE_OK) {
+        *out_size = 0;
+        return fakes.storage_write_result;
+    }
     fakes.files[file - 1].size += size;
     *out_size = size;
     return BRUCE_OK;
@@ -294,6 +299,18 @@ bruce_result_t storage__remove(const char *path) {
 }
 
 /* ---- image -------------------------------------------------------------- */
+
+bruce_result_t image__get_bitmap_from_memory(
+    const void *data, size_t size, const bruce_image_draw_options_t *options, image_bitmap_t *out_bitmap
+) {
+    (void)data;
+    (void)size;
+    (void)options;
+    fakes.decode_count++;
+    if (fakes.decode_memory_result != BRUCE_OK) return fakes.decode_memory_result;
+    *out_bitmap = fakes__bitmap(fakes.decode_size, (uint16_t)fakes.decode_count, false);
+    return BRUCE_OK;
+}
 
 bruce_result_t image__get_bitmap_from_file(
     const char *path, const bruce_image_draw_options_t *options, image_bitmap_t *out_bitmap

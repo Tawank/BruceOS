@@ -57,19 +57,14 @@ bruce_result_t storage__sd_lend(sdmmc_card_t **out_card);
 /* Takes the lent card back and mounts it again; true once mounted. */
 bool storage__sd_reclaim(void);
 
-/* A USB pendrive, mounted by core/usb/usb_drive.c at STORAGE__USB_MOUNT_PATH:
- * storage__usb_prepare() makes its mount directory before the filesystem is
- * registered there, storage__usb_attached() makes its paths usable, and
- * storage__usb_detached() stops them (waiting for a call in progress) before
- * the filesystem goes. Until attached, /usb paths fail rather than reach the
- * internal storage under it. */
-bool storage__usb_prepare(void);
-void storage__usb_attached(uint64_t capacity);
-void storage__usb_detached(void);
-/* After the filesystem is gone: removes the empty mount directory. */
-void storage__usb_unmounted(void);
-bool storage__usb_is_ready(void);
-bool storage__get_usb_capacity(uint64_t *out_size);
+/* USB drives are mounted independently. A slot stays reserved for an attachment. */
+#define STORAGE__USB_DRIVE_COUNT 3
+const char *storage__usb_mount_path(unsigned slot);
+bool storage__usb_prepare(unsigned slot);
+void storage__usb_attached(unsigned slot, uint64_t capacity);
+bruce_result_t storage__usb_detached(unsigned slot, bool force);
+void storage__usb_unmounted(unsigned slot);
+bool storage__get_usb_capacity(unsigned slot, uint64_t *out_size);
 
 /* `path` is where another filesystem is mounted (/sdcard, /usb or an extra partition). */
 bool storage__is_mount_point(const char *path);
