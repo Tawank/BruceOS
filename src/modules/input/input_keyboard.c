@@ -137,16 +137,10 @@ static bool s_kb_initialized;
 static bool s_kb_tca_pressed[INPUT__KB_ROWS][INPUT__KB_COLS];
 #endif
 
-#if CONFIG_BRUCE_KEYBOARD_TCA8418_HAL
+#if CONFIG_BRUCE_KEYBOARD_TCA8418_ENABLED
 static const hal_device_t *s_kb_keypad;
 
-static bool input__kb_tca_init(void) {
-    s_kb_keypad = hal_device_first(HAL_CLASS_KEYPAD);
-    return s_kb_keypad != NULL;
-}
-
-static bool input__kb_tca_next(hal_keypad_event_t *out) { return hal_keypad_next_event(s_kb_keypad, out) == BRUCE_OK; }
-#elif CONFIG_BRUCE_KEYBOARD_TCA8418_ENABLED
+#if !CONFIG_BRUCE_KEYBOARD_TCA8418_HAL
 #define INPUT__TCA_REG_CFG 0x01
 #define INPUT__TCA_REG_INT_STAT 0x02
 #define INPUT__TCA_REG_KEY_LCK_EC 0x03
@@ -169,7 +163,7 @@ static bool input__kb_tca_read(uint8_t reg, uint8_t *value) {
            ) == BRUCE_OK;
 }
 
-static bool input__kb_tca_init(void) {
+static bool input__kb_tca_legacy_init(void) {
     bruce_i2c_bus_config_t config = {
         .port = BRUCE_I2C_PORT_AUTO,
         .sda = CONFIG_BRUCE_BOARD_I2C_SDA_GPIO,
@@ -208,7 +202,7 @@ static bool input__kb_tca_init(void) {
 }
 
 /* The next FIFO event, as the HAL's tca8418 driver reads it. */
-static bool input__kb_tca_next(hal_keypad_event_t *out) {
+static bool input__kb_tca_legacy_next(hal_keypad_event_t *out) {
     if (s_kb_tca_pending == 0) {
         uint8_t count = 0;
         if (!input__kb_tca_read(INPUT__TCA_REG_KEY_LCK_EC, &count)) return false;
@@ -225,6 +219,27 @@ static bool input__kb_tca_next(hal_keypad_event_t *out) {
     *out = (hal_keypad_event_t){.row = key / 10, .col = key % 10, .pressed = (event & 0x80) != 0};
     return true;
 }
+#endif
+
+static bool input__kb_tca_init(void) {
+    s_kb_keypad = hal_device_first(HAL_CLASS_KEYPAD);
+    if (s_kb_keypad != NULL) return true;
+#if CONFIG_BRUCE_KEYBOARD_TCA8418_HAL
+    return false;
+#else
+    return input__kb_tca_legacy_init();
+#endif
+}
+
+static bool input__kb_tca_next(hal_keypad_event_t *out) {
+    if (s_kb_keypad != NULL) return hal_keypad_next_event(s_kb_keypad, out) == BRUCE_OK;
+#if CONFIG_BRUCE_KEYBOARD_TCA8418_HAL
+    return false;
+#else
+    return input__kb_tca_legacy_next(out);
+#endif
+}
+
 #endif
 
 #if CONFIG_BRUCE_KEYBOARD_ENABLED

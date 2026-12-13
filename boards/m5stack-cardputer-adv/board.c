@@ -1,9 +1,12 @@
 /* M5Stack Cardputer ADV: what the HAL drives so far. Same display and wiring as the Cardputer; more devices
  * move here as their drivers join the HAL. */
 
+#include "hal/drivers/audio/i2s.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
+#include "hal/drivers/keypad/tca8418.h"
 #include "hal/hal.h"
+#include "hal/hal_i2c.h"
 #include "hal/hal_spi.h"
 
 /* The display's own bus. A frame goes in one transfer. */
@@ -30,4 +33,19 @@ HAL_DEVICE(
     backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(38)})
 );
 
-HAL_BOARD("M5Stack Cardputer ADV", &spi2, &display, &backlight);
+/* Internal I2C for the keyboard and ES8311. */
+static const hal_i2c_master_config_t i2c0_config = {
+    .port = 0, .sda = 8, .scl = 9, .pullup = true, .speed_hz = 400000,
+};
+HAL_DEVICE(i2c0, .driver = &hal_i2c_master_driver, .config = &i2c0_config);
+
+/* Seven rows and eight columns, polled over I2C. */
+static const tca8418_config_t keyboard_config = {.rows = 0x7F, .cols = 0xFF};
+HAL_DEVICE(keyboard, .driver = &tca8418_driver, .bus = &i2c0, .address = 0x34, .config = &keyboard_config);
+
+HAL_DEVICE(
+    speaker, .driver = &es8311_audio_driver, .bus = &i2c0, .address = 0x18,
+    HAL_PINS({"bclk", HAL_SOC_PIN(41)}, {"lrclk", HAL_SOC_PIN(43)}, {"data", HAL_SOC_PIN(42)})
+);
+
+HAL_BOARD("M5Stack Cardputer ADV", &spi2, &display, &backlight, &i2c0, &keyboard, &speaker);

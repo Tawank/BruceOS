@@ -1,5 +1,6 @@
 /* M5StickC Plus1.1: what the HAL drives so far. More devices move here as their drivers join the HAL. */
 
+#include "hal/drivers/audio/pwm_buzzer.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/hal.h"
 #include "hal/hal_spi.h"
@@ -20,4 +21,6 @@ HAL_DEVICE(
     HAL_PINS({"cs", HAL_SOC_PIN_LOW(5)}, {"dc", HAL_SOC_PIN(23)}, {"reset", HAL_SOC_PIN_LOW(18)})
 );
 
-HAL_BOARD("M5StickC Plus1.1", &spi2, &display);
+HAL_DEVICE(speaker, .driver = &pwm_buzzer_driver, HAL_PINS({"output", HAL_SOC_PIN(2)}));
+
+HAL_BOARD("M5StickC Plus1.1", &spi2, &display, &speaker);

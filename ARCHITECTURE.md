@@ -805,6 +805,14 @@ process, so it lives until `lib__close()` (the USB device modes keep
 usb_storage loaded after Config exits). It needs executable PSRAM, since a
 library in swap belongs to a process.
 
+Core owns playback, decoding, stream ownership, and PCM mixing. The audio
+HAL owns the board speaker and buzzer drivers and the USB Audio Class host
+driver. Each board declares its built-in output driver, pins, and any codec
+bus and address in its HAL device table. **Config → Audio → Output device** selects the board output or a
+connected UAC 1.0 playback interface that accepts 48 kHz, 16-bit mono or
+stereo PCM. This choice lasts until the selected device disconnects, USB Host
+stops, or the user selects another output.
+
 The audio codec libraries are the first kind (`core/audio/audio_codec_lib.h`).
 `tools/build_libs.py`, run by the firmware build, makes one per decoder of
 Espressif's prebuilt `libesp_audio_codec.a` into `<build>/lib`, named

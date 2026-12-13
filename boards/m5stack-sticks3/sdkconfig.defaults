@@ -26,7 +26,6 @@ CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
 # init/unmute sequence to produce sound, which this HAL doesn't model, so
 # audio is left off rather than wiring an I2S backend that would stay
 # silent.
-CONFIG_BRUCE_AUDIO_BACKEND_NONE=y
 
 # Battery: this board's PMIC is M5Stack's own "M5PM1" chip (see
 # M5Unified's Power_Class.cpp pmic_m5pm1), a newer, proprietary,

@@ -2,6 +2,7 @@
  * pins_arduino.h (its T_EMBED_1101 branch); more devices move here as their
  * drivers join the HAL. Everything else still comes from sdkconfig.defaults. */
 
+#include "hal/drivers/audio/i2s.h"
 #include "hal/drivers/battery/bq27220.h"
 #include "hal/drivers/charger/sy6970.h"
 #include "hal/drivers/display/lcd.h"
@@ -117,7 +118,12 @@ HAL_DEVICE(
 static const ws2812_config_t leds_config = {.count = 8};
 HAL_DEVICE(leds, .driver = &ws2812_driver, .config = &leds_config, HAL_PINS({"data", HAL_SOC_PIN(14)}));
 
+HAL_DEVICE(
+    speaker, .driver = &i2s_audio_driver,
+    HAL_PINS({"bclk", HAL_SOC_PIN(46)}, {"lrclk", HAL_SOC_PIN(40)}, {"data", HAL_SOC_PIN(7)})
+);
+
 HAL_BOARD(
     "LilyGO T-Embed CC1101", &spi2_quiet, &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd,
-    &display, &backlight, &leds
+    &display, &backlight, &leds, &speaker
 );

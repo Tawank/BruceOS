@@ -30,26 +30,13 @@
 
 #define TAG "bruce_audio"
 
-#if CONFIG_BRUCE_AUDIO_BACKEND_I2S
-#if CONFIG_BRUCE_AUDIO_ES8311_CODEC
-#include "core/device/board_i2c.h"
-#include "hal/hal_i2c.h"
-#endif
-#include "driver/i2s_std.h"
+#include "hal/hal_audio.h"
 #include "esp_heap_caps.h"
-#define AUDIO__I2S_SAMPLE_RATE 48000u
-#define AUDIO__I2S_BCLK_GPIO ((gpio_num_t)CONFIG_BRUCE_AUDIO_I2S_BCLK_GPIO)
-#define AUDIO__I2S_DATA_GPIO ((gpio_num_t)CONFIG_BRUCE_AUDIO_I2S_DATA_GPIO)
-#define AUDIO__I2S_LRCLK_GPIO ((gpio_num_t)CONFIG_BRUCE_AUDIO_I2S_LRCLK_GPIO)
-#define AUDIO__I2S_MCLK_GPIO ((gpio_num_t)CONFIG_BRUCE_AUDIO_I2S_MCLK_GPIO)
-#elif CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER
-#include "driver/ledc.h"
-#include "soc/soc_caps.h"
-#define AUDIO__OUTPUT_GPIO CONFIG_BRUCE_AUDIO_BUZZER_GPIO
-#define AUDIO__LEDC_MODE LEDC_LOW_SPEED_MODE
-#define AUDIO__LEDC_TIMER LEDC_TIMER_1
-#define AUDIO__LEDC_CHANNEL LEDC_CHANNEL_6
-#define AUDIO__MAX_FREQUENCY_13_BIT_HZ 9765u
+
+#define AUDIO__I2S_SAMPLE_RATE HAL_AUDIO_SAMPLE_RATE
+#define AUDIO__I2S_DMA_FRAME_COUNT HAL_AUDIO_BLOCK_FRAMES
+#if !CONFIG_BRUCE_QEMU_TEST_MODE
+#define AUDIO__PCM 1
 #endif
 
 #define AUDIO__MAX_ASYNC_TONES 4u
@@ -77,19 +64,15 @@ static SemaphoreHandle_t s_tone_mutex; /* serializes tones against each other on
 static portMUX_TYPE s_audio_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static size_t s_async_tone_count;
 
-/* Streaming-PCM state (audio__stream_open/write/close below). Up to
- * AUDIO__STREAM_SLOTS streams may be open at once, one per process; on the
- * I2S backend they are summed by the I2S "buffer sent" callback (see
- * audio__i2s_on_sent()). Slot ownership is guarded by s_audio_mutex; the
- * real-time fields are lock-free (each ring has exactly one producer, the
- * owning process, and one consumer, the I2S callback). */
+/* Each process owns one stream and writes to its own ring. The selected
+ * output consumes those rings through the shared mixer. */
 #define AUDIO__STREAM_SLOTS 4u
 
 typedef struct {
     atomic_bool active;
     atomic_uint_fast32_t write_cursor;
     atomic_uint_fast32_t read_cursor;
-    int16_t *ring; /* AUDIO__STREAM_RING_FRAMES frames of `channels` samples; I2S backend only. */
+    int16_t *ring; /* AUDIO__STREAM_RING_FRAMES frames of `channels` samples. */
     bruce_process_id_t owner;
     bruce_resource_id_t resource;
     uint8_t channels;
@@ -107,80 +90,9 @@ static void audio__ensure_mutex(void) {
     portEXIT_CRITICAL(&s_audio_init_mux);
 }
 
-#if CONFIG_BRUCE_AUDIO_BACKEND_I2S && !CONFIG_BRUCE_QEMU_TEST_MODE
-static i2s_chan_handle_t s_i2s_tx_channel;
-static bool s_i2s_tx_ready;
-static bool s_i2s_tx_stopped; /* Clocks stopped while silent (audio__power_idle()). */
-static uint64_t s_i2s_used_at;
+#if AUDIO__PCM
+static uint64_t s_board_audio_used_at;
 
-#if CONFIG_BRUCE_AUDIO_ES8311_CODEC
-/* DAC-only bring-up of the ES8311 as an I2S slave, 48 kHz 16-bit, after
- * Espressif's esp_codec_dev es8311 driver. Talks to the board I2C bus
- * directly, like the other core drivers, so it works from whichever process
- * plays the first sound. Needs the I2S clocks already running. */
-static bruce_result_t audio__es8311_enable(void) {
-    static const uint8_t configuration[][2] = {
-        {0x44, 0x08}, /* I2C noise immunity (written twice, as the datasheet asks). */
-        {0x44, 0x08},
-        {0x01, 0x30}, {0x02, 0x00}, {0x03, 0x10}, {0x16, 0x24}, {0x04, 0x10}, {0x05, 0x00},
-        {0x0B, 0x00}, {0x0C, 0x00}, {0x10, 0x1F}, {0x11, 0x7F}, /* Reference and analog power. */
-        {0x00, 0x80}, /* Slave mode, power on. */
-#if CONFIG_BRUCE_AUDIO_I2S_MCLK_GPIO >= 0
-        {0x01, 0x3F}, /* Clock source is the MCLK pin (256 fs), all clocks on. */
-        {0x02, 0x00}, /* No pre-divider or multiplier. */
-#else
-        {0x01, 0xB5}, /* Clock source is BCLK. */
-        {0x02, 0x18}, /* BCLK (32 fs) x 8 = 256 fs. */
-#endif
-        {0x13, 0x10}, /* Route DAC to the output driver. */
-        {0x1B, 0x0A}, {0x1C, 0x6A},
-        {0x09, 0x0C}, /* DAC input: I2S, 16-bit. */
-        {0x0A, 0x0C},
-        {0x0E, 0x02}, {0x12, 0x00}, /* Power up DAC. */
-        {0x14, 0x1A}, {0x0D, 0x01}, /* Power analog circuitry. */
-        {0x15, 0x40}, {0x37, 0x08}, /* Bypass DAC equalizer. */
-        {0x45, 0x00},
-        {0x32, 0xBF}, /* DAC volume: 0 dB. */
-        {0x31, 0x00}, /* Unmute. */
-    };
-    /* board.c's "codec", on whichever of its buses it sits; else 0x18 on the board I2C bus. */
-    const hal_device_t *codec = hal_device_find("codec");
-    i2c_master_dev_handle_t dev = NULL;
-    if (codec != NULL) {
-        if (hal_i2c_open(codec, board_i2c__speed_hz(), &dev) != BRUCE_OK) dev = NULL;
-    } else {
-        i2c_master_bus_handle_t bus = board_i2c__acquire();
-        i2c_device_config_t device_config = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = 0x18,
-            .scl_speed_hz = board_i2c__speed_hz(),
-        };
-        if (bus == NULL || i2c_master_bus_add_device(bus, &device_config, &dev) != ESP_OK) dev = NULL;
-    }
-    if (dev == NULL) {
-        ESP_LOGW(TAG, "es8311: board I2C bus unavailable");
-        return BRUCE_ERR_NOT_INITIALIZED;
-    }
-    uint8_t id_reg = 0xFD;
-    uint8_t id[2] = {0};
-    esp_err_t error = i2c_master_transmit_receive(dev, &id_reg, 1, id, sizeof(id), 100);
-    if (error != ESP_OK) {
-        ESP_LOGW(TAG, "es8311: no answer (%s)", esp_err_to_name(error));
-    } else {
-        ESP_LOGI(TAG, "es8311: chip id %02X%02X", id[0], id[1]);
-    }
-    for (size_t i = 0; error == ESP_OK && i < sizeof(configuration) / sizeof(configuration[0]); ++i) {
-        error = i2c_master_transmit(dev, configuration[i], sizeof(configuration[i]), 100);
-        if (error != ESP_OK) ESP_LOGW(TAG, "es8311: write %02X failed (%s)", configuration[i][0], esp_err_to_name(error));
-    }
-    (void)i2c_master_bus_rm_device(dev);
-    return error == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
-}
-#endif
-
-/* Pinned explicitly rather than relying on IDF's I2S_CHANNEL_DEFAULT_CONFIG. */
-#define AUDIO__I2S_DMA_DESC_COUNT 6u
-#define AUDIO__I2S_DMA_FRAME_COUNT 240u
 #define AUDIO__STREAM_RING_FRAMES 4096u /* power of two: cursors wrap with a mask */
 #define AUDIO__STREAM_RING_MASK (AUDIO__STREAM_RING_FRAMES - 1u)
 #define AUDIO__GAIN_UNITY 32768u        /* Q15 */
@@ -191,21 +103,10 @@ static bruce_result_t audio__es8311_enable(void) {
 #define AUDIO__STREAM_RING_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 #endif
 
-/* Mixer state. The I2S callback refills every DMA buffer as soon as it has
- * been sent, so the channel never replays stale audio and always drives a
- * defined (silent, when nothing is playing) signal -- which is what keeps the
- * amp from hissing on a floating line (see audio__i2s_ensure_channel_locked()).
- *
- * s_master_gain: the user's volume as Q15 (see audio__set_master_volume()),
- * applied once to the sum rather than per sample in every producer.
- * s_isr_ticks: bumped at the end of every callback; stream teardown waits
- * for it to move before freeing a ring.
- * The tone voice is a square wave synthesized in the callback: the producer
- * sets step/phase and then arms it by storing a nonzero s_tone_frames, and the
- * callback counts that down to zero. */
+/* The mixer applies master gain once per sample and synthesizes one tone
+ * voice alongside the PCM streams. */
 static int32_t s_mix_acc[AUDIO__I2S_DMA_FRAME_COUNT * 2u];
 static atomic_uint_fast32_t s_master_gain = AUDIO__GAIN_UNITY;
-static atomic_uint_fast32_t s_isr_ticks;
 static atomic_uint_fast32_t s_tone_frames;
 static uint32_t s_tone_step;
 static uint32_t s_tone_phase;
@@ -220,12 +121,30 @@ static void audio__set_master_volume(int volume) {
     atomic_store_explicit(&s_master_gain, gain, memory_order_relaxed);
 }
 
-static bool IRAM_ATTR audio__i2s_on_sent(i2s_chan_handle_t handle, i2s_event_data_t *event, void *context) {
-    (void)handle;
-    (void)context;
-    int16_t *output = event->dma_buf;
-    uint32_t frames = event->size / (2u * sizeof(*output));
-    if (frames > AUDIO__I2S_DMA_FRAME_COUNT) frames = AUDIO__I2S_DMA_FRAME_COUNT;
+static atomic_uint s_rendering;
+
+/* The I2S ISR cannot wait for an in-progress USB mix during an output switch. */
+static bool IRAM_ATTR audio__try_render_lock(void) {
+    unsigned idle = 0;
+    return atomic_compare_exchange_strong_explicit(&s_rendering, &idle, 1, memory_order_acquire,
+                                                    memory_order_relaxed);
+}
+
+static void IRAM_ATTR audio__render_unlock(void) {
+    atomic_store_explicit(&s_rendering, 0, memory_order_release);
+}
+
+static void IRAM_ATTR audio__render(int16_t *output, size_t frames, bool usb) {
+    if (frames > HAL_AUDIO_BLOCK_FRAMES) frames = HAL_AUDIO_BLOCK_FRAMES;
+    if (!audio__try_render_lock()) {
+        memset(output, 0, frames * 2u * sizeof(*output));
+        return;
+    }
+    if ((hal_audio_usb_selected() != 0) != usb) {
+        memset(output, 0, frames * 2u * sizeof(*output));
+        audio__render_unlock();
+        return;
+    }
     bool mixed = false;
 
     for (uint32_t s = 0; s < AUDIO__STREAM_SLOTS; ++s) {
@@ -290,101 +209,51 @@ static bool IRAM_ATTR audio__i2s_on_sent(i2s_chan_handle_t handle, i2s_event_dat
             output[i] = (int16_t)value;
         }
     }
-    atomic_fetch_add_explicit(&s_isr_ticks, 1u, memory_order_release);
-    return false;
+    audio__render_unlock();
 }
 
-/* Lazily creates and enables the one persistent TX channel, reused by every
- * tone and stream instead of being torn down between them.
- *
- * It used to be created and deleted around every tone. i2s_del_channel()
- * releases the BCLK/WS/DOUT GPIOs back to floating inputs, and the board's
- * I2S amplifier apparently free-runs off noise on a floating clock/data line
- * rather than muting -- the "speaker keeps hissing until power-cycled"
- * report. Keeping the channel enabled for good means those pins are always
- * actively driven, with real audio or with the silence audio__i2s_on_sent()
- * writes whenever nothing is playing. */
-static bruce_result_t audio__i2s_ensure_channel_locked(void) {
-    s_i2s_used_at = runtime__now();
-    if (s_i2s_tx_ready && s_i2s_tx_stopped) {
-        if (i2s_channel_enable(s_i2s_tx_channel) != ESP_OK) return BRUCE_ERR_INTERNAL;
-        s_i2s_tx_stopped = false;
-#if CONFIG_BRUCE_AUDIO_ES8311_CODEC
-        (void)audio__es8311_enable();
-#endif
-    }
-    if (s_i2s_tx_ready) return BRUCE_OK;
-
-    i2s_chan_config_t channel_config = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_AUTO, I2S_ROLE_MASTER);
-    channel_config.dma_desc_num = AUDIO__I2S_DMA_DESC_COUNT;
-    channel_config.dma_frame_num = AUDIO__I2S_DMA_FRAME_COUNT;
-    channel_config.auto_clear_after_cb = false;
-    if (i2s_new_channel(&channel_config, &s_i2s_tx_channel, NULL) != ESP_OK) return BRUCE_ERR_BUSY;
-
-    i2s_std_config_t config = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO__I2S_SAMPLE_RATE),
-        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
-        .gpio_cfg = {
-                     .mclk = CONFIG_BRUCE_AUDIO_I2S_MCLK_GPIO >= 0 ? AUDIO__I2S_MCLK_GPIO : I2S_GPIO_UNUSED,
-                     .bclk = AUDIO__I2S_BCLK_GPIO,
-                     .ws = AUDIO__I2S_LRCLK_GPIO,
-                     .dout = AUDIO__I2S_DATA_GPIO,
-                     .din = I2S_GPIO_UNUSED,
-                     .invert_flags = {
-                .mclk_inv = false,
-                .bclk_inv = false,
-                .ws_inv = false,
-            }, },
-    };
-    const i2s_event_callbacks_t callbacks = {.on_sent = audio__i2s_on_sent};
-    if (i2s_channel_init_std_mode(s_i2s_tx_channel, &config) != ESP_OK ||
-        i2s_channel_register_event_callback(s_i2s_tx_channel, &callbacks, NULL) != ESP_OK ||
-        i2s_channel_enable(s_i2s_tx_channel) != ESP_OK) {
-        i2s_del_channel(s_i2s_tx_channel);
-        s_i2s_tx_channel = NULL;
-        ESP_LOGW(TAG, "i2s: channel setup failed");
-        return BRUCE_ERR_INTERNAL;
-    }
-#if CONFIG_BRUCE_AUDIO_ES8311_CODEC
-    /* Configured with the clocks already running; a failure leaves the channel up and is only logged. */
-    (void)audio__es8311_enable();
-#endif
-    s_i2s_tx_ready = true;
-    return BRUCE_OK;
+static bruce_result_t audio__ensure_output_locked(void) {
+    s_board_audio_used_at = runtime__now();
+    bruce_result_t result = hal_audio_board_start(audio__render);
+    return hal_audio_usb_selected() != 0 ? BRUCE_OK : result;
 }
 
 /* Plays one tone through the mixer's tone voice and waits it out. Tones are
  * serialized against each other by s_tone_mutex only -- never s_audio_mutex,
  * so a long tone can't block stream open/close -- and they mix over any open
  * streams instead of excluding them. */
-static bruce_result_t audio__play_i2s(const audio__tone_params_t *params) {
-    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
-    bruce_result_t result = audio__i2s_ensure_channel_locked();
-    xSemaphoreGive(s_audio_mutex);
-    if (result != BRUCE_OK) return result;
-
+static bruce_result_t audio__play_pcm(const audio__tone_params_t *params) {
     xSemaphoreTake(s_tone_mutex, portMAX_DELAY);
+    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    bool pcm = hal_audio_board_pcm() || hal_audio_usb_selected() != 0;
+    bruce_result_t result = pcm ? audio__ensure_output_locked() : BRUCE_OK;
+    xSemaphoreGive(s_audio_mutex);
+    if (!pcm || result != BRUCE_OK) {
+        if (!pcm) result = hal_audio_board_tone(params->frequency_hz, params->duration_ms, params->volume);
+        xSemaphoreGive(s_tone_mutex);
+        return result;
+    }
+
     audio__set_master_volume((int)params->volume);
     s_tone_step = params->frequency_hz;
     s_tone_phase = 0;
     atomic_store_explicit(&s_tone_frames, (AUDIO__I2S_SAMPLE_RATE * params->duration_ms) / 1000u,
                           memory_order_release);
     vTaskDelay(pdMS_TO_TICKS(params->duration_ms));
-    while (atomic_load_explicit(&s_tone_frames, memory_order_acquire) != 0) vTaskDelay(1);
+    for (unsigned wait = 0; wait < 20 && atomic_load(&s_tone_frames) != 0; ++wait) vTaskDelay(1);
+    while (!audio__try_render_lock()) vTaskDelay(1);
+    atomic_store(&s_tone_frames, 0);
+    audio__render_unlock();
     xSemaphoreGive(s_tone_mutex);
     return BRUCE_OK;
 }
 
-/* Tears down a stream slot, best-effort. Called from audio__stream_close()
- * and from the automatic per-process resource cleanup; s_audio_mutex must be
- * held. The ring is only freed once the I2S callback has run again after the
- * slot went inactive, so it can never be reading freed memory. */
+/* Wait for a renderer that may still be reading the ring before freeing it.
+ * The caller holds s_audio_mutex. */
 static void audio__slot_teardown_locked(audio__slot_t *slot) {
     atomic_store(&slot->active, false);
-    if (s_i2s_tx_ready && !s_i2s_tx_stopped) {
-        uint32_t ticks = atomic_load(&s_isr_ticks);
-        for (int wait = 0; wait < 10 && atomic_load(&s_isr_ticks) == ticks; ++wait) vTaskDelay(1);
-    }
+    while (!audio__try_render_lock()) vTaskDelay(1);
+    audio__render_unlock();
     heap_caps_free(slot->ring);
     slot->ring = NULL;
     slot->owner = BRUCE_PROCESS_ID_INVALID;
@@ -401,6 +270,23 @@ static void audio__slot_teardown_locked(audio__slot_t *slot) {
     slot->channels = 0;
 }
 #endif
+
+size_t audio__usb_outputs(bruce_audio_output_t *outputs, size_t capacity) {
+    return outputs == NULL ? 0 : hal_audio_usb_outputs(outputs, capacity);
+}
+
+uint32_t audio__selected_output(void) { return hal_audio_usb_selected(); }
+
+bruce_result_t audio__select_output(uint32_t id) {
+    if (!process_registry__operation_begin()) return BRUCE_ERR_CANCELLED;
+#if AUDIO__PCM
+    bruce_result_t result = hal_audio_usb_select(id, audio__render);
+#else
+    bruce_result_t result = hal_audio_usb_select(id, NULL);
+#endif
+    process_registry__operation_end();
+    return result;
+}
 
 static audio__slot_t *audio__slot_for_caller(void) {
     bruce_process_id_t id = process__current_id();
@@ -419,54 +305,12 @@ static bruce_result_t audio__play(const audio__tone_params_t *params) {
      * process__kill() wait for audio__play() to finish its own teardown first. */
     if (!process_registry__operation_begin()) return BRUCE_ERR_CANCELLED;
     audio__ensure_mutex();
-#if !(CONFIG_BRUCE_AUDIO_BACKEND_I2S && !CONFIG_BRUCE_QEMU_TEST_MODE)
-    /* I2S tones mix alongside streams and serialize on s_tone_mutex instead. */
-    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
-#endif
-
-#if CONFIG_BRUCE_QEMU_TEST_MODE
-    vTaskDelay(pdMS_TO_TICKS(params->duration_ms));
-    bruce_result_t result = BRUCE_OK;
-#elif CONFIG_BRUCE_AUDIO_BACKEND_I2S
-    bruce_result_t result = audio__play_i2s(params);
-#elif CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER
-    ledc_timer_bit_t resolution =
-        params->frequency_hz <= AUDIO__MAX_FREQUENCY_13_BIT_HZ ? LEDC_TIMER_13_BIT : LEDC_TIMER_10_BIT;
-    uint32_t half_duty = resolution == LEDC_TIMER_13_BIT ? 4096u : 512u;
-    ledc_timer_config_t timer = {
-        .speed_mode = AUDIO__LEDC_MODE,
-        .duty_resolution = resolution,
-        .timer_num = AUDIO__LEDC_TIMER,
-        .freq_hz = params->frequency_hz,
-#if SOC_LEDC_SUPPORT_APB_CLOCK
-        .clk_cfg = LEDC_USE_APB_CLK,
+#if AUDIO__PCM
+    bruce_result_t result = audio__play_pcm(params);
 #else
-        .clk_cfg = LEDC_USE_PLL_DIV_CLK, /* The ESP32-P4's 80 MHz; its LEDC has no APB clock. */
-#endif
-    };
-    ledc_channel_config_t channel = {
-        .gpio_num = AUDIO__OUTPUT_GPIO,
-        .speed_mode = AUDIO__LEDC_MODE,
-        .channel = AUDIO__LEDC_CHANNEL,
-        .timer_sel = AUDIO__LEDC_TIMER,
-        .duty = (half_duty * params->volume) / 100u,
-        .hpoint = 0,
-    };
-    bruce_result_t result = BRUCE_OK;
-    if (ledc_timer_config(&timer) != ESP_OK || ledc_channel_config(&channel) != ESP_OK) {
-        result = BRUCE_ERR_INTERNAL;
-    } else {
-        vTaskDelay(pdMS_TO_TICKS(params->duration_ms));
-        ledc_stop(AUDIO__LEDC_MODE, AUDIO__LEDC_CHANNEL, 0);
-    }
-    ledc_timer_rst(AUDIO__LEDC_MODE, AUDIO__LEDC_TIMER);
-#else
-    (void)params;
-    bruce_result_t result = BRUCE_OK;
-#endif
-
-#if !(CONFIG_BRUCE_AUDIO_BACKEND_I2S && !CONFIG_BRUCE_QEMU_TEST_MODE)
-    xSemaphoreGive(s_audio_mutex);
+    xSemaphoreTake(s_tone_mutex, portMAX_DELAY);
+    bruce_result_t result = hal_audio_board_tone(params->frequency_hz, params->duration_ms, params->volume);
+    xSemaphoreGive(s_tone_mutex);
 #endif
     process_registry__operation_end();
     return result;
@@ -528,7 +372,7 @@ bruce_result_t audio__tone(uint32_t frequency_hz, uint32_t duration_ms, bool non
     return BRUCE_OK;
 }
 
-#if CONFIG_BRUCE_AUDIO_BACKEND_I2S && !CONFIG_BRUCE_QEMU_TEST_MODE
+#if AUDIO__PCM
 #define AUDIO__STREAM_SAMPLE_RATE_HZ AUDIO__I2S_SAMPLE_RATE
 #else
 /* No PCM-capable backend: audio__stream_write() below is a silent no-op, but
@@ -537,7 +381,12 @@ bruce_result_t audio__tone(uint32_t frequency_hz, uint32_t duration_ms, bool non
 #define AUDIO__STREAM_SAMPLE_RATE_HZ 22050u
 #endif
 
-uint32_t audio__stream_sample_rate(void) { return AUDIO__STREAM_SAMPLE_RATE_HZ; }
+uint32_t audio__stream_sample_rate(void) {
+#if AUDIO__PCM && !CONFIG_SOC_USB_OTG_SUPPORTED
+    if (!hal_audio_board_pcm()) return 22050u;
+#endif
+    return AUDIO__STREAM_SAMPLE_RATE_HZ;
+}
 
 /* Automatic per-process cleanup: runs if the stream's owner exits or is
  * force-killed without calling audio__stream_close() itself. See the
@@ -576,14 +425,14 @@ bruce_result_t audio__stream_open(uint8_t channels) {
     }
     if (result == BRUCE_OK && slot == NULL) result = BRUCE_ERR_BUSY;
 
-#if CONFIG_BRUCE_AUDIO_BACKEND_I2S && !CONFIG_BRUCE_QEMU_TEST_MODE
+#if AUDIO__PCM
     if (result == BRUCE_OK) {
         slot->ring = heap_caps_malloc(AUDIO__STREAM_RING_FRAMES * channels * sizeof(*slot->ring),
                                       AUDIO__STREAM_RING_CAPS);
         if (slot->ring == NULL) {
             result = BRUCE_ERR_NO_MEMORY;
         } else {
-            result = audio__i2s_ensure_channel_locked();
+            result = audio__ensure_output_locked();
             if (result != BRUCE_OK) {
                 heap_caps_free(slot->ring);
                 slot->ring = NULL;
@@ -608,7 +457,8 @@ bruce_result_t audio__stream_open(uint8_t channels) {
 size_t audio__stream_writable_frames(void) {
     audio__slot_t *slot = audio__slot_for_caller();
     if (slot == NULL) return 0;
-#if CONFIG_BRUCE_AUDIO_BACKEND_I2S && !CONFIG_BRUCE_QEMU_TEST_MODE
+#if AUDIO__PCM
+    if (!hal_audio_board_pcm() && hal_audio_usb_selected() == 0) return SIZE_MAX;
     uint32_t write_cursor = atomic_load_explicit(&slot->write_cursor, memory_order_relaxed);
     uint32_t read_cursor = atomic_load_explicit(&slot->read_cursor, memory_order_acquire);
     uint32_t queued = write_cursor - read_cursor;
@@ -626,11 +476,12 @@ size_t audio__stream_write(const int16_t *samples, size_t frame_count) {
     int volume = 0;
     config__get_audio_settings(&enabled, &volume);
     if (!enabled || volume <= 0) return frame_count;
-#if CONFIG_BRUCE_AUDIO_BACKEND_I2S && !CONFIG_BRUCE_QEMU_TEST_MODE
+#if AUDIO__PCM
+    if (!hal_audio_board_pcm() && hal_audio_usb_selected() == 0) return frame_count;
     audio__set_master_volume(volume);
     size_t writable = audio__stream_writable_frames();
     if (frame_count < writable) writable = frame_count;
-    /* Raw copy in at most two chunks; volume and mixing happen in the I2S callback. */
+    /* Raw copy in at most two chunks; volume and mixing happen in the mixer. */
     size_t channels = slot->channels;
     uint32_t write_cursor = atomic_load_explicit(&slot->write_cursor, memory_order_relaxed);
     size_t index = write_cursor & AUDIO__STREAM_RING_MASK;
@@ -2111,16 +1962,20 @@ uint32_t audio__file_duration_ms(void) {
  * running as before. i2s_channel_disable() keeps the pins driven, so the
  * amplifier doesn't hiss as it did on released (floating) pins. */
 void audio__power_idle(void) {
-#if CONFIG_FREERTOS_USE_TICKLESS_IDLE && CONFIG_BRUCE_AUDIO_BACKEND_I2S && !CONFIG_BRUCE_QEMU_TEST_MODE
-    if (!s_i2s_tx_ready || s_i2s_tx_stopped || runtime__now() - s_i2s_used_at < AUDIO__IDLE_STOP_MS) return;
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE && AUDIO__PCM
+
     audio__ensure_mutex();
     if (xSemaphoreTake(s_audio_mutex, 0) != pdTRUE) return;
+    if (!hal_audio_board_running() || runtime__now() - s_board_audio_used_at < AUDIO__IDLE_STOP_MS) {
+        xSemaphoreGive(s_audio_mutex);
+        return;
+    }
     bool busy = atomic_load(&s_tone_frames) != 0;
     for (uint32_t i = 0; i < AUDIO__STREAM_SLOTS && !busy; ++i) busy = atomic_load(&s_slots[i].active);
     if (busy) {
-        s_i2s_used_at = runtime__now();
-    } else if (i2s_channel_disable(s_i2s_tx_channel) == ESP_OK) {
-        s_i2s_tx_stopped = true;
+        s_board_audio_used_at = runtime__now();
+    } else {
+        hal_audio_board_idle();
     }
     xSemaphoreGive(s_audio_mutex);
 #endif

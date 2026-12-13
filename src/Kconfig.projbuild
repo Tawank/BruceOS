@@ -161,65 +161,6 @@ menu "Bruce hardware configuration"
                 PSRAM, and the theme defaults to the E-paper preset.
     endmenu
 
-    menu "Audio"
-        choice BRUCE_AUDIO_BACKEND
-            prompt "Audio output backend"
-            default BRUCE_AUDIO_BACKEND_I2S
-            help
-                Boards wire audio output very differently: an I2S DAC, a
-                GPIO driven through LEDC as a PWM buzzer, or nothing at all.
-
-            config BRUCE_AUDIO_BACKEND_NONE
-                bool "None"
-
-            config BRUCE_AUDIO_BACKEND_I2S
-                bool "I2S DAC"
-
-            config BRUCE_AUDIO_BACKEND_LEDC_BUZZER
-                bool "LEDC PWM buzzer"
-        endchoice
-
-        config BRUCE_AUDIO_I2S_BCLK_GPIO
-            int "I2S BCLK GPIO"
-            depends on BRUCE_AUDIO_BACKEND_I2S
-            default 41
-            range 0 48
-
-        config BRUCE_AUDIO_I2S_DATA_GPIO
-            int "I2S DATA (DOUT) GPIO"
-            depends on BRUCE_AUDIO_BACKEND_I2S
-            default 42
-            range 0 48
-
-        config BRUCE_AUDIO_I2S_LRCLK_GPIO
-            int "I2S LRCLK (WS) GPIO"
-            depends on BRUCE_AUDIO_BACKEND_I2S
-            default 43
-            range 0 48
-
-        config BRUCE_AUDIO_I2S_MCLK_GPIO
-            int "I2S MCLK GPIO (-1 = not wired)"
-            depends on BRUCE_AUDIO_BACKEND_I2S
-            default -1
-            range -1 48
-            help
-                Master clock for codecs wired to one (256 x sample rate).
-                Without it an ES8311 derives its clock from BCLK.
-
-        config BRUCE_AUDIO_ES8311_CODEC
-            bool "ES8311 I2C audio codec"
-            depends on BRUCE_AUDIO_BACKEND_I2S && BRUCE_BOARD_I2C_ENABLED
-            help
-                Enable the ES8311 DAC before I2S playback. This is required
-                by boards such as the M5Stack Cardputer-Adv, whose speaker is
-                driven through an ES8311 rather than a standalone I2S DAC.
-
-        config BRUCE_AUDIO_BUZZER_GPIO
-            int "Buzzer GPIO"
-            depends on BRUCE_AUDIO_BACKEND_LEDC_BUZZER
-            range 0 48
-    endmenu
-
     menu "Battery"
         config BRUCE_BATTERY_ENABLED
             bool "Battery voltage sense available"

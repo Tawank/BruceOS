@@ -85,6 +85,10 @@ idf_component_register(SRCS
                      "core/archive/archive.c"
                      "core/archive/archive_zip.c"
                      "core/audio/audio.c"
+                     "hal/hal_audio.c"
+                     "hal/drivers/audio/i2s.c"
+                     "hal/drivers/audio/pwm_buzzer.c"
+                     "hal/hal_audio_usb.c"
                     "core/autostart/autostart.c"
                     "core/base64/base64.c"
                     "core/bluetooth/bluetooth.c"
@@ -423,7 +427,7 @@ if(CONFIG_SOC_USB_OTG_SUPPORTED)
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__usb idf::esp_tinyusb
                           idf::espressif__usb_host_cdc_acm idf::espressif__usb_host_ch34x_vcp
                           idf::espressif__usb_host_cp210x_vcp idf::espressif__usb_host_ftdi_vcp
-                          idf::espressif__usb_host_msc)
+                          idf::espressif__usb_host_msc idf::espressif__usb_host_uac)
 
     # HAL channel accounting hooks the USB controller's endpoint configuration and release calls.
     target_sources(${COMPONENT_LIB} PRIVATE hal/hal_usb.c)
@@ -453,6 +457,12 @@ if(bruce_board_id AND EXISTS "${bruce_board_file}")
     target_sources(${COMPONENT_LIB} PRIVATE "${bruce_board_file}")
 else()
     target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hal/board_none.c")
+endif()
+
+# Keep the firmware inside the T-Deck MAX's existing 3 MiB app partition.
+if(bruce_board_id STREQUAL "lilygo-t-deck-max")
+    idf_component_get_property(bruce_uac_lib espressif__usb_host_uac COMPONENT_LIB)
+    target_compile_definitions(${bruce_uac_lib} PRIVATE CONFIG_COMPILER_OPTIMIZATION_CHECKS_SILENT=1 LOG_LOCAL_LEVEL=ESP_LOG_NONE)
 endif()
 
 target_link_options(${COMPONENT_LIB} INTERFACE

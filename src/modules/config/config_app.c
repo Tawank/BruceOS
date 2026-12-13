@@ -1,6 +1,7 @@
 #include "config_app.h"
 
 #include "args.h"
+#include "core_sdk/audio.h"
 #include "core_sdk/cellular.h"
 #include "core_sdk/clock.h"
 #include "core_sdk/config.h"
@@ -773,6 +774,74 @@ static int config_app__display_cli(
     return BRUCE_ERR_INVALID_ARGUMENT;
 }
 
+typedef struct {
+    bruce_audio_output_t outputs[BRUCE_AUDIO_USB_OUTPUT_LIMIT];
+    size_t count;
+    uint32_t selected;
+    bool host_active;
+} config_audio_outputs_t;
+
+static bruce_result_t config_app__audio_outputs_poll(void *context, bool *complete) {
+    const config_audio_outputs_t *previous = context;
+    bruce_audio_output_t outputs[BRUCE_AUDIO_USB_OUTPUT_LIMIT];
+    size_t count = audio__usb_outputs(outputs, BRUCE_AUDIO_USB_OUTPUT_LIMIT);
+    *complete = count != previous->count || audio__selected_output() != previous->selected ||
+                (usb__mode() == BRUCE_USB_MODE_HOST) != previous->host_active;
+    for (size_t i = 0; i < count && !*complete; ++i)
+        *complete = outputs[i].id != previous->outputs[i].id;
+    return BRUCE_OK;
+}
+
+static int config_app__audio_output_gui(void) {
+    for (;;) {
+        config_audio_outputs_t list;
+        list.count = audio__usb_outputs(list.outputs, BRUCE_AUDIO_USB_OUTPUT_LIMIT);
+        list.selected = audio__selected_output();
+        list.host_active = usb__mode() == BRUCE_USB_MODE_HOST;
+        char labels[BRUCE_AUDIO_USB_OUTPUT_LIMIT][32];
+        bruce_dialog_choice_t choices[BRUCE_AUDIO_USB_OUTPUT_LIMIT + 3] = {
+            {.label = "Board output", .icon_name = "volume-high",
+             .right_text = list.selected == 0 ? "Active" : NULL},
+        };
+        for (size_t i = 0; i < list.count; ++i) {
+            const bruce_audio_output_t *output = &list.outputs[i];
+            snprintf(labels[i], sizeof(labels[i]), "USB audio %u (interface %u)",
+                     (unsigned)output->address, (unsigned)output->interface);
+            choices[i + 1] = (bruce_dialog_choice_t){
+                .label = labels[i], .icon_name = "usb",
+                .right_text = list.selected == output->id ? "Active" : NULL,
+            };
+        }
+        size_t back = list.count + 1;
+        if (!list.host_active && usb__mode_supported(BRUCE_USB_MODE_HOST))
+            choices[back++].label = "Enable USB Host";
+        choices[back].label = "Back";
+
+        size_t selected = 0;
+        bool changed = false;
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW,
+            .poll = config_app__audio_outputs_poll,
+            .poll_context = &list,
+            .poll_interval_ms = 250,
+            .out_poll_complete = &changed,
+        };
+        bruce_result_t result = dialog__choice_ex("Audio output", NULL, choices, back + 1, &selected, &options);
+        if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
+        if (result != BRUCE_OK) return result;
+        if (changed) continue;
+        if (selected == back) return BRUCE_OK;
+        if (selected > list.count) result = usb__set_mode(BRUCE_USB_MODE_HOST);
+        else result = audio__select_output(selected == 0 ? 0 : list.outputs[selected - 1].id);
+        if (result != BRUCE_OK) {
+            const char *message = selected > 0 && selected <= list.count && result == BRUCE_ERR_UNSUPPORTED
+                                      ? "USB output requires 48 kHz, 16-bit PCM."
+                                      : result__to_string(result);
+            (void)dialog__message(BRUCE_DIALOG_ERROR, "Audio output", message);
+        }
+    }
+}
+
 static int config_app__audio_gui(void) {
     static const int volume_percents[6] = {100, 80, 60, 40, 20, 0};
     static const char *const volume_labels[6] = {"100%", "80%", "60%", "40%", "20%", "0%"};
@@ -785,15 +854,18 @@ static int config_app__audio_gui(void) {
         const bruce_dialog_choice_t choices[] = {
             {.label = enabled_label, .value = "enabled"},
             {.label = volume_label,  .value = "volume" },
+            {.label = "Output device", .value = "output"},
             {.label = "Back",        .value = "back"   },
         };
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_ex("Audio", NULL, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
-        const char *action = result == BRUCE_OK && selected < 3 ? choices[selected].value : "back";
+        bruce_result_t result = dialog__choice_ex("Audio", NULL, choices, 4, &selected, BRUCE_DIALOG_WINDOW);
+        const char *action = result == BRUCE_OK && selected < 4 ? choices[selected].value : "back";
         bool back = result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && strcmp(action, "back") == 0);
         if (!back && result == BRUCE_OK) {
             if (strcmp(action, "enabled") == 0) {
                 result = config__set_sound_enabled(!enabled);
+            } else if (strcmp(action, "output") == 0) {
+                result = config_app__audio_output_gui();
             } else if (strcmp(action, "volume") == 0) {
                 bruce_dialog_choice_t volume_choices[6];
                 for (size_t i = 0; i < 6; ++i)

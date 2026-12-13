@@ -3,6 +3,8 @@
 
 #include "sdkconfig.h"
 
+#include "hal/hal_audio.h"
+
 #if CONFIG_SOC_USB_OTG_SUPPORTED
 
 #include <stdio.h>
@@ -213,6 +215,7 @@ static void usb_host__client_event(const usb_host_client_event_msg_t *message, v
     } else if (message->event == USB_HOST_CLIENT_EVENT_NEW_DEV || message->event == USB_HOST_CLIENT_EVENT_DEV_REMOVED) {
         bool attached = message->event == USB_HOST_CLIENT_EVENT_NEW_DEV;
         uint8_t address = attached ? message->new_dev.address : message->dev_removed.address;
+        if (!attached) hal_audio_usb_removed(address);
         if (address < USB_HOST__ADDRESS_COUNT) {
             s_host.pending[address] = attached;
             portENTER_CRITICAL(&s_inventory_lock);
@@ -591,6 +594,8 @@ static void usb_host__serve(void) {
         if (serial) (void)usb_ethernet__pause_notifications();
         else if (removed || ejected) usb_ethernet__resume_notifications();
         if (has_mouse) pointer__poll();
+        bruce_audio_output_t audio_output;
+        connected |= hal_audio_usb_outputs(&audio_output, 1) != 0;
         s_state = connected ? BRUCE_USB_HOST_CONNECTED : BRUCE_USB_HOST_WAITING;
         if (refresh || release != 0) usb_host__publish_inventory(request);
 
@@ -613,8 +618,10 @@ static void usb_host__serve(void) {
  * the session and takes them down. */
 static void usb_host__task(void *context) {
     const usb_host__power_t *power = context;
+    (void)hal_audio_usb_start();
     usb_drive__host_started();
     usb_host__serve();
+    while (!hal_audio_usb_stop()) usb_host__step();
     usb_drive__host_stopping();
     usb_serial__host_stopping();
     for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) usb_host__close(&s_host.devices[i]);
@@ -655,6 +662,11 @@ bruce_result_t device__usb_host_start(void) {
      * (the port the device modes use too). */
     const usb_host_config_t host_config = {
         .intr_flags = ESP_INTR_FLAG_LOWMED,
+#if (CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3) && !CONFIG_BRUCE_QEMU_TEST_MODE
+        /* The full-speed controller has 256 FIFO words. Keep the default
+         * 160 RX words and make room for a 192-byte stereo packet on OUT. */
+        .fifo_settings_custom = {.rx_fifo_lines = 160, .nptx_fifo_lines = 32, .ptx_fifo_lines = 64},
+#endif
 #if CONFIG_BRUCE_USB_HOST_FULL_SPEED_ONLY
         .fsls_only = true,
 #endif

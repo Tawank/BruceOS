@@ -14,6 +14,23 @@
 #define BRUCE_AUDIO_MAX_FREQUENCY_HZ 20000u
 #define BRUCE_AUDIO_MAX_TONE_DURATION_MS 60000u
 
+#define BRUCE_AUDIO_USB_OUTPUT_LIMIT 8u
+
+typedef struct {
+    uint32_t id;
+    uint8_t address;
+    uint8_t interface;
+} bruce_audio_output_t;
+
+/** Lists USB playback interfaces discovered during the current USB Host session. */
+size_t audio__usb_outputs(bruce_audio_output_t *outputs, size_t capacity);
+
+/** Returns the selected USB output ID, or zero for the board output. */
+uint32_t audio__selected_output(void);
+
+/** Selects a USB playback interface by ID, or zero for the board output. */
+bruce_result_t audio__select_output(uint32_t id);
+
 /**
  * @brief Plays a square-wave tone using the board speaker or buzzer.
  *

@@ -21,10 +21,6 @@ CONFIG_BRUCE_DISPLAY_WIDTH=240
 CONFIG_BRUCE_DISPLAY_HEIGHT=320
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=1
 
-# Audio: LEDC PWM buzzer.
-CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER=y
-CONFIG_BRUCE_AUDIO_BUZZER_GPIO=25
-
 # Battery: this board charges through an IP5306 power-bank IC, which has no
 # battery-percentage register the way AXP2101 does (it's a simple
 # boost/charge controller, not a fuel gauge) - the legacy config itself

@@ -21,10 +21,6 @@ CONFIG_BRUCE_DISPLAY_WIDTH=135
 CONFIG_BRUCE_DISPLAY_HEIGHT=240
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
 
-# Audio: LEDC PWM buzzer.
-CONFIG_BRUCE_AUDIO_BACKEND_LEDC_BUZZER=y
-CONFIG_BRUCE_AUDIO_BUZZER_GPIO=2
-
 # Battery: the legacy .ini's BAT_PIN=10 is not a valid ESP32 ADC-capable
 # GPIO (likely stale/unused there); this reuses the M5StickC Plus2 battery
 # ADC channel, since both boards share the same StickC PCB battery-sense

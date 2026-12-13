@@ -27,7 +27,6 @@ CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
 # parallel data lines in the legacy pinout - this HAL has no PDM mic driver
 # regardless, so audio output is left off entirely rather than picking a
 # backend that doesn't apply.
-CONFIG_BRUCE_AUDIO_BACKEND_NONE=y
 
 # SD card: its own SPI host (does not share with the display, which is on
 # the parallel bus here, not SPI).

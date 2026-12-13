@@ -19,7 +19,6 @@ CONFIG_BRUCE_DISPLAY_HEIGHT=240
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
 
 # Audio: no speaker/buzzer on this board.
-CONFIG_BRUCE_AUDIO_BACKEND_NONE=y
 
 # Battery: board.c's power_hold drives GPIO14 high at boot for the
 # battery-sense divider. ANALOG_BAT_PIN (GPIO34) is ESP32 ADC1 channel 6.

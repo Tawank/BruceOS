@@ -43,14 +43,6 @@ CONFIG_BRUCE_TOUCH_ENABLED=y
 CONFIG_BRUCE_TOUCH_SWAP_XY=y
 CONFIG_BRUCE_TOUCH_MIRROR_X=y
 
-# Audio: I2S DAC (NS4168 amp). The legacy .ini ships this commented out by
-# default, but the pins are a real, working I2S circuit (not a codec chip
-# needing extra I2C setup, unlike some other boards) so it's enabled here.
-CONFIG_BRUCE_AUDIO_BACKEND_I2S=y
-CONFIG_BRUCE_AUDIO_I2S_BCLK_GPIO=12
-CONFIG_BRUCE_AUDIO_I2S_DATA_GPIO=2
-CONFIG_BRUCE_AUDIO_I2S_LRCLK_GPIO=0
-
 # Battery: AXP192 PMIC, read over the board I2C bus above (raw voltage
 # register, not a direct percentage - see BRUCE_BATTERY_BACKEND_AXP192's
 # help text).

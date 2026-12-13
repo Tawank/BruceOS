@@ -1,6 +1,7 @@
 /* LilyGO T-Deck MAX: what the HAL drives so far. Wiring from LilyGO's
  * TDeckMaxBoard.h; more devices move here as their drivers join the HAL. */
 
+#include "hal/drivers/audio/i2s.h"
 #include "hal/drivers/battery/bq27220.h"
 #include "hal/drivers/charger/sy6970.h"
 #include "hal/drivers/display/uc8253.h"
@@ -138,8 +139,14 @@ HAL_DEVICE(
     HAL_RAILS(&modem_power)
 );
 
+/* ES8311 playback. GPIO 40 is ESP data out; the mic on GPIO 17 is unused. */
+HAL_DEVICE(
+    speaker, .driver = &es8311_audio_driver, .bus = &i2c0, .address = 0x18,
+    HAL_PINS({"bclk", HAL_SOC_PIN(39)}, {"lrclk", HAL_SOC_PIN(18)}, {"data", HAL_SOC_PIN(40)}, {"mclk", HAL_SOC_PIN(38)})
+);
+
 HAL_BOARD(
     "LilyGO T-Deck MAX", &spi2_quiet, &i2c0, &spi2, &sd, &display, &backlight, &xl9555, &battery, &charger,
     &touch, &keyboard, &keyboard_light, &modem_power, &gps_power, &imu_power, &imu, &motor_power, &motor,
-    &lora_power, &lora, &gps, &modem
+    &lora_power, &lora, &gps, &modem, &speaker
 );

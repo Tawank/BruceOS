@@ -24,6 +24,14 @@ static void board_i2c__lock(void) {
 static void board_i2c__unlock(void) { xSemaphoreGive(s_mutex); }
 
 i2c_master_bus_handle_t board_i2c__acquire(void) {
+    /* Older sdkconfig files can still name pins now declared by the board. */
+    const hal_device_t *hal_bus = hal_device_first(HAL_CLASS_I2C);
+    i2c_master_bus_handle_t handle = hal_i2c_bus(hal_bus);
+    if (handle != NULL) {
+        const hal_i2c_master_config_t *config = hal_bus->config;
+        if (config->sda == CONFIG_BRUCE_BOARD_I2C_SDA_GPIO && config->scl == CONFIG_BRUCE_BOARD_I2C_SCL_GPIO)
+            return handle;
+    }
     board_i2c__lock();
     if (!s_init_attempted) {
         s_init_attempted = true;

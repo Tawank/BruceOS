@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "hal/drivers/audio/i2s.h"
 #include "hal/drivers/battery/bq27220.h"
 #include "hal/drivers/coprocessor/hosted.h"
 #include "hal/drivers/display/mipi_dsi.h"
@@ -69,8 +70,12 @@ HAL_DEVICE(xl9535, .driver = &xl9555_driver, .bus = &i2c0, .address = 0x20, .con
 
 HAL_DEVICE(battery, .driver = &bq27220_driver, .bus = &i2c0, .address = 0x55);
 
-/* No driver: core/audio sets the ES8311 up on this bus. */
-HAL_DEVICE(codec, .bus = &i2c1, .address = 0x18);
+/* ES8311 DAC and NS4150B amplifier. */
+HAL_DEVICE(
+    speaker, .driver = &es8311_audio_driver, .bus = &i2c1, .address = 0x18,
+    HAL_PINS({"bclk", HAL_SOC_PIN(12)}, {"lrclk", HAL_SOC_PIN(9)},
+             {"data", HAL_SOC_PIN(10)}, {"mclk", HAL_SOC_PIN(13)})
+);
 HAL_DEVICE(imu, .driver = &icm20948_driver, .bus = &i2c1, .address = 0x68);
 
 /* LoRa (CS 24) and the keyboard expansion's radios. */
@@ -125,5 +130,5 @@ HAL_DEVICE(coprocessor, .driver = &esp_hosted_driver, HAL_PINS({"enable", HAL_PI
 HAL_DEVICE(usb_host);
 
 #define T_DISPLAY_P4_DEVICES                                                                      \
-    &dphy_power, &io_power, &spi2_quiet, &i2c0, &i2c1, &xl9535, &battery, &codec, &spi2, &sd_power, T_DISPLAY_P4_SD_DEVICES, &lora, \
+    &dphy_power, &io_power, &spi2_quiet, &i2c0, &i2c1, &xl9535, &battery, &speaker, &spi2, &sd_power, T_DISPLAY_P4_SD_DEVICES, &lora, \
         &coprocessor, &usb_host, &imu

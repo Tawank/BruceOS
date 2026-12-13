@@ -56,7 +56,6 @@ CONFIG_BRUCE_TOUCH_MIRROR_X=y
 # configured over I2C/I2S codec registers this HAL doesn't model (no plain
 # I2S GPIO pins for either are even listed in the legacy pinout) - left off
 # rather than picking a backend that doesn't apply.
-CONFIG_BRUCE_AUDIO_BACKEND_NONE=y
 
 # Battery: AXP2101 PMIC fuel gauge, read over the board I2C bus above.
 CONFIG_BRUCE_BATTERY_ENABLED=y

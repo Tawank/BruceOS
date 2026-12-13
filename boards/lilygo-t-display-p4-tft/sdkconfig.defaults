@@ -37,7 +37,7 @@ CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=y
 
 # ---- Board buses ----
 
-# XL9535, BQ27220, touch on board.c's i2c0; the ES8311 on i2c1 ("codec").
+# XL9535, BQ27220, touch on board.c's i2c0; the ES8311 on i2c1 ("speaker").
 CONFIG_BRUCE_BOARD_I2C_ENABLED=y
 CONFIG_BRUCE_BOARD_I2C_HAL=y
 
@@ -49,17 +49,6 @@ CONFIG_BRUCE_DISPLAY_HEIGHT=1168
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=0
 # 540 px across: text at the size of a 270 px screen.
 CONFIG_BRUCE_DISPLAY_UI_SCALE=2
-
-# ---- Audio ----
-
-# ES8311 codec and NS4150B amplifier. GPIO 10 is the ESP's data out (the
-# codec's DSDIN); 11, its microphone data, is unused.
-CONFIG_BRUCE_AUDIO_BACKEND_I2S=y
-CONFIG_BRUCE_AUDIO_I2S_BCLK_GPIO=12
-CONFIG_BRUCE_AUDIO_I2S_DATA_GPIO=10
-CONFIG_BRUCE_AUDIO_I2S_LRCLK_GPIO=9
-CONFIG_BRUCE_AUDIO_I2S_MCLK_GPIO=13
-CONFIG_BRUCE_AUDIO_ES8311_CODEC=y
 
 # ---- Battery ----
 

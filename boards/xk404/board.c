@@ -1,5 +1,6 @@
 /* XK404: what the HAL drives so far. More devices move here as their drivers join the HAL. */
 
+#include "hal/drivers/audio/pwm_buzzer.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/hal.h"
@@ -32,4 +33,6 @@ HAL_DEVICE(
     backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(6)})
 );
 
-HAL_BOARD("XK404", &spi2, &sd, &display, &backlight);
+HAL_DEVICE(speaker, .driver = &pwm_buzzer_driver, HAL_PINS({"output", HAL_SOC_PIN(40)}));
+
+HAL_BOARD("XK404", &spi2, &sd, &display, &backlight, &speaker);
