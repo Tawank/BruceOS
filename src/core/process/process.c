@@ -6,6 +6,7 @@
 #include "core/stdio/stdio.h"
 #include "core_sdk/permission.h"
 #include "core_sdk/process.h"
+#include "core_sdk/runtime.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -627,6 +628,10 @@ static void process__trampoline(void *arg) {
 
     vTaskSetThreadLocalStoragePointer(NULL, PROCESS__TLS_SLOT, record);
 
+    /* Waits for its window (or the foreground) with the app still untouched:
+     * many lay out their first screen, or open a dialog, at once. */
+    while (record->await_window && display__width() <= 0 && runtime__delay(10) == BRUCE_OK) {}
+
     /* The record was created in BRUCE_PROCESS_STARTING; this is the first thing
      * the new process does once FreeRTOS actually schedules it, and still runs
      * before record->entry() sees a single instruction. */
@@ -710,6 +715,10 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
     char **argv_copy = NULL;
     if (!process__dup_argv(params->argc, params->argv, &argv_copy)) { return BRUCE_ERR_NO_MEMORY; }
 
+    /* What a desktop and the apps in its windows start in front gets a window from it instead. */
+    bool await_window = params->gui_requested && !params->start_in_background && !params->preserve_display &&
+                        display__shows_windows(process__current_id());
+
     process__lock();
     const char *name = params->name != NULL && params->name[0] != '\0' ? params->name : "app";
     if (params->single_instance && params->gui_requested &&
@@ -767,7 +776,9 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
         strncpy(record->permission_key, params->permission_key, BRUCE_PERMISSION_FILE_NAME_MAX - 1);
         record->permission_key[BRUCE_PERMISSION_FILE_NAME_MAX - 1] = '\0';
     }
-    record->start_in_background = params->start_in_background;
+    record->start_in_background = params->start_in_background || await_window;
+    record->await_window = await_window;
+    record->presentable = await_window;
     record->preserve_display = params->preserve_display;
     record->entry = params->entry;
     record->process_entry = params->process_entry;
@@ -816,7 +827,7 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
 
     UBaseType_t priority = params->priority != 0
                                  ? (UBaseType_t)params->priority
-                                 : (params->start_in_background ? tskIDLE_PRIORITY + 1 : tskIDLE_PRIORITY + 2);
+                                 : (record->start_in_background ? tskIDLE_PRIORITY + 1 : tskIDLE_PRIORITY + 2);
     /* Reverted CPU0 pinning here (tried as a fix for the wifi-scan screen
      * freeze): confirmed on real hardware to help nothing and to actively
      * hurt everything else (NES emulator lag/input delay) by cramming every

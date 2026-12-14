@@ -1,6 +1,7 @@
 #include "process_internal.h"
 
 #include "core/display/display.h"
+#include "core/event_loop/event_loop.h"
 #include "core_sdk/environment.h"
 #include "core_sdk/permission.h"
 #include "core_sdk/runtime.h"
@@ -252,6 +253,7 @@ bruce_result_t process__signal(bruce_process_id_t process_id, bruce_process_sign
             xEventGroupClearBits(record->events, PROCESS__EVT_STOP_CALLBACK_IDLE);
         }
     }
+    event_loop__forward_end(record->id); /* In a window it could go on reading otherwise. */
     process__wake_locked(record);
     xEventGroupSetBits(record->events, PROCESS__EVT_EVENT_WAKE);
     display__process_state_changed(record->id, record->state);

@@ -10818,7 +10818,11 @@ Otherwise they are windows, which may also reach off the screen. Each app
 then draws into PSRAM of its own, so it redraws only when its size changes,
 not when it is moved or uncovered, and it reads input as if it were in
 front: nothing until input__forward() sends it some. The caller draws its
-screen as usual; the windows appear over it with its next frame.
+screen as usual; the windows appear over it with its next frame. While
+windows are up, a GUI app that the caller or an app in them starts in the
+foreground starts in the background instead, and runs once it is in a
+window (or in front): find it with process__list() and add it. An entry of
+the caller's alone is enough for that.
 
 Returns BRUCE_ERR_NOT_FOREGROUND unless the caller is in front,
 BRUCE_ERR_NOT_FOUND if an app isn't a background GUI process, and for

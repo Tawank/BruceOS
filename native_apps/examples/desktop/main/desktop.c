@@ -76,11 +76,18 @@ static bool desktop__command_sets(const char *command, const char *name) {
 
 void desktop__launch(desktop_t *desktop, const char *label, const char *command) {
     char line[DESKTOP_COMMAND_MAX];
-    snprintf(
-        line, sizeof(line), "%s%s%s", desktop__command_sets(command, "GUI") ? "" : "GUI=1 ",
-        desktop__command_sets(command, "BG") ? "" : "BG=1 ", command
-    );
-    int result = app_runner__run_command(line, BRUCE_LAUNCH_BACKGROUND);
+    snprintf(line, sizeof(line), "%s%s", desktop__command_sets(command, "GUI") ? "" : "GUI=1 ", command);
+    if (strchr(command, '/') != NULL) {
+        /* Core may ask about a file's permissions, on this screen: out of the way, windows. */
+        bruce_display_tile_t panel = windows__own(desktop->panel);
+        (void)display__set_tiles(&panel, 1);
+        desktop->layout_dirty = true;
+    }
+    /* In front, as the launcher starts it: Core holds the app until it has a
+     * window. Entries with BG=1 of their own have no screen. */
+    int result = app_runner__run_command(line, BRUCE_LAUNCH_FOREGROUND);
+    desktop->refresh = true;
+    if (desktop->layout_dirty) lv_obj_invalidate(lv_screen_active());
     if (result < 0) {
         char message[96];
         snprintf(message, sizeof(message), "%s: %s", label, result__to_string(result));
@@ -127,10 +134,18 @@ static void desktop__refresh(desktop_t *desktop, bruce_process_snapshot_t *proce
     size_t count = desktop__list(processes);
     if (count == 0) return;
     for (size_t w = desktop->window_count; w-- > 0;) {
-        bool runs = false;
-        for (size_t i = 0; i < count && !runs; ++i) runs = processes[i].id == desktop->windows[w]->process_id;
-        if (!runs) {
-            windows__remove(desktop, desktop->windows[w]);
+        window_t *window = desktop->windows[w];
+        const bruce_process_snapshot_t *process = NULL;
+        for (size_t i = 0; i < count && process == NULL; ++i) {
+            if (processes[i].id == window->process_id) process = &processes[i];
+        }
+        bool alive = process != NULL && process->state == BRUCE_PROCESS_BACKGROUND;
+        if (alive != window->alive) {
+            window->alive = alive;
+            desktop->layout_dirty = true;
+        }
+        if (process == NULL) {
+            windows__remove(desktop, window);
             w = desktop->window_count; /* Their order may have changed. */
         }
     }
@@ -169,7 +184,7 @@ static void desktop__run_action(desktop_t *desktop) {
     switch (action) {
         case ACTION_MINIMISE: windows__minimise(desktop, window); break;
         case ACTION_MAXIMISE: windows__toggle_maximised(desktop, window); break;
-        case ACTION_CLOSE: windows__close(window); break;
+        case ACTION_CLOSE: windows__close(desktop, window); break;
         case ACTION_TASK:
             if (window == desktop->focused) windows__minimise(desktop, window);
             else windows__focus(desktop, window);
@@ -369,10 +384,12 @@ static void desktop__run(desktop_t *desktop, bruce_process_snapshot_t *processes
     desktop->running = true;
     while (desktop->running) {
         uint64_t now = runtime__now();
-        if (!away && now >= refresh_at) {
+        if (!away && (desktop->refresh || now >= refresh_at)) {
+            /* An app told to close takes a moment; look again soon. */
+            refresh_at = now + (desktop->refresh ? INPUT_MS : POLL_MS);
+            desktop->refresh = false;
             desktop__refresh(desktop, processes);
             panel__update_clock(desktop);
-            refresh_at = now + POLL_MS;
         }
         if (!away && desktop->layout_dirty) windows__apply(desktop);
         uint32_t wait = lvgl__step();

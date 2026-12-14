@@ -1847,6 +1847,16 @@ bool display__screen_to_tile(bruce_process_id_t process_id, int16_t *x, int16_t 
     return tiled;
 }
 
+bool display__shows_windows(bruce_process_id_t process_id) {
+    if (process_id == BRUCE_PROCESS_ID_INVALID) return false;
+    display__ensure_lock();
+    display__lock();
+    const display__process_context_t *context = display__find_context_locked(process_id);
+    bool shows = s_window_count > 0 && context != NULL && (context->tiled || process_id == s_tile_owner);
+    display__unlock();
+    return shows;
+}
+
 void display__process_created(bruce_process_id_t process_id, bool gui_requested) {
     display__ensure_lock();
     display__lock();
@@ -1886,6 +1896,8 @@ void display__process_state_changed(bruce_process_id_t process_id, bruce_process
             display__untile_all_locked();
         }
         context->state = state;
+        /* Ending or paused: a window's app leaves it, and needs a new one to go on. */
+        if (context->tiled && state != BRUCE_PROCESS_BACKGROUND) display__untile_locked(context);
         if (state != BRUCE_PROCESS_FOREGROUND && context->frame_active && !context->tiled)
             context->frame_noop = true;
         if (!context->frame_active) display__set_visibility_locked(context);

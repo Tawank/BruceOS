@@ -49,6 +49,9 @@ static void windows__update_frame(desktop_t *desktop, window_t *window) {
     lv_obj_set_pos(window->frame, rect.x, rect.y);
     lv_obj_set_size(window->frame, rect.width, rect.height);
     lv_obj_set_width(window->title, rect.width - 3 * desktop->title_button - 6 * desktop->scale);
+    lv_obj_set_pos(window->body, window->maximised ? 0 : desktop->border, desktop->title_height);
+    bruce_display_rect_t content = windows__content(desktop, window);
+    lv_obj_set_size(window->body, content.width, content.height);
     lv_obj_set_style_bg_color(window->frame, bar, 0);
     lv_obj_set_style_text_color(window->frame, text, 0);
     lv_obj_set_style_border_color(window->maximise, text, 0);
@@ -92,6 +95,10 @@ static void windows__create_frame(desktop_t *desktop, window_t *window) {
     lv_obj_set_user_data(window->frame, desktop);
     lv_obj_set_style_bg_opa(window->frame, LV_OPA_COVER, 0);
 
+    window->body = desktop__box(window->frame);
+    lv_obj_set_style_bg_opa(window->body, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(window->body, lvgl__color(config__get_color_background()), 0);
+
     window->title = lv_label_create(window->frame);
     lv_label_set_text(window->title, window->name);
     lv_label_set_long_mode(window->title, LV_LABEL_LONG_DOT);
@@ -130,6 +137,7 @@ bool windows__add(desktop_t *desktop, const bruce_process_snapshot_t *process, b
     window_t *window = memory__calloc(1, sizeof(*window));
     if (window == NULL) return false;
     window->process_id = process->id;
+    window->alive = true;
     snprintf(window->name, sizeof(window->name), "%s", process->name);
     window->name[0] = (char)toupper((unsigned char)window->name[0]);
     for (char *c = window->name; *c != '\0'; ++c) {
@@ -244,7 +252,8 @@ void windows__set_rect(desktop_t *desktop, window_t *window, bruce_display_rect_
     windows__update_frame(desktop, window);
 }
 
-void windows__close(window_t *window) {
+void windows__close(desktop_t *desktop, window_t *window) {
+    desktop->refresh = true;
     uint64_t now = runtime__now();
     if (window->close_ms == 0) {
         window->close_ms = now;
@@ -254,7 +263,7 @@ void windows__close(window_t *window) {
     }
 }
 
-static bruce_display_tile_t windows__own(const lv_obj_t *obj) {
+bruce_display_tile_t windows__own(const lv_obj_t *obj) {
     lv_area_t area;
     lv_obj_get_coords(obj, &area);
     return (bruce_display_tile_t){
@@ -275,12 +284,12 @@ void windows__apply(desktop_t *desktop) {
             if (window->minimised) continue;
             tiles[count++] =
                 (bruce_display_tile_t){BRUCE_PROCESS_ID_INVALID, windows__rect(desktop, window)};
+            if (!window->alive) continue;
             tiles[count++] = (bruce_display_tile_t){window->process_id, windows__content(desktop, window)};
         }
-        if (count > 0) {
-            tiles[count++] = windows__own(desktop->panel);
-            if (desktop->menu != NULL) tiles[count++] = windows__own(desktop->menu);
-        }
+        /* Even without windows: an app started now waits for one. */
+        tiles[count++] = windows__own(desktop->panel);
+        if (desktop->menu != NULL) tiles[count++] = windows__own(desktop->menu);
         bruce_result_t result = display__set_tiles(tiles, count);
         if (result == BRUCE_OK) {
             desktop->layout_dirty = false;

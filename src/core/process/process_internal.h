@@ -47,6 +47,7 @@ typedef struct process__record {
     bool blocked_on_wait;
     char permission_key[BRUCE_PERMISSION_FILE_NAME_MAX];
     bool start_in_background;
+    bool await_window; /* Started by an app in a window: runs once it has one too. */
     bool preserve_display;
     bruce_stdio_session_t stdio_session;
     bruce_stdio_session_t child_stdio_session;

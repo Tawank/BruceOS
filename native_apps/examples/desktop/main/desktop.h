@@ -14,10 +14,12 @@ typedef struct {
     bruce_display_rect_t rect; /* With its frame, when not maximised. */
     bool minimised;
     bool maximised;
+    bool alive;        /* Neither ending nor paused; Core shows only these. */
     uint64_t close_ms; /* Asked to close then; 0: not yet. */
 
     lv_obj_t *frame; /* Title bar and border; the app's part stays empty. */
     lv_obj_t *title;
+    lv_obj_t *body; /* Under the app, seen until it draws. */
     lv_obj_t *maximise;
     lv_obj_t *task; /* Its button in the taskbar. */
     lv_obj_t *task_label;
@@ -50,6 +52,7 @@ typedef struct {
     size_t window_count;
     window_t *focused;
     bool layout_dirty; /* The windows changed since the last display__set_tiles(). */
+    bool refresh;      /* An app was started or closed: look at the processes now. */
     bool shown_before; /* The apps open at the start have their windows. */
 
     action_t action;
@@ -88,10 +91,11 @@ void windows__focus(desktop_t *desktop, window_t *window); /* Shows it on top; N
 void windows__minimise(desktop_t *desktop, window_t *window);
 void windows__toggle_maximised(desktop_t *desktop, window_t *window);
 void windows__set_rect(desktop_t *desktop, window_t *window, bruce_display_rect_t rect);
-void windows__close(window_t *window);
+void windows__close(desktop_t *desktop, window_t *window);
 bruce_display_rect_t windows__rect(const desktop_t *desktop, const window_t *window);
 bruce_display_rect_t windows__content(const desktop_t *desktop, const window_t *window);
 window_t *windows__at(const desktop_t *desktop, int x, int y);
+bruce_display_tile_t windows__own(const lv_obj_t *obj); /* Its place, for the desktop's own pixels. */
 void windows__apply(desktop_t *desktop);
 
 /* panel.c */

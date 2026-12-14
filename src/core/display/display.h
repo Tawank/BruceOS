@@ -33,6 +33,9 @@ bruce_result_t display__overlay_set_topmost(bruce_display_overlay_id_t overlay, 
  * it; `x` and `y` may both be NULL. False unless the caller shows that tile. */
 bool display__screen_to_tile(bruce_process_id_t process_id, int16_t *x, int16_t *y);
 
+/* True for an app that shows others in windows, and for those in them. */
+bool display__shows_windows(bruce_process_id_t process_id);
+
 void display__process_created(bruce_process_id_t process_id, bool gui_requested);
 void display__process_set_gui_requested(bruce_process_id_t process_id);
 void display__process_state_changed(bruce_process_id_t process_id, bruce_process_state_t state);

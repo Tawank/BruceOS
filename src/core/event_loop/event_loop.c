@@ -428,6 +428,19 @@ bruce_result_t input__inject(const bruce_input_event_t *event) {
     return sent == pdPASS ? BRUCE_OK : BRUCE_ERR_BUSY;
 }
 
+void event_loop__forward_end(bruce_process_id_t process_id) {
+    event_loop__lock();
+    size_t kept = 0;
+    for (size_t i = 0; i < s_forward_target_count; ++i) {
+        if (s_forward_targets[i].process_id != process_id) s_forward_targets[kept++] = s_forward_targets[i];
+    }
+    s_forward_target_count = kept;
+    for (size_t e = s_forward_event_count; e-- > 0;) {
+        if (s_forward_events[e].process_id == process_id) event_loop__forward_remove_locked(e);
+    }
+    event_loop__unlock();
+}
+
 void event_loop__forward_set(
     const bruce_process_id_t *keep, size_t keep_count, const bruce_process_id_t *start, size_t start_count
 ) {
