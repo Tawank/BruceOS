@@ -17,6 +17,8 @@ CONFIG_ESP_HOSTED_TRANSPORT_RESTART_ON_FAILURE=n
 # BLE: the NimBLE host here, the controller on the coprocessor, reached
 # over ESP-Hosted's virtual HCI (as LilyGO's lilygobox-espidf).
 CONFIG_BT_NIMBLE_ENABLED=y
+# Errors only: NimBLE's info and warning text takes about 12 KB of flash.
+CONFIG_BT_NIMBLE_LOG_LEVEL_ERROR=y
 CONFIG_BT_CONTROLLER_DISABLED=y
 CONFIG_BT_NIMBLE_TRANSPORT_UART=n
 CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE=y

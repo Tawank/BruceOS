@@ -9,6 +9,8 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 # target could use. Kconfig's BT_HOST choice makes this exclusive with
 # Bluedroid automatically.
 CONFIG_BT_NIMBLE_ENABLED=y
+# Errors only: NimBLE's info and warning text takes about 12 KB of flash.
+CONFIG_BT_NIMBLE_LOG_LEVEL_ERROR=y
 
 # USB device modes (src/core/usb/usb_device.c, components/esp_tinyusb):
 # HID BadUSB (one HID interface: keyboard, mouse and media keys) in the

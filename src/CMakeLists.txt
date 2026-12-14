@@ -12,6 +12,7 @@ set(BRUCE_SELFTEST_SOURCES
     "modules/selftest/bnu_test.c"
     "modules/selftest/bnu_sed_test.c"
     "modules/selftest/compress_test.c"
+    "modules/selftest/curve25519_test.c"
     "modules/selftest/config_test.c"
     "modules/selftest/device_test.c"
     "modules/selftest/dialog_test.c"
@@ -177,6 +178,7 @@ idf_component_register(SRCS
                     "core/stdio/stdio.c"
                      "core/spi/spi.c"
                      "core/coprocessor/coprocessor.c"
+                     "core/ssh/curve25519_fast.c"
                      "core/ssh/ssh.c"
                     "core/storage/storage.c"
                     "core/status_icon/status_icon.c"
@@ -512,6 +514,20 @@ target_compile_options(${bruce_wolfssl_lib} PRIVATE
     -include "${WOLFSSL_COMPONENT_DIR}/wolfssl/wolfcrypt/port/Espressif/esp32-crypt.h")
 # wolfSSH calls wc_SSH_KDF(), only compiled into wolfssl when this is defined.
 target_compile_definitions(${bruce_wolfssl_lib} PUBLIC WOLFSSL_WOLFSSH WOLFSSL_ED25519_STREAMING_VERIFY)
+
+# wolfSSL's small Curve25519/Ed25519 (52 KB less flash), over ten times slower:
+# core/ssh/curve25519_fast.c runs these calls in the curve25519 library when it
+# is in /lib. PUBLIC, as it changes wolfSSL's types. Not on RISC-V, for which
+# tools/build_libs.py can't build libraries.
+if(CONFIG_IDF_TARGET_ARCH_XTENSA)
+    target_compile_definitions(${bruce_wolfssl_lib} PUBLIC CURVED25519_SMALL)
+    target_link_options(${COMPONENT_LIB} INTERFACE
+                        "LINKER:--wrap=curve25519"
+                        "LINKER:--wrap=ge_scalarmult_base"
+                        "LINKER:--wrap=ge_frombytes_negate_vartime"
+                        "LINKER:--wrap=ge_double_scalarmult_vartime"
+                        "LINKER:--wrap=ge_tobytes")
+endif()
 
 # wolfSSH's PTY/terminal support (pty-req + shell channel, requested together
 # via wolfSSH_SetChannelType(..., WOLFSSH_SESSION_TERMINAL, ...) in
@@ -1041,8 +1057,9 @@ endforeach()
 #   exemption for the same class of reason - a built-in that legitimately
 #   needs to see something the public SDK deliberately hides from apps.
 
-# Audio codec libraries for /lib (core/lib, core/audio/audio_codec_lib.h),
-# built from esp_audio_codec's prebuilt archive into <build>/lib.
+# Libraries for /lib (core/lib), built into <build>/lib: the audio codecs
+# (core/audio/audio_codec_lib.h) from esp_audio_codec's prebuilt archive, and
+# the ones below from archives compiled here.
 # tools/build_libs.py links with Xtensa options.
 if(CONFIG_IDF_TARGET_ARCH_XTENSA)
     idf_build_get_property(bruce_python PYTHON)
@@ -1056,6 +1073,22 @@ if(CONFIG_IDF_TARGET_ARCH_XTENSA)
         idf_component_get_property(bruce_usb_storage_lib usb_storage_lib COMPONENT_LIB)
         set(bruce_usb_storage_args --usb-archive $<TARGET_FILE:${bruce_usb_storage_lib}>)
     endif()
+    # The curve25519 library (core/ssh/curve25519_lib.h): wolfSSL's fast
+    # version, compiled like wolfSSL itself but without CURVED25519_SMALL.
+    add_library(bruce_curve25519_lib STATIC EXCLUDE_FROM_ALL
+                "core/ssh/curve25519_lib.c"
+                "${WOLFSSL_COMPONENT_DIR}/wolfcrypt/src/fe_operations.c"
+                "${WOLFSSL_COMPONENT_DIR}/wolfcrypt/src/ge_operations.c")
+    target_include_directories(bruce_curve25519_lib PRIVATE
+                               "$<TARGET_PROPERTY:${bruce_wolfssl_lib},INCLUDE_DIRECTORIES>")
+    target_compile_definitions(bruce_curve25519_lib PRIVATE WOLFSSL_USER_SETTINGS
+        "$<FILTER:$<TARGET_PROPERTY:${bruce_wolfssl_lib},COMPILE_DEFINITIONS>,EXCLUDE,^CURVED25519_SMALL$>")
+    target_compile_options(bruce_curve25519_lib PRIVATE
+                           "$<TARGET_PROPERTY:${bruce_wolfssl_lib},COMPILE_OPTIONS>")
+    # Puts the function table in .data.rel.ro: a library loaded into swap can't
+    # relocate .rodata.
+    set_source_files_properties("core/ssh/curve25519_lib.c" PROPERTIES COMPILE_OPTIONS "-fPIC")
+    add_dependencies(bruce_curve25519_lib ${bruce_wolfssl_lib})
     add_custom_target(bruce_libs ALL
         COMMAND ${bruce_python} ${CMAKE_CURRENT_LIST_DIR}/../tools/build_libs.py
                 --cc ${CMAKE_C_COMPILER}
@@ -1064,15 +1097,20 @@ if(CONFIG_IDF_TARGET_ARCH_XTENSA)
                 --include ${CMAKE_CURRENT_LIST_DIR}/core/audio
                 --symbols ${CMAKE_CURRENT_LIST_DIR}/core/lib/lib_symbols.c
                 --out ${bruce_build_dir}/lib
+                --curve25519-archive $<TARGET_FILE:bruce_curve25519_lib>
                 ${bruce_usb_storage_args}
         BYPRODUCTS ${bruce_build_dir}/lib/audio_g711_${bruce_target}.so
+                   ${bruce_build_dir}/lib/curve25519_${bruce_target}.so
         VERBATIM)
+    add_dependencies(bruce_libs bruce_curve25519_lib)
     if(CONFIG_SOC_USB_OTG_SUPPORTED)
         add_dependencies(bruce_libs ${bruce_usb_storage_lib})
     endif()
-    # QEMU selftest loads a real library: the small G.711 one, embedded.
+    # QEMU selftest loads real libraries, embedded: the small G.711 one and curve25519.
     if(CONFIG_BRUCE_QEMU_TEST_MODE)
         target_add_binary_data(${COMPONENT_LIB} ${bruce_build_dir}/lib/audio_g711_${bruce_target}.so BINARY
                                RENAME_TO selftest_g711_lib DEPENDS bruce_libs)
+        target_add_binary_data(${COMPONENT_LIB} ${bruce_build_dir}/lib/curve25519_${bruce_target}.so BINARY
+                               RENAME_TO selftest_curve25519_lib DEPENDS bruce_libs)
     endif()
 endif()

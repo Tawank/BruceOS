@@ -20,6 +20,7 @@
 
 #include "core/network/network.h"
 #include "core/process/process.h"
+#include "core/ssh/curve25519_fast.h"
 #include "core_sdk/permission.h"
 #include "core_sdk/runtime.h"
 #include "core_sdk/ssh.h"
@@ -555,6 +556,7 @@ bruce_result_t ssh__connect(
     slot->host_key_captured = false;
 
     int rc;
+    lib_handle_t *fast = curve25519_fast__begin();
     /* wolfSSH_connect() never returns WS_WANT_READ/WS_WANT_WRITE itself --
      * a would-block on the underlying non-blocking socket is unconditionally
      * wrapped into the generic WS_FATAL_ERROR at every state in its internal
@@ -567,6 +569,7 @@ bruce_result_t ssh__connect(
         result = ssh__wait_socket(slot, deadline);
         if (result != BRUCE_OK) break;
     }
+    curve25519_fast__end(fast);
     /* Expected outcome: the public-key-check callback rejects once it has
      * captured the fingerprint (host_key_verified is still false at this
      * point), so wolfSSH_connect() aborting with an error here is normal,
@@ -671,12 +674,14 @@ ssh__authenticate(ssh__slot_t *slot, const char *username, uint32_t timeout_ms, 
     }
 
     int rc;
+    lib_handle_t *fast = curve25519_fast__begin();
     while ((rc = wolfSSH_connect(slot->ssh)) != WS_SUCCESS) {
         int wolfssh_err = wolfSSH_get_error(slot->ssh);
         if (wolfssh_err != WS_WANT_READ && wolfssh_err != WS_WANT_WRITE) break;
         result = ssh__wait_socket(slot, deadline);
         if (result != BRUCE_OK) break;
     }
+    curve25519_fast__end(fast);
     slot->auth_password = NULL;
     slot->auth_password_len = 0;
     slot->auth_private_key = NULL;
@@ -976,10 +981,13 @@ bruce_result_t ssh__generate_keypair_ex(
         );
     }
     if (type == BRUCE_SSH_KEY_ED25519) {
-        return ssh__generate_ed25519_keypair(
+        lib_handle_t *fast = curve25519_fast__begin();
+        bruce_result_t result = ssh__generate_ed25519_keypair(
             private_key, private_capacity, out_private_size,
             public_key, public_capacity, out_public_size
         );
+        curve25519_fast__end(fast);
+        return result;
     }
     return BRUCE_ERR_INVALID_ARGUMENT;
 }
@@ -1000,6 +1008,8 @@ static bruce_result_t ssh__authenticate_key_impl(
     static const char openssh_header[] = "-----BEGIN OPENSSH PRIVATE KEY-----";
     bool openssh = private_key_size >= sizeof(openssh_header) - 1u &&
                    memcmp(private_key, openssh_header, sizeof(openssh_header) - 1u) == 0;
+    /* Reading an Ed25519 key checks its public half; kept loaded for the login. */
+    lib_handle_t *fast = curve25519_fast__begin();
     if (openssh) {
         result = ssh__decode_openssh_ed25519(
             private_key, private_key_size, decoded, sizeof(decoded), &decoded_size,
@@ -1035,6 +1045,7 @@ static bruce_result_t ssh__authenticate_key_impl(
         slot->auth_public_key_type_len = algorithm_size;
         result = ssh__authenticate(slot, username, timeout_ms, sftp);
     }
+    curve25519_fast__end(fast);
     slot->auth_private_key = NULL;
     slot->auth_private_key_len = 0;
     slot->auth_public_key = NULL;

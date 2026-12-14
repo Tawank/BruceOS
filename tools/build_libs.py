@@ -2,9 +2,10 @@
 """Builds Core's libraries for /lib (see core/lib), named <name>_<target>.so
 like ELF apps: the audio codec libraries (audio_<codec>) from Espressif's
 prebuilt libesp_audio_codec.a, one shared object per codec
-(core/audio/audio_codec_lib.h), and, given --usb-archive, the usb_storage
-library (USB Drive and MTP, core/usb/usb_storage_lib.h) from the
-components/usb_storage_lib archive the firmware build compiles.
+(core/audio/audio_codec_lib.h), and, from archives the firmware build
+compiles: with --usb-archive the usb_storage library (USB Drive and MTP,
+core/usb/usb_storage_lib.h) from components/usb_storage_lib, with
+--curve25519-archive the curve25519 one (core/ssh/curve25519_lib.h).
 Fails when a library imports a name Core's library table
 (core/lib/lib_symbols.c) lacks.
 
@@ -103,6 +104,9 @@ def main():
     )
     parser.add_argument("--symbols", default=os.path.join(REPO, "src", "core", "lib", "lib_symbols.c"))
     parser.add_argument("--usb-archive", help="libusb_storage_lib.a from the firmware build: also build usb_storage")
+    parser.add_argument(
+        "--curve25519-archive", help="libbruce_curve25519_lib.a from the firmware build: also build curve25519"
+    )
     args = parser.parse_args()
     if args.cc is None:
         args.cc = shutil.which(f"xtensa-{args.target}-elf-gcc")
@@ -162,7 +166,11 @@ def main():
         link_shared(args, name, merged, output, script, allowed)
 
     if args.usb_archive:
-        build_usb_storage(args, script, allowed, libgcc, work)
+        # mtp_dispatch: tinyusb_mtp_transport.c only overrides TinyUSB's weak
+        # tud_mtp_* callbacks, so nothing else would pull it from the archive.
+        build_from_archive(args, "usb_storage", args.usb_archive, ["mtp_dispatch"], script, allowed, libgcc, work)
+    if args.curve25519_archive:
+        build_from_archive(args, "curve25519", args.curve25519_archive, [], script, allowed, libgcc, work)
 
 
 def link_shared(args, name, merged, output, script, allowed):
@@ -183,21 +191,20 @@ def link_shared(args, name, merged, output, script, allowed):
     print(f"build_libs: {output} ({os.path.getsize(output)} bytes)")
 
 
-def build_usb_storage(args, script, allowed, libgcc, work):
-    """USB Drive and MTP: the archive already holds lib_main (usb_storage_lib.c)."""
-    archive = os.path.abspath(args.usb_archive)
-    output = os.path.join(args.out, f"usb_storage_{args.target}.so")
+def build_from_archive(args, name, archive, keep, script, allowed, libgcc, work):
+    """A library whose archive already holds lib_main; `keep`: more symbols to link in."""
+    archive = os.path.abspath(archive)
+    output = os.path.join(args.out, f"{name}_{args.target}.so")
     inputs = [archive, os.path.abspath(__file__), args.symbols]
     if os.path.exists(output) and os.path.getmtime(output) >= max(os.path.getmtime(p) for p in inputs):
         return
-    merged = os.path.join(work, "usb_storage_all.o")
-    # mtp_dispatch: tinyusb_mtp_transport.c only overrides TinyUSB's weak
-    # tud_mtp_* callbacks, so nothing else would pull it from the archive.
-    run([tool(args.cc, "ld"), "-r", "-u", "lib_main", "-u", "mtp_dispatch", "-e", "lib_main", "--gc-sections",
+    merged = os.path.join(work, f"{name}_all.o")
+    roots = [option for symbol in ["lib_main", *keep] for option in ("-u", symbol)]
+    run([tool(args.cc, "ld"), "-r", *roots, "-e", "lib_main", "--gc-sections",
          "-o", merged, "--start-group", archive, libgcc, "--end-group"])
     run([tool(args.cc, "objcopy"), "--keep-global-symbol=lib_main",
          "--set-section-flags", ".rodata*=alloc,load,contents,data", merged])
-    link_shared(args, "usb_storage", merged, output, script, allowed)
+    link_shared(args, name, merged, output, script, allowed)
 
 
 if __name__ == "__main__":

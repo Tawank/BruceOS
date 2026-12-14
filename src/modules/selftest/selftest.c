@@ -58,6 +58,7 @@
 #include "storage_test.h"
 #include "process_test.h"
 #include "shell_test.h"
+#include "curve25519_test.h"
 #include "ssh_sftp_test.h"
 #include "stdio_test.h"
 #include "terminal_test.h"
@@ -266,6 +267,7 @@ static const selftest__case_t selftest__cases[] = {
     SELFTEST_CASE(selftest__run_icmp_loopback_case),
     SELFTEST_CASE(selftest__run_ssh_permission_denied_case),
     SELFTEST_CASE(selftest__run_ssh_keygen_case),
+    SELFTEST_CASE(selftest__run_curve25519_case),
     SELFTEST_CASE(selftest__run_sftp_host_pattern_case),
     SELFTEST_CASE(selftest__run_sftp_config_value_case),
     SELFTEST_CASE(selftest__run_sftp_port_case),
