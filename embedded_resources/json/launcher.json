@@ -38,7 +38,7 @@
   "Others@chart-donut-variant": {
     "Recorder@microphone": "recorder",
     "USB@usb": "config usb",
-    "USB Keyboard@keyboard": "usbkeyboard",
+    "Input Bridge@keyboard": "input_bridge",
     "Serial Monitor@lan-connect": "serialmon"
   },
   "Config@cog": {

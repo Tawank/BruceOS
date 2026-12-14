@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Rasterize SVG path assets into square, 1bpp C arrays."""
+"""Rasterize SVG assets into square, 1bpp C arrays.
+
+Filled shapes (Material Design icons) and stroked ones (Lucide, Feather) both
+work. Every icon is one color, so any paint but "none" counts as drawn.
+"""
 
 from __future__ import annotations
 
@@ -39,6 +43,44 @@ def tokenize(path_data: str) -> list[str]:
     return tokens
 
 
+def segment_distance(px: float, py: float, x0: float, y0: float, x1: float, y1: float) -> float:
+    dx, dy = x1 - x0, y1 - y0
+    length = dx * dx + dy * dy
+    t = 0.0 if length == 0 else max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / length))
+    return math.hypot(px - x0 - t * dx, py - y0 - t * dy)
+
+
+def shape_path(element: ET.Element, tag: str) -> str:
+    """The path data that draws a basic shape."""
+
+    def get(name: str, default: float = 0.0) -> float:
+        return float(element.get(name, default))
+
+    if tag == "path":
+        path_data = element.get("d")
+        if not path_data:
+            raise ValueError("SVG path has no data")
+        return path_data
+    if tag == "line":
+        return f"M{get('x1')} {get('y1')}L{get('x2')} {get('y2')}"
+    if tag in ("polyline", "polygon"):
+        return f"M{element.get('points', '')}" + ("Z" if tag == "polygon" else "")
+    if tag in ("circle", "ellipse"):
+        cx, cy = get("cx"), get("cy")
+        rx, ry = (get("r"), get("r")) if tag == "circle" else (get("rx"), get("ry"))
+        return f"M{cx - rx} {cy}A{rx} {ry} 0 0 1 {cx + rx} {cy}A{rx} {ry} 0 0 1 {cx - rx} {cy}Z"
+    x, y, w, h = get("x"), get("y"), get("width"), get("height")
+    rx = min(get("rx", get("ry")), w / 2)
+    ry = min(get("ry", get("rx")), h / 2)
+    if rx == 0 or ry == 0:
+        return f"M{x} {y}H{x + w}V{y + h}H{x}Z"
+    arc = f"A{rx} {ry} 0 0 1"
+    return (
+        f"M{x + rx} {y}H{x + w - rx}{arc} {x + w} {y + ry}V{y + h - ry}{arc} {x + w - rx} {y + h}"
+        f"H{x + rx}{arc} {x} {y + h - ry}V{y + ry}{arc} {x + rx} {y}Z"
+    )
+
+
 class PathRasterizer:
     def __init__(self, min_x: float, min_y: float, width: float, height: float) -> None:
         if width <= 0 or height <= 0:
@@ -49,6 +91,20 @@ class PathRasterizer:
         self.min_y = min_y
         self.scale = ICON_SIZE / width
         self.edges: list[tuple[float, float, float, float]] = []
+        # Lines to draw with a width in pixels, round caps and joins.
+        self.strokes: list[tuple[float, float, float, float, float]] = []
+        self.closing = True
+
+    def add_shape(self, path_data: str, filled: bool, stroke_width: float) -> None:
+        if filled:
+            self.add_path(path_data)
+        if stroke_width > 0:
+            # The same outline, but open ends stay open and nothing is filled.
+            fill_edges, self.edges, self.closing = self.edges, [], False
+            self.add_path(path_data)
+            width = stroke_width * self.scale
+            self.strokes += [(*edge, width) for edge in self.edges]
+            self.edges, self.closing = fill_edges, True
 
     def point(self, x: float, y: float) -> tuple[float, float]:
         return (x - self.min_x) * self.scale, (y - self.min_y) * self.scale
@@ -59,7 +115,7 @@ class PathRasterizer:
         self.edges.append((x0, y0, x1, y1))
 
     def close_for_fill(self, state: State) -> None:
-        if state.initialized and (state.x != state.start_x or state.y != state.start_y):
+        if self.closing and state.initialized and (state.x != state.start_x or state.y != state.start_y):
             self.add_edge(state.x, state.y, state.start_x, state.start_y)
 
     def line_to(self, state: State, x: float, y: float) -> None:
@@ -250,6 +306,9 @@ class PathRasterizer:
                         center = pixel_x + 0.5
                         if start <= center < x:
                             rows[y] |= 1 << (row_bits - 1 - pixel_x)
+            for pixel_x in range(ICON_SIZE):
+                if any(segment_distance(pixel_x + 0.5, yf, *line[:4]) < line[4] / 2 for line in self.strokes):
+                    rows[y] |= 1 << (row_bits - 1 - pixel_x)
         data: list[int] = []
         for row in rows:
             for byte_index in range(bytes_per_row):
@@ -267,14 +326,29 @@ def rasterize(svg_path: Path) -> list[int]:
     if len(values) != 4:
         raise ValueError("SVG viewBox must contain four numbers")
     rasterizer = PathRasterizer(*values)
-    paths = [element for element in root.iter() if element.tag.rsplit("}", 1)[-1] == "path"]
-    if not paths:
-        raise ValueError("SVG contains no path elements")
-    for element in paths:
-        path_data = element.get("d")
-        if not path_data:
-            raise ValueError("SVG path has no data")
-        rasterizer.add_path(path_data)
+    shapes = 0
+
+    def walk(element: ET.Element, inherited: dict[str, str]) -> None:
+        nonlocal shapes
+        tag = element.tag.rsplit("}", 1)[-1]
+        if tag in ("title", "desc", "metadata", "defs"):
+            return
+        if tag not in ("svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon"):
+            raise ValueError(f"unsupported SVG element <{tag}>")
+        if element.get("transform") or element.get("style"):
+            raise ValueError(f"unsupported transform or style on <{tag}>")
+        paint = {name: element.get(name, value) for name, value in inherited.items()}
+        if tag in ("svg", "g"):
+            for child in element:
+                walk(child, paint)
+            return
+        stroke_width = 0.0 if paint["stroke"] == "none" else float(paint["stroke-width"])
+        rasterizer.add_shape(shape_path(element, tag), paint["fill"] != "none", stroke_width)
+        shapes += 1
+
+    walk(root, {"fill": "black", "stroke": "none", "stroke-width": "1"})
+    if shapes == 0:
+        raise ValueError("SVG contains no shapes")
     return rasterizer.bitmap()
 
 

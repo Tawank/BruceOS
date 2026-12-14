@@ -1192,7 +1192,8 @@ leave its guarded section before deleting the task.
 
 ## Bluetooth
 
-Bluetooth Core owns the single ESP-IDF controller and Bluedroid host instance.
+Bluetooth Core owns the single ESP-IDF controller and host instance: Bluedroid
+on the classic ESP32, NimBLE on every other target.
 `bluetooth__scan_ble()` performs a bounded, synchronous BLE advertisement scan,
 deduplicates devices by address, and returns Core-independent result records in
 descending RSSI order. Bluetooth APIs require `bt`; built-in apps receive that
@@ -1211,6 +1212,15 @@ axes, a hat mapped to directional events, and twelve stable button codes through
 the public input vocabulary. Descriptor-specific report layouts that do not
 match that common format are not guessed. All accepted HID reports enter Bruce
 only through `input__inject()`; modules never receive ESP-IDF Bluetooth handles.
+
+The other way around, `bluetooth_keyboard__*` makes Bruce a Bluetooth LE
+keyboard and mouse on NimBLE targets (`core/bluetooth/bluetooth_keyboard.c`). Its GATT
+services are added when the stack starts, since the host takes none later, but
+Bruce only advertises between start and stop, for the one process that started
+it. Pairing needs no code. NimBLE holds the pairings in RAM; Core copies them to
+the `bt_keyboard` NVS namespace, so no sdkconfig option is needed. The
+`input_bridge` app types through it or over USB, and forwards a touchscreen as a touchpad and,
+over Bluetooth, a mouse plugged into Bruce.
 
 ## USB modes
 

@@ -40,6 +40,7 @@
 #include "core_sdk/base64.h"
 #include "core_sdk/bluetooth.h"
 #include "core_sdk/bluetooth_hid.h"
+#include "core_sdk/bluetooth_keyboard.h"
 #include "core_sdk/clipboard.h"
 #include "core_sdk/clock.h"
 #include "core_sdk/compress.h"
@@ -2432,6 +2433,13 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(bluetooth_hid__disconnect),
     ESP_ELFSYM_EXPORT(bluetooth_hid__is_connected),
     ESP_ELFSYM_EXPORT(bluetooth_hid__connected_device),
+    ESP_ELFSYM_EXPORT(bluetooth_keyboard__is_supported),
+    ESP_ELFSYM_EXPORT(bluetooth_keyboard__start),
+    ESP_ELFSYM_EXPORT(bluetooth_keyboard__stop),
+    ESP_ELFSYM_EXPORT(bluetooth_keyboard__connected),
+    ESP_ELFSYM_EXPORT(bluetooth_keyboard__report),
+    ESP_ELFSYM_EXPORT(bluetooth_keyboard__mouse),
+    ESP_ELFSYM_EXPORT(bluetooth_keyboard__forget),
 
     /* Infrared */
     ESP_ELFSYM_EXPORT(ir__transmit_raw),

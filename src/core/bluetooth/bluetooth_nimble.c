@@ -167,6 +167,7 @@ static void bluetooth__on_sync(void) {
     int error = ble_hs_util_ensure_addr(0);
     if (error != 0) ESP_LOGW(TAG, "no usable BLE identity address: %d", error);
     if (ble_hs_id_infer_auto(0, &s_own_addr_type) != 0) s_own_addr_type = BLE_OWN_ADDR_PUBLIC;
+    bluetooth_keyboard__synced();
     if (s_events != NULL) xEventGroupSetBits(s_events, BLUETOOTH__SYNC_DONE_BIT);
 }
 
@@ -225,11 +226,9 @@ bruce_result_t bluetooth__stack_init(void) {
         return BRUCE_ERR_IO;
     }
 
-    /* No bonding/pairing store configured: bluetooth__scan_ble() only ever
-     * observes advertisements, never connects, so there's nothing to persist.
-     * ble_store_read/write() gracefully no-op (BLE_HS_ENOTSUP) without one. */
     ble_hs_cfg.reset_cb = bluetooth__on_reset;
     ble_hs_cfg.sync_cb = bluetooth__on_sync;
+    bluetooth_keyboard__register();
 
     nimble_port_freertos_init(bluetooth__host_task);
 

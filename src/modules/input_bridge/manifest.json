@@ -1,14 +1,16 @@
 {
-  "appName": "USB Keyboard",
-  "entryPoint": "usb_keyboard_app_main",
+  "appName": "Input Bridge",
+  "entryPoint": "input_bridge_app_main",
   "appIcon": "icon:keyboard",
   "coreAbiVersion": 4,
-  "permissions": [],
+  "permissions": [
+    "bt"
+  ],
   "stackSize": 6144,
   "singleInstance": true,
   "build": {
     "sources": [
-      "usb_keyboard_app.c"
+      "input_bridge_app.c"
     ],
     "includeDirs": [
       "."

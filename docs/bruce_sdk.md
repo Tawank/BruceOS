@@ -13,6 +13,7 @@
 | [`base64.h`](#base64h) | Base64 encoding (RFC 4648). |
 | [`bluetooth.h`](#bluetoothh) | BLE advertisement scanning. |
 | [`bluetooth_hid.h`](#bluetooth_hidh) | Bluetooth keyboard and gamepad connections. |
+| [`bluetooth_keyboard.h`](#bluetooth_keyboardh) | Bruce as a Bluetooth LE keyboard and mouse for a computer, phone or tablet. |
 | [`cellular.h`](#cellularh) | Built-in cellular modem: voice calls, text messages and USSD. |
 | [`clipboard.h`](#clipboardh) | Shared copy/paste clipboard. |
 | [`clock.h`](#clockh) | Clock, time zone, and NTP settings. |
@@ -79,6 +80,10 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 ### `bt`
 
 - `bluetooth_hid__connected_device` (bluetooth_hid.h)
+- `bluetooth_keyboard__start` (bluetooth_keyboard.h)
+- `bluetooth_keyboard__report` (bluetooth_keyboard.h)
+- `bluetooth_keyboard__mouse` (bluetooth_keyboard.h)
+- `bluetooth_keyboard__forget` (bluetooth_keyboard.h)
 
 ### `config`
 
@@ -3916,6 +3921,171 @@ Returns the currently connected HID device's identity.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `out_device` | `bluetooth_hid__device_t *` | Receives the connected device's identity. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+# `bluetooth_keyboard.h`
+
+**Bruce as a Bluetooth LE keyboard and mouse for a computer, phone or tablet.**
+
+**Constants**
+
+| Name | Value |
+|---|---|
+| `BRUCE_BLUETOOTH_KEYBOARD_NAME` | `"Bruce Keyboard"` |
+
+---
+
+## bluetooth_keyboard__is_supported()
+
+```c
+bool bluetooth_keyboard__is_supported(void);
+```
+
+Whether this build can be a Bluetooth keyboard (Bluetooth LE targets such as the ESP32-S3).
+
+### Returns
+
+`bool`
+
+
+---
+
+## bluetooth_keyboard__start()
+
+```c
+bruce_result_t bluetooth_keyboard__start(void);
+```
+
+Becomes visible as a keyboard, and lets paired devices reconnect.
+
+Any device can pair, without a code. Pairings are remembered, the last
+two or three of them. Ends with bluetooth_keyboard__stop() or the calling process.
+
+@return BRUCE_ERR_UNSUPPORTED if bluetooth_keyboard__is_supported() is false;
+        BRUCE_ERR_BUSY while another process is the keyboard.
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_keyboard__stop()
+
+```c
+void bluetooth_keyboard__stop(void);
+```
+
+Disconnects and is no longer visible. Pairings stay.
+
+### Returns
+
+`void`
+
+
+---
+
+## bluetooth_keyboard__connected()
+
+```c
+bool bluetooth_keyboard__connected(void);
+```
+
+Whether a paired device is connected and takes keys.
+
+### Returns
+
+`bool`
+
+
+---
+
+## bluetooth_keyboard__report()
+
+```c
+bruce_result_t bluetooth_keyboard__report(uint8_t modifiers, const uint8_t keys[6]);
+```
+
+Holds `modifiers` and up to six `keys` (0: none) down until the next report.
+
+The same values as usb__hid_keyboard(): BRUCE_USB_HID_MOD_* and HID usages.
+
+@return BRUCE_ERR_NOT_FOUND while nothing is connected.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `modifiers` | `uint8_t` | Modifier keys held. |
+| `keys` | `const uint8_t [6]` | Keys held, or NULL for none. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_keyboard__mouse()
+
+```c
+bruce_result_t bluetooth_keyboard__mouse(uint8_t buttons, int dx, int dy, int wheel);
+```
+
+Mouse: buttons (bit 0 left, 1 right, 2 middle) held, a relative move, and wheel steps (up positive).
+
+@return BRUCE_ERR_NOT_FOUND while nothing is connected; BRUCE_ERR_UNSUPPORTED
+        if the device uses the keyboard alone.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `buttons` | `uint8_t` |  |
+| `dx` | `int` |  |
+| `dy` | `int` |  |
+| `wheel` | `int` |  |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_keyboard__forget()
+
+```c
+bruce_result_t bluetooth_keyboard__forget(void);
+```
+
+Disconnects and forgets every paired device.
+
+Only while the calling process is the keyboard; it stays visible. A
+forgotten device has to remove Bruce on its side too before pairing again.
 
 ### Returns
 
