@@ -35,9 +35,9 @@
   "Terminal@console": "terminal",
   "Serial Monitor@lan-connect": "serialmon",
   "Clock@clock-outline": "clock",
-  "Others@application": {
+  "Others@chart-donut-variant": {
     "Recorder@microphone": "recorder",
-    "USB": "config usb"
+    "USB@usb": "config usb"
   },
   "Task Manager@application-array": "process list",
   "Config@cog": {
