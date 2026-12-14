@@ -1,7 +1,5 @@
 #include "desktop.h"
 
-#include <ctype.h>
-#include <stdio.h>
 #include <string.h>
 
 #define CLOSE_AGAIN_MS 300 /* A second click on close this much later ends the app by force. */
@@ -138,11 +136,7 @@ bool windows__add(desktop_t *desktop, const bruce_process_snapshot_t *process, b
     if (window == NULL) return false;
     window->process_id = process->id;
     window->alive = true;
-    snprintf(window->name, sizeof(window->name), "%s", process->name);
-    window->name[0] = (char)toupper((unsigned char)window->name[0]);
-    for (char *c = window->name; *c != '\0'; ++c) {
-        if (*c == '_') *c = ' ';
-    }
+    apps__describe(desktop, process->name, window);
 
     /* Each new window a title bar further down, starting over after four. */
     int step = (int)(desktop->window_count % 4) * desktop->title_height;

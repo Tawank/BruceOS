@@ -18,7 +18,8 @@ needs firmware from the same source tree: older ones lack the functions it calls
   ends an app that didn't react to the first.
 - Drag the title bar to move a window, its bottom right corner to resize it.
   Tap the title bar twice to maximise, or drag a maximised window to free it.
-- The taskbar has a button for every app: it shows the window, or minimises the
+- The taskbar has a button for every app, with its icon (from its manifest, or
+  the launcher's menu for built-in ones) and, if there is room, its name: it shows the window, or minimises the
   one in front. Minimised apps go on running.
 - Keys go to the window in front. Hold Back to move through the taskbar with
   the keys instead; Back returns to the window.
@@ -36,4 +37,5 @@ memory of its own (PSRAM, 2 bytes per pixel), so it needs buffered rendering
 terminal, then a restart, turns it back on).
 
 `desktop.c` has the main loop and the input, `windows.c` the windows, `panel.c`
-the taskbar and `menu.c` the start menu and the desktop's icons.
+the taskbar, `menu.c` the start menu and the desktop's icons, and `apps.c` finds
+the names and icons of running apps.

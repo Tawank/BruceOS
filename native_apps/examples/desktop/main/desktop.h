@@ -8,9 +8,20 @@
 #define DESKTOP_MAX_WINDOWS 16 /* Minimised ones included; BRUCE_DISPLAY_MAX_WINDOWS show at once. */
 #define DESKTOP_COMMAND_MAX (BRUCE_LAUNCHER_ENTRY_COMMAND_MAX + 16)
 
+#define DESKTOP_MAX_PROGRAMS 48
+#define DESKTOP_PROGRAM_MAX 32
+
+/* A command in the launcher's menu and its icon. */
+typedef struct {
+    char program[DESKTOP_PROGRAM_MAX];
+    char icon[BRUCE_LAUNCHER_ENTRY_ICON_MAX];
+    bool own; /* The entry's, not its submenu's. */
+} program_icon_t;
+
 typedef struct {
     bruce_process_id_t process_id;
     char name[BRUCE_PROCESS_NAME_MAX];
+    char icon[BRUCE_LAUNCHER_ENTRY_ICON_MAX];
     bruce_display_rect_t rect; /* With its frame, when not maximised. */
     bool minimised;
     bool maximised;
@@ -75,6 +86,9 @@ typedef struct {
 
     bruce_launcher_tree_entry_t *icon_entries;
     size_t icon_count;
+
+    program_icon_t programs[DESKTOP_MAX_PROGRAMS];
+    size_t program_count;
 } desktop_t;
 
 /* desktop.c */
@@ -104,7 +118,12 @@ void panel__add_task(desktop_t *desktop, window_t *window);
 void panel__update(desktop_t *desktop);
 void panel__update_clock(desktop_t *desktop);
 
+/* apps.c */
+void apps__load_icons(desktop_t *desktop); /* Before the menu opens: it uses its path. */
+void apps__describe(const desktop_t *desktop, const char *process_name, window_t *window);
+
 /* menu.c */
+size_t menu__load(desktop_t *desktop, size_t depth, bruce_launcher_tree_entry_t *entries);
 void menu__open(desktop_t *desktop);
 void menu__close(desktop_t *desktop);
 void menu__pick(desktop_t *desktop, size_t row);

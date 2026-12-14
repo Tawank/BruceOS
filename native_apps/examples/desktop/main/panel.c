@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#define PANEL_ICON 14
+#define PANEL_MIN_LABEL 24 /* With less room a button has only its icon. */
+
 static void panel__on_start(lv_event_t *event) { desktop__act(lv_event_get_user_data(event), ACTION_START, NULL, 0); }
 
 static void panel__on_task(lv_event_t *event) {
@@ -64,19 +67,32 @@ void panel__add_task(desktop_t *desktop, window_t *window) {
     lv_obj_set_style_border_width(window->task, 2 * desktop->scale, 0);
     panel__focus_style(desktop, window->task);
     lv_obj_add_event_cb(window->task, panel__on_task, LV_EVENT_CLICKED, window);
+    lv_obj_set_flex_flow(window->task, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(window->task, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(window->task, 3 * desktop->scale, 0);
+    int icon = PANEL_ICON * desktop->scale;
+    if (lvgl__icon_create(window->task, window->icon, icon) == NULL) {
+        (void)lvgl__icon_create(window->task, "application", icon);
+    }
     window->task_label = lv_label_create(window->task);
     lv_label_set_text(window->task_label, window->name);
     lv_label_set_long_mode(window->task_label, LV_LABEL_LONG_DOT);
     int line = lv_font_get_line_height(lv_obj_get_style_text_font(window->task_label, 0));
-    lv_obj_set_size(window->task_label, LV_PCT(100), line);
-    lv_obj_center(window->task_label);
+    lv_obj_set_height(window->task_label, line);
+    lv_obj_set_flex_grow(window->task_label, 1);
     if (desktop->keys == KEYS_PANEL) lv_group_add_obj(desktop->group, window->task);
 }
 
 /* Open windows have a line on top, in the primary color for the focused one. */
 void panel__update(desktop_t *desktop) {
+    int scale = desktop->scale;
+    int room = desktop->width - lv_obj_get_style_width(desktop->start, 0) - 42 * scale; /* The clock. */
+    if (desktop->window_count > 0) room = room / (int)desktop->window_count - 2 * scale;
+    bool labels = room >= (PANEL_ICON + 9 + PANEL_MIN_LABEL) * scale;
     for (size_t i = 0; i < desktop->window_count; ++i) {
         const window_t *window = desktop->windows[i];
+        if (labels) lv_obj_remove_flag(window->task_label, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(window->task_label, LV_OBJ_FLAG_HIDDEN);
         bool focused = window == desktop->focused;
         uint16_t line = focused ? config__get_color_primary() : config__get_color_border();
         uint16_t text = window->minimised ? config__get_color_text_muted() : config__get_color_text();

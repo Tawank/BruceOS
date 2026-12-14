@@ -373,6 +373,7 @@ static void desktop__build(desktop_t *desktop) {
     lv_obj_set_style_pad_gap(desktop->icons, 4 * scale, 0);
     lv_obj_set_flex_flow(desktop->icons, LV_FLEX_FLOW_COLUMN_WRAP);
     menu__create_icons(desktop);
+    apps__load_icons(desktop);
     desktop->frames = desktop__box(screen);
     lv_obj_set_size(desktop->frames, desktop->width, desktop->height);
     panel__create(desktop);

@@ -15,7 +15,7 @@ static const char *menu__label(const bruce_launcher_tree_entry_t *entry) {
     return entry->label;
 }
 
-static size_t menu__load(desktop_t *desktop, size_t depth, bruce_launcher_tree_entry_t *entries) {
+size_t menu__load(desktop_t *desktop, size_t depth, bruce_launcher_tree_entry_t *entries) {
     const char *path[BRUCE_LAUNCHER_TREE_MAX_DEPTH];
     for (size_t i = 0; i < depth; ++i) path[i] = desktop->path[i];
     return launcher__tree_list(path, depth, entries, BRUCE_LAUNCHER_TREE_ENTRIES_MAX);

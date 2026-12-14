@@ -6,7 +6,8 @@
   "permissions": [
     "process",
     "input",
-    "execute"
+    "execute",
+    "storage"
   ],
   "stackSize": 8192,
   "heapSize": 196608,
