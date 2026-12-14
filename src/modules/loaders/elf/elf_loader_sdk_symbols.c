@@ -67,6 +67,7 @@
 #include "core_sdk/icon.h"
 #include "core_sdk/image.h"
 #include "core_sdk/input.h"
+#include "core_sdk/launcher.h"
 #include "core_sdk/lvgl.h"
 #include "core_sdk/ir.h"
 #include "core_sdk/manifest.h"
@@ -2418,6 +2419,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(input__touch_gesture),
     ESP_ELFSYM_EXPORT(input__capture_mouse),
     ESP_ELFSYM_EXPORT(input__peek),
+    ESP_ELFSYM_EXPORT(input__forward),
     ESP_ELFSYM_EXPORT(input__wait),
     ESP_ELFSYM_EXPORT(input__wait_long_press),
     ESP_ELFSYM_EXPORT(input__check),
@@ -2582,6 +2584,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(display__begin_frame),
     ESP_ELFSYM_EXPORT(display__present),
     ESP_ELFSYM_EXPORT(display__present_rect),
+    ESP_ELFSYM_EXPORT(display__set_tiles),
     ESP_ELFSYM_EXPORT(display__viewport_changed),
     ESP_ELFSYM_EXPORT(display__await_redraw),
     ESP_ELFSYM_EXPORT(display__screen_width),
@@ -2599,6 +2602,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
 
     /* Built-in vector icons */
     ESP_ELFSYM_EXPORT(icon__get),
+    ESP_ELFSYM_EXPORT(launcher__tree_list),
 
     /* Encoded images */
     ESP_ELFSYM_EXPORT(image__get_bitmap_from_memory),

@@ -55,7 +55,9 @@ extern "C" {
 
 typedef uint16_t bruce_display_color_t;
 
-#define BRUCE_DISPLAY_MAX_TILES 4
+#define BRUCE_DISPLAY_MAX_TILES 4    /* Apps side by side, see display__set_tiles(). */
+#define BRUCE_DISPLAY_MAX_WINDOWS 8  /* Apps in windows. */
+#define BRUCE_DISPLAY_MAX_LAYERS 20  /* Entries with windows, the caller's own included. */
 
 typedef struct {
     int16_t x;
@@ -645,10 +647,32 @@ bool display__viewport_changed(void);
 bool display__await_redraw(void);
 
 /**
- * @brief Tiles background apps for the process preview. Built-in only, not exported to external runtimes.
+ * @brief Shows background apps on parts of the caller's screen: the process preview's tiles, a desktop's windows.
  *
- * @param tiles New tile layout (one rect per process).
- * @param count Number of entries in tiles.
+ * `tiles` goes from the bottom to the top. An entry with a process_id shows
+ * that app; one with BRUCE_PROCESS_ID_INVALID shows the caller's own pixels
+ * there, over the entries before it: a window's frame (listed before its
+ * app), a taskbar or a menu. Call it again with the whole list on every
+ * change; 0 entries end it, as does another process coming to the foreground.
+ *
+ * Without overlaps and entries of the caller's, up to BRUCE_DISPLAY_MAX_TILES
+ * apps draw straight to the screen, and each redraws on every call.
+ *
+ * Otherwise they are windows, which may also reach off the screen. Each app
+ * then draws into PSRAM of its own, so it redraws only when its size changes,
+ * not when it is moved or uncovered, and it reads input as if it were in
+ * front: nothing until input__forward() sends it some. The caller draws its
+ * screen as usual; the windows appear over it with its next frame.
+ *
+ * Returns BRUCE_ERR_NOT_FOREGROUND unless the caller is in front,
+ * BRUCE_ERR_NOT_FOUND if an app isn't a background GUI process, and for
+ * windows BRUCE_ERR_UNSUPPORTED without a framebuffer (direct rendering) or
+ * BRUCE_ERR_NO_MEMORY, which changes nothing.
+ *
+ * @param tiles Rectangles in screen pixels, the lowest first; one per app.
+ * @param count Number of entries, up to BRUCE_DISPLAY_MAX_LAYERS, at most BRUCE_DISPLAY_MAX_WINDOWS of them
+ * apps.
+ * @permission process, input
  */
 bruce_result_t display__set_tiles(const bruce_display_tile_t *tiles, size_t count);
 

@@ -1682,7 +1682,11 @@ the next background GUI process. The same operation is available through
 `process preview` claims foreground and tiles up to four background GUI processes at a
 time through the compositor (`display__set_tiles()`); arrows move the selection
 across the grid (paging when more than four qualify), Select foregrounds the
-highlighted process, and Back clears the tiles and exits. Kill names are exact
+highlighted process, and Back clears the tiles and exits. With overlapping
+entries the same call makes windows: each app then draws into a PSRAM buffer of
+its own and Core stacks the buffers over the caller's screen at transfer, so
+moving or uncovering one needs no redraw. `native_apps/examples/desktop` is a
+window manager built on it. Kill names are exact
 matches and ambiguous duplicate names fail without killing either process.
 The built-in `menu` command launched as `GUI=1 OVERLAY=1 menu` is a transient
 top-bar overlay: it preserves the current app's framebuffer beneath the menu.

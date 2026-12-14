@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #include "core_sdk/result.h"
 #include "core_sdk/process.h"
@@ -20,9 +21,12 @@ void event_loop__foreground_changed(bruce_process_id_t process_id, bruce_process
 /* True while `process_id` gets input__forward() events. `*out_reading` tells
  * whether it has read since the first one, i.e. noticed that it has input. */
 bool event_loop__forwarded(bruce_process_id_t process_id, bool *out_reading);
-/* The preview tiles changed: their apps have no input until the next
- * input__forward(), and their input__read() returns. */
-void event_loop__forward_stop(void);
+/* The tiles or windows changed. Apps in `keep` go on reading undisturbed;
+ * those in `start` may read from now on, and what they read before ends
+ * with BRUCE_ERR_NOT_FOREGROUND, so they redraw; all others stop. */
+void event_loop__forward_set(
+    const bruce_process_id_t *keep, size_t keep_count, const bruce_process_id_t *start, size_t start_count
+);
 
 /* While true, injected input is dropped: the press that wakes the device from
  * sleep must not reach the app. */

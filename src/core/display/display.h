@@ -29,7 +29,7 @@ bruce_result_t display__overlay_set_image(
  * the caller must own the overlay. */
 bruce_result_t display__overlay_set_topmost(bruce_display_overlay_id_t overlay, bool topmost);
 
-/* Turns a screen point into one of `process_id`'s preview tile, kept inside
+/* Turns a screen point into one of `process_id`'s tile or window, kept inside
  * it; `x` and `y` may both be NULL. False unless the caller shows that tile. */
 bool display__screen_to_tile(bruce_process_id_t process_id, int16_t *x, int16_t *y);
 

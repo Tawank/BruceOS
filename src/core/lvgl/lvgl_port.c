@@ -40,6 +40,7 @@ typedef struct {
     lv_indev_t *keypad;
     lv_indev_t *pointer;
     lv_draw_buf_t target; /* What LVGL renders into this frame. */
+    lv_area_t drawn;      /* What this frame changed, to send no more than that. */
     bool redraw_all;      /* A frame could not start; draw everything next time. */
     lvgl__key_t keys[LVGL__KEY_QUEUE];
     uint8_t key_head;
@@ -121,6 +122,15 @@ static uint32_t lvgl__tick(void) { return (uint32_t)runtime__now(); }
 /* Rendering straight into the framebuffer leaves nothing to copy; the strip
  * is copied into the viewport area by area. */
 static void lvgl__flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels) {
+    lv_area_t *drawn = &lvgl__state()->drawn;
+    if (drawn->x2 < drawn->x1) {
+        *drawn = *area;
+    } else {
+        drawn->x1 = LV_MIN(drawn->x1, area->x1);
+        drawn->y1 = LV_MIN(drawn->y1, area->y1);
+        drawn->x2 = LV_MAX(drawn->x2, area->x2);
+        drawn->y2 = LV_MAX(drawn->y2, area->y2);
+    }
     if (display->render_mode == LV_DISPLAY_RENDER_MODE_PARTIAL) {
         (void)display__draw_rgb_bitmap(
             (int16_t)area->x1, (int16_t)area->y1, (const uint16_t *)pixels, (int16_t)lv_area_get_width(area),
@@ -157,6 +167,7 @@ static void lvgl__render(lvgl__state_t *state) {
         state->redraw_all = true;
         return;
     }
+    state->drawn = (lv_area_t){.x1 = 0, .x2 = -1};
     lv_display_t *display = state->display;
     uint32_t width = (uint32_t)lv_display_get_horizontal_resolution(display);
     uint32_t height = (uint32_t)lv_display_get_vertical_resolution(display);
@@ -180,7 +191,10 @@ static void lvgl__render(lvgl__state_t *state) {
     } else {
         state->redraw_all = true;
     }
-    (void)display__present();
+    const lv_area_t *drawn = &state->drawn;
+    (void)display__present_rect(
+        (int16_t)drawn->x1, (int16_t)drawn->y1, (int16_t)lv_area_get_width(drawn), (int16_t)lv_area_get_height(drawn)
+    );
 }
 
 lv_color_t lvgl__color(uint16_t rgb565) {
@@ -471,6 +485,8 @@ bruce_result_t lvgl__begin(void) {
     lvgl__state_t *state = memory__calloc(1, sizeof(*state));
     if (state == NULL) return BRUCE_ERR_NO_MEMORY;
     record->lvgl = state;
+    /* It has a screen, even if started in the background, where lvgl__step() draws no frame yet. */
+    process_registry__mark_presentable(record->id);
     lv_init();
     lv_tick_set_cb(lvgl__tick);
     state->display = lv_display_create(width, height);

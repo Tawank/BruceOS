@@ -8,6 +8,7 @@
 #include "core/process/process.h"
 #include "core_sdk/config.h"
 #include "core_sdk/memory.h"
+#include "core_sdk/permission.h"
 #include "core_sdk/process.h"
 #include "core_sdk/runtime.h"
 #include "display_driver.h"
@@ -81,6 +82,15 @@ static display__process_context_t s_system_context;
 static SemaphoreHandle_t s_transfer_done;
 static bool s_dashboard_layout;
 static bruce_process_id_t s_tile_owner;
+
+/* The list of a display__set_tiles() with windows, the lowest first; no context: the owner's
+ * own pixels, which the framebuffer holds. */
+typedef struct {
+    const display__process_context_t *context;
+    bruce_display_rect_t rect;
+} display__window_t;
+static display__window_t s_windows[BRUCE_DISPLAY_MAX_LAYERS];
+static size_t s_window_count;
 /* display__request_render_mode(): each live entry is one process's standing
  * request for a rendering mode leaner than the default. The display's actual
  * mode (see display__apply_effective_render_mode_locked()) is always the
@@ -215,6 +225,18 @@ bruce_display_rect_t display_internal__rect_union(bruce_display_rect_t a, bruce_
     return (bruce_display_rect_t){left, top, right - left, bottom - top};
 }
 
+/* Where the context's viewport is on the screen; empty for a window that isn't shown. */
+static bruce_display_rect_t display__screen_rect_locked(const display__process_context_t *context) {
+    if (context->target_buffer == NULL) return context->viewport;
+    for (size_t i = 0; i < s_window_count; ++i) {
+        if (s_windows[i].context != context) continue;
+        return (bruce_display_rect_t){
+            s_windows[i].rect.x, s_windows[i].rect.y, context->viewport.width, context->viewport.height
+        };
+    }
+    return (bruce_display_rect_t){0};
+}
+
 /* True if `rect` overlaps a live frame lease (the system context's
  * fullscreen frame, or any other context's active, non-noop tiled frame).
  * Used to avoid stepping on an in-flight frame with an immediate overlay
@@ -224,7 +246,7 @@ static bool display__frame_conflicts_locked(bruce_display_rect_t rect) {
     if (s_system_context.frame_active && display__rects_overlap(s_system_context.viewport, rect)) return true;
     for (int i = 0; i < DISPLAY__MAX_CONTEXTS; ++i) {
         if (s_contexts[i].in_use && s_contexts[i].frame_active && !s_contexts[i].frame_noop &&
-            display__rects_overlap(s_contexts[i].viewport, rect)) {
+            display__rects_overlap(display__screen_rect_locked(&s_contexts[i]), rect)) {
             return true;
         }
     }
@@ -485,11 +507,45 @@ IRAM_ATTR bool display_internal__on_transfer_done_from_isr(void) {
     return high_priority_woken == pdTRUE;
 }
 
-/* Pushes `rect` from the framebuffer to the panel, compositing overlays
- * into the transferred rows.  Called with the display lock held (as its
+static bool display__windows_intersect_locked(bruce_display_rect_t rect) {
+    for (size_t i = 0; i < s_window_count; ++i) {
+        if (s_windows[i].context != NULL && display__rects_overlap(s_windows[i].rect, rect)) return true;
+    }
+    return false;
+}
+
+/* Lays the windows over a framebuffer row, the lowest first. An entry of the
+ * owner's puts the framebuffer's pixels back over the windows below it. */
+static void display__compose_windows_locked(
+    bruce_display_rect_t transfer, int screen_y, bruce_display_color_t *row_buffer
+) {
+    for (size_t i = 0; i < s_window_count; ++i) {
+        const display__process_context_t *context = s_windows[i].context;
+        bruce_display_rect_t rect = s_windows[i].rect;
+        if (context != NULL) {
+            /* The buffer has another size while a resize waits for the app's frame to end. */
+            if (context->target_buffer == NULL) continue;
+            if (rect.width > context->target_stride) rect.width = context->target_stride;
+            if (rect.height > context->window_height) rect.height = context->window_height;
+        }
+        int row = screen_y - rect.y;
+        if (row < 0 || row >= rect.height) continue;
+        int left = rect.x > transfer.x ? rect.x : transfer.x;
+        int right = rect.x + rect.width < transfer.x + transfer.width ? rect.x + rect.width
+                                                                      : transfer.x + transfer.width;
+        if (right <= left) continue;
+        const bruce_display_color_t *pixels =
+            context != NULL ? &context->target_buffer[row * context->target_stride + left - rect.x]
+                            : &s_framebuffer[screen_y * s_fb_width + left];
+        memcpy(&row_buffer[left - transfer.x], pixels, (size_t)(right - left) * sizeof(*pixels));
+    }
+}
+
+/* Pushes `rect` from the framebuffer to the panel, compositing windows and
+ * overlays into the transferred rows.  Called with the display lock held (as its
  * "_locked" name implies).
  *
- * When no visible overlay intersects `rect` (the common case), the transfer
+ * When no window or visible overlay intersects `rect` (the common case), the transfer
  * touches only the framebuffer and s_pack_buffer, so the registry lock is
  * released for the duration of the actual DMA transfer and other processes'
  * draw calls are not blocked while this one is presenting; it is reacquired
@@ -521,7 +577,8 @@ static bruce_result_t display__transfer_now_locked(bruce_display_rect_t rect, bo
     (void)fullscreen;
     return BRUCE_OK;
 #else
-    bool compose = display_overlay__intersects_locked(rect);
+    bool windows = display__windows_intersect_locked(rect);
+    bool compose = windows || display_overlay__intersects_locked(rect);
     bool packed = !s_dma_framebuffer || !fullscreen || compose;
 
     if (!compose) display__unlock();
@@ -561,6 +618,7 @@ static bruce_result_t display__transfer_now_locked(bruce_display_rect_t rect, bo
                         &s_framebuffer[(size_t)(screen_y + r) * s_fb_width + rect.x],
                         (size_t)rect.width * sizeof(*dst)
                     );
+                    if (windows) display__compose_windows_locked(rect, screen_y + r, dst);
                     if (compose) display_overlay__compose_row_locked(rect, screen_y + r, dst);
                 }
                 pixels = s_pack_buffer;
@@ -652,10 +710,41 @@ bruce_result_t display_internal__stream_row_locked(
 #endif
 }
 
+/* Puts the waiting window buffer (or none) in place; not during a frame. */
+static void display__window_apply_locked(display__process_context_t *context) {
+    if (!context->window_pending) return;
+    xSemaphoreTake(context->lock, portMAX_DELAY);
+    heap_caps_free(context->target_buffer);
+    context->target_buffer = context->window_next;
+    context->target_stride = context->window_next_width;
+    context->window_height = context->window_next_height;
+    context->viewport =
+        (bruce_display_rect_t){0, 0, context->window_next_width, context->window_next_height};
+    context->hidden = context->target_buffer == NULL;
+    context->viewport_generation++;
+    context->window_next = NULL;
+    context->window_pending = false;
+    xSemaphoreGive(context->lock);
+}
+
+/* Gives the context a window buffer, which it then owns, or takes it away (NULL). */
+static void display__window_set_locked(
+    display__process_context_t *context, bruce_display_color_t *pixels, int16_t width, int16_t height
+) {
+    heap_caps_free(context->window_next);
+    context->window_next = pixels;
+    context->window_next_width = width;
+    context->window_next_height = height;
+    context->window_pending = true;
+    if (context->frame_active) context->frame_noop = true;
+    else display__window_apply_locked(context);
+}
+
 /* Caller must hold the display lock. */
 static void display__finish_frame_locked(display__process_context_t *context) {
     context->frame_active = false;
     context->frame_noop = false;
+    display__window_apply_locked(context);
     display__set_visibility_locked(context);
 }
 
@@ -797,6 +886,8 @@ static bruce_result_t display__apply_effective_render_mode_locked(void) {
     /* s_reclaim_forced_direct is a standing, process-independent floor on top
      * of the per-process requests above -- see its declaration. */
     if (s_reclaim_forced_direct) target = BRUCE_DISPLAY_MODE_DIRECT;
+    /* Windows are put together from the framebuffer; an app in one can't take it away. */
+    if (s_window_count > 0 && target == BRUCE_DISPLAY_MODE_DIRECT) target = BRUCE_DISPLAY_MODE_BUFFERED;
     if (target == BRUCE_DISPLAY_MODE_BUFFERED_DMA && esp_ptr_external_ram(s_framebuffer)) {
         target = BRUCE_DISPLAY_MODE_BUFFERED;
     }
@@ -1023,6 +1114,8 @@ int display__screen_height(void) {
     return height;
 }
 
+static void display__untile_all_locked(void);
+
 bruce_result_t display__set_rotation(uint8_t rotation) {
     bruce_process_id_t caller_id = process__current_id();
     display__lock();
@@ -1061,10 +1154,9 @@ bruce_result_t display__set_rotation(uint8_t rotation) {
     s_system_context.viewport = display__fullscreen_rect();
     s_system_context.viewport_generation++;
     if (s_system_context.lock != NULL) xSemaphoreGive(s_system_context.lock);
-    s_dashboard_layout = false;
+    display__untile_all_locked();
     for (int i = 0; i < DISPLAY__MAX_CONTEXTS; ++i) {
         if (!s_contexts[i].in_use) continue;
-        s_contexts[i].tiled = false;
         display__set_visibility_locked(&s_contexts[i]);
     }
     display__unlock();
@@ -1313,7 +1405,8 @@ size_t display__buffer_footprint(void) {
 static size_t display__reclaim_estimate(void) {
     display__lock();
     size_t bytes =
-        (s_initialized && display__current_render_mode_locked() != BRUCE_DISPLAY_MODE_DIRECT)
+        (s_initialized && s_window_count == 0 &&
+         display__current_render_mode_locked() != BRUCE_DISPLAY_MODE_DIRECT)
             ? DISPLAY__FB_SIZE
             : 0;
     display__unlock();
@@ -1367,13 +1460,18 @@ static void display__reclaim_restore(void) {
 }
 
 /* A tiled app may be mid-frame; its frame turns into a no-op and its next one sees the new viewport. */
+static void display__untile_locked(display__process_context_t *context) {
+    context->tiled = false;
+    if (context->frame_active) context->frame_noop = true;
+    if (context->target_buffer != NULL || context->window_pending) display__window_set_locked(context, NULL, 0, 0);
+    /* A window's buffer stays until the frame ends, and its viewport with it. */
+    if (!context->window_pending) display__set_visibility_locked(context);
+}
+
 static void display__untile_all_locked(void) {
+    s_window_count = 0;
     for (int i = 0; i < DISPLAY__MAX_CONTEXTS; ++i) {
-        display__process_context_t *context = &s_contexts[i];
-        if (!context->in_use || !context->tiled) continue;
-        context->tiled = false;
-        if (context->frame_active) context->frame_noop = true;
-        display__set_visibility_locked(context);
+        if (s_contexts[i].in_use && s_contexts[i].tiled) display__untile_locked(&s_contexts[i]);
     }
     s_dashboard_layout = false;
     s_tile_owner = BRUCE_PROCESS_ID_INVALID;
@@ -1410,6 +1508,7 @@ bruce_result_t display__begin_frame(void) {
         for (int i = 0; i < DISPLAY__MAX_CONTEXTS; ++i) {
             display__process_context_t *other = &s_contexts[i];
             if (other != context && other->in_use && other->frame_active && !other->frame_noop &&
+                context->target_buffer == NULL && other->target_buffer == NULL &&
                 display__rects_overlap(context->viewport, other->viewport) &&
                 !display__frames_may_overlap_locked(context, other)) {
                 context->frame_active = false;
@@ -1426,6 +1525,35 @@ bruce_result_t display__begin_frame(void) {
     }
     display__unlock();
     return BRUCE_OK;
+}
+
+/* Sends part of the context's viewport, given in its own pixels, to the panel. */
+static bruce_result_t
+display__show_locked(const display__process_context_t *context, int x0, int y0, int x1, int y1) {
+    bruce_display_rect_t place = display__screen_rect_locked(context);
+    if (x1 > place.width) x1 = place.width;
+    if (y1 > place.height) y1 = place.height;
+    /* Only a window reaches off the screen. */
+    x0 = place.x + (x0 < 0 ? 0 : x0);
+    y0 = place.y + (y0 < 0 ? 0 : y0);
+    x1 += place.x;
+    y1 += place.y;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > s_fb_width) x1 = s_fb_width;
+    if (y1 > s_fb_height) y1 = s_fb_height;
+    if (x1 <= x0 || y1 <= y0) return BRUCE_OK;
+    /* A window under another one, e.g. a maximised one, has nothing to show. */
+    for (size_t i = s_window_count; context->target_buffer != NULL && i-- > 0;) {
+        if (s_windows[i].context == context) break;
+        bruce_display_rect_t above = s_windows[i].rect;
+        if (above.x <= x0 && above.y <= y0 && above.x + above.width >= x1 && above.y + above.height >= y1) {
+            return BRUCE_OK;
+        }
+    }
+    bruce_display_rect_t rect = {(int16_t)x0, (int16_t)y0, (int16_t)(x1 - x0), (int16_t)(y1 - y0)};
+    bool fullscreen = rect.x == 0 && rect.y == 0 && rect.width == s_fb_width && rect.height == s_fb_height;
+    return display__transfer_locked(rect, fullscreen);
 }
 
 bruce_result_t display__present(void) {
@@ -1450,11 +1578,9 @@ bruce_result_t display__present(void) {
         display__unlock();
         return BRUCE_ERR_INVALID_STATE;
     }
-    bool fullscreen = context->viewport.x == 0 && context->viewport.y == 0 &&
-                      context->viewport.width == s_fb_width && context->viewport.height == s_fb_height;
     bruce_result_t result;
     if (s_buffered_rendering) {
-        result = display__transfer_locked(context->viewport, fullscreen);
+        result = display__show_locked(context, 0, 0, context->viewport.width, context->viewport.height);
     } else {
         result = context->draw_result;
         context->draw_result = BRUCE_OK;
@@ -1476,23 +1602,7 @@ bruce_result_t display__present_rect(int16_t x, int16_t y, int16_t width, int16_
         display__unlock();
         return display__present(); /* Its own checks and errors; direct mode has nothing retained. */
     }
-    /* Viewport coordinates, clipped to it, into screen ones. */
-    bruce_display_rect_t viewport = context->viewport;
-    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
-    int x1 = (int)x + width, y1 = (int)y + height;
-    if (x1 > viewport.width) x1 = viewport.width;
-    if (y1 > viewport.height) y1 = viewport.height;
-    bruce_result_t result = BRUCE_OK;
-    if (x1 > x0 && y1 > y0) {
-        bruce_display_rect_t rect = {
-            .x = (int16_t)(viewport.x + x0),
-            .y = (int16_t)(viewport.y + y0),
-            .width = (int16_t)(x1 - x0),
-            .height = (int16_t)(y1 - y0),
-        };
-        bool fullscreen = rect.x == 0 && rect.y == 0 && rect.width == s_fb_width && rect.height == s_fb_height;
-        result = display__transfer_locked(rect, fullscreen);
-    }
+    bruce_result_t result = display__show_locked(context, x, y, (int)x + width, (int)y + height);
     display__finish_frame_locked(context);
     display__unlock();
     return result;
@@ -1505,9 +1615,14 @@ bool display_internal__frame_pixels(bruce_display_color_t **out_origin, int *out
     bool usable = s_initialized && s_buffered_rendering && s_framebuffer != NULL && context != NULL &&
                   context->frame_active && !context->frame_noop && context->active_overlay == NULL &&
                   context->viewport.width > 0 && context->viewport.height > 0 && context->viewport.x >= 0 &&
-                  context->viewport.y >= 0 && context->viewport.x + context->viewport.width <= s_fb_width &&
-                  context->viewport.y + context->viewport.height <= s_fb_height;
-    if (usable) {
+                  context->viewport.y >= 0 &&
+                  (context->target_buffer != NULL ||
+                   (context->viewport.x + context->viewport.width <= s_fb_width &&
+                    context->viewport.y + context->viewport.height <= s_fb_height));
+    if (usable && context->target_buffer != NULL) {
+        *out_origin = context->target_buffer;
+        *out_stride = context->target_stride;
+    } else if (usable) {
         *out_origin = &s_framebuffer[context->viewport.y * s_fb_width + context->viewport.x];
         *out_stride = s_fb_width;
     }
@@ -1565,12 +1680,93 @@ bruce_result_t display__flush(void) {
     return display__present();
 }
 
-bruce_result_t display__set_tiles(const bruce_display_tile_t *tiles, size_t count) {
-    bool built_in = false;
-    if ((count > 0 && tiles == NULL) || count > BRUCE_DISPLAY_MAX_TILES ||
-        process_registry__current_context(&built_in, NULL, 0, NULL) != BRUCE_OK || !built_in) {
-        return BRUCE_ERR_PERMISSION;
+/* display__set_tiles() for overlapping apps: each gets a buffer of its own. */
+static bruce_result_t display__set_windows(const bruce_display_tile_t *windows, size_t count) {
+    bruce_result_t result = BRUCE_OK;
+    bruce_process_id_t caller = process__current_id();
+    display__process_context_t *contexts[BRUCE_DISPLAY_MAX_WINDOWS];
+    bruce_display_rect_t rects[BRUCE_DISPLAY_MAX_WINDOWS];
+    bruce_display_color_t *pixels[BRUCE_DISPLAY_MAX_WINDOWS] = {0}; /* For the new sizes. */
+    bruce_process_id_t keep[BRUCE_DISPLAY_MAX_WINDOWS], start[BRUCE_DISPLAY_MAX_WINDOWS];
+    size_t app_count = 0, keep_count = 0, start_count = 0;
+
+    display__lock();
+    const display__process_context_t *owner = s_initialized ? display__find_context_locked(caller) : NULL;
+    if (!s_initialized) result = BRUCE_ERR_NOT_INITIALIZED;
+    else if (owner == NULL || owner->state != BRUCE_PROCESS_FOREGROUND) result = BRUCE_ERR_NOT_FOREGROUND;
+    else if (!s_buffered_rendering) result = BRUCE_ERR_UNSUPPORTED;
+    for (size_t i = 0; result == BRUCE_OK && i < count; ++i) {
+        if (windows[i].rect.width <= 0 || windows[i].rect.height <= 0) result = BRUCE_ERR_INVALID_ARGUMENT;
+        if (result != BRUCE_OK || windows[i].process_id == BRUCE_PROCESS_ID_INVALID) continue;
+        display__process_context_t *context = display__find_context_locked(windows[i].process_id);
+        if (context == NULL || !context->gui_requested || context->state != BRUCE_PROCESS_BACKGROUND) {
+            result = BRUCE_ERR_NOT_FOUND;
+            break;
+        }
+        for (size_t j = 0; j < app_count; ++j) {
+            if (contexts[j] == context) result = BRUCE_ERR_INVALID_ARGUMENT;
+        }
+        if (app_count == BRUCE_DISPLAY_MAX_WINDOWS) result = BRUCE_ERR_RESOURCE_LIMIT;
+        if (result != BRUCE_OK) break;
+        bruce_display_rect_t rect = windows[i].rect;
+        int width = context->window_pending ? context->window_next_width : context->target_stride;
+        int height = context->window_pending ? context->window_next_height : context->window_height;
+        if (!context->tiled || width != rect.width || height != rect.height) {
+            pixels[app_count] = heap_caps_calloc(
+                (size_t)rect.width * (size_t)rect.height, sizeof(*pixels[0]), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+            );
+            if (pixels[app_count] == NULL) result = BRUCE_ERR_NO_MEMORY;
+        }
+        contexts[app_count] = context;
+        rects[app_count++] = rect;
     }
+    if (result != BRUCE_OK) {
+        display__unlock();
+        for (size_t i = 0; i < app_count; ++i) heap_caps_free(pixels[i]);
+        return result;
+    }
+
+    if (s_window_count == 0) display__untile_all_locked(); /* Maybe tiles. */
+    for (int i = 0; i < DISPLAY__MAX_CONTEXTS; ++i) {
+        if (!s_contexts[i].in_use || !s_contexts[i].tiled) continue;
+        bool stays = false;
+        for (size_t j = 0; j < app_count && !stays; ++j) stays = contexts[j] == &s_contexts[i];
+        if (!stays) display__untile_locked(&s_contexts[i]);
+    }
+    for (size_t i = 0; i < app_count; ++i) {
+        if (pixels[i] == NULL) {
+            keep[keep_count++] = contexts[i]->process_id;
+            continue;
+        }
+        contexts[i]->tiled = true;
+        display__window_set_locked(contexts[i], pixels[i], rects[i].width, rects[i].height);
+        start[start_count++] = contexts[i]->process_id;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        s_windows[i] = (display__window_t){.rect = windows[i].rect};
+        if (windows[i].process_id != BRUCE_PROCESS_ID_INVALID) {
+            s_windows[i].context = display__find_context_locked(windows[i].process_id);
+        }
+    }
+    s_window_count = count;
+    s_tile_owner = caller;
+    display__unlock();
+    event_loop__forward_set(keep, keep_count, start, start_count);
+    return BRUCE_OK;
+}
+
+bruce_result_t display__set_tiles(const bruce_display_tile_t *tiles, size_t count) {
+    if ((count > 0 && tiles == NULL) || count > BRUCE_DISPLAY_MAX_LAYERS) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_PROCESS);
+    if (permission == BRUCE_OK) permission = permission__check(BRUCE_PERMISSION_INPUT);
+    if (permission != BRUCE_OK) return permission;
+    for (size_t i = 0; i < count; ++i) {
+        bool windows = tiles[i].process_id == BRUCE_PROCESS_ID_INVALID;
+        for (size_t j = 0; j < i && !windows; ++j) windows = display__rects_overlap(tiles[j].rect, tiles[i].rect);
+        if (windows) return display__set_windows(tiles, count);
+    }
+    if (count > BRUCE_DISPLAY_MAX_TILES) return BRUCE_ERR_RESOURCE_LIMIT;
+
     bruce_process_id_t caller = process__current_id();
     display__lock();
     if (!s_initialized) {
@@ -1596,8 +1792,12 @@ bruce_result_t display__set_tiles(const bruce_display_tile_t *tiles, size_t coun
             display__unlock();
             return BRUCE_ERR_NOT_FOUND;
         }
+        if (targets[i]->window_pending) {
+            display__unlock();
+            return BRUCE_ERR_BUSY; /* Still in its last frame in a window. */
+        }
         for (size_t j = 0; j < i; ++j) {
-            if (tiles[j].process_id == tiles[i].process_id || display__rects_overlap(tiles[j].rect, rect)) {
+            if (tiles[j].process_id == tiles[i].process_id) {
                 display__unlock();
                 return BRUCE_ERR_INVALID_ARGUMENT;
             }
@@ -1625,7 +1825,7 @@ bruce_result_t display__set_tiles(const bruce_display_tile_t *tiles, size_t coun
     s_dashboard_layout = count > 0;
     if (count > 0) s_tile_owner = caller;
     display__unlock();
-    event_loop__forward_stop();
+    event_loop__forward_set(NULL, 0, NULL, 0);
     return BRUCE_OK;
 }
 
@@ -1639,8 +1839,9 @@ bool display__screen_to_tile(bruce_process_id_t process_id, int16_t *x, int16_t 
     display__process_context_t *context = display__find_context_locked(process_id);
     bool tiled = context != NULL && context->tiled && caller == s_tile_owner;
     if (tiled && x != NULL && y != NULL) {
-        *x = display__clamp_offset(*x - context->viewport.x, context->viewport.width);
-        *y = display__clamp_offset(*y - context->viewport.y, context->viewport.height);
+        bruce_display_rect_t place = display__screen_rect_locked(context);
+        *x = display__clamp_offset(*x - place.x, place.width);
+        *y = display__clamp_offset(*y - place.y, place.height);
     }
     display__unlock();
     return tiled;
@@ -1701,6 +1902,16 @@ void display__process_removed(bruce_process_id_t process_id) {
         context->hidden = true;
         context->tiled = false;
         context->frame_active = false;
+        size_t kept = 0;
+        for (size_t i = 0; i < s_window_count; ++i) {
+            if (s_windows[i].context != context) s_windows[kept++] = s_windows[i];
+        }
+        s_window_count = kept;
+        heap_caps_free(context->target_buffer);
+        heap_caps_free(context->window_next);
+        context->target_buffer = context->window_next = NULL;
+        context->window_pending = false;
+        if (process_id == s_tile_owner) display__untile_all_locked();
         context->active_overlay = NULL;
         context->in_use = false;
     }

@@ -1,0 +1,17 @@
+{
+  "appName": "Desktop",
+  "entryPoint": "app_main",
+  "appIcon": "icon:application",
+  "coreAbiVersion": 4,
+  "permissions": [
+    "process",
+    "input",
+    "execute"
+  ],
+  "stackSize": 8192,
+  "heapSize": 196608,
+  "singleInstance": true,
+  "targets": [
+    "elf"
+  ]
+}

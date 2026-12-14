@@ -30,10 +30,12 @@ static bruce_process_id_t s_foreground_process_id; /* Gets the input. */
 static bruce_process_id_t s_shown_process_id;      /* Its screen shows; see event_loop__foreground_changed(). */
 static uint32_t s_foreground_epoch;                /* Counts changes of the shown process. */
 
-/* Background apps that got an input__forward() since their tile was set. */
+/* Background apps that may read: shown in a window, or in a preview tile
+ * that got an input__forward(). */
 typedef struct {
     bruce_process_id_t process_id;
-    bool reading; /* It has read since then. */
+    uint32_t serial; /* Another one when its window is set anew, which ends its input__read(). */
+    bool reading;    /* It has read since then. */
 } event_loop__forward_target_t;
 
 typedef struct {
@@ -41,9 +43,9 @@ typedef struct {
     bruce_input_event_t event;
 } event_loop__forward_event_t;
 
-static event_loop__forward_target_t s_forward_targets[BRUCE_DISPLAY_MAX_TILES];
+static event_loop__forward_target_t s_forward_targets[BRUCE_DISPLAY_MAX_WINDOWS];
 static size_t s_forward_target_count;
-static uint32_t s_forward_epoch; /* Counts ends of forwarding. */
+static uint32_t s_forward_serial;
 static event_loop__forward_event_t s_forward_events[EVENT_LOOP__FORWARD_LENGTH]; /* Oldest first. */
 static size_t s_forward_event_count;
 
@@ -74,7 +76,13 @@ static event_loop__forward_target_t *event_loop__forward_target_locked(bruce_pro
 static void event_loop__forward_stop_locked(void) {
     s_forward_target_count = 0;
     s_forward_event_count = 0;
-    s_forward_epoch++;
+}
+
+static bool event_loop__forward_start_locked(bruce_process_id_t process_id) {
+    if (s_forward_target_count == BRUCE_DISPLAY_MAX_WINDOWS) return false;
+    s_forward_targets[s_forward_target_count++] =
+        (event_loop__forward_target_t){.process_id = process_id, .serial = ++s_forward_serial};
+    return true;
 }
 
 static void event_loop__forward_remove_locked(size_t index) {
@@ -179,8 +187,8 @@ bruce_result_t input__read(bruce_input_event_t *out_event, uint32_t timeout_ms) 
         return BRUCE_ERR_NOT_FOREGROUND;
     }
     uint32_t epoch = s_foreground_epoch;
-    uint32_t forward_epoch = s_forward_epoch;
     event_loop__forward_target_t *target = event_loop__forward_target_locked(caller);
+    uint32_t serial = target != NULL ? target->serial : 0;
     if (target != NULL) target->reading = true;
     event_loop__unlock();
 
@@ -191,8 +199,9 @@ bruce_result_t input__read(bruce_input_event_t *out_event, uint32_t timeout_ms) 
             event_loop__unlock();
             return BRUCE_ERR_NOT_INITIALIZED;
         }
+        target = event_loop__forward_target_locked(caller);
         if (!event_loop__caller_can_read_locked(caller) || s_foreground_epoch != epoch ||
-            (target != NULL && s_forward_epoch != forward_epoch)) {
+            (target != NULL ? target->serial : 0) != serial) {
             event_loop__unlock();
             return BRUCE_ERR_NOT_FOREGROUND;
         }
@@ -419,14 +428,31 @@ bruce_result_t input__inject(const bruce_input_event_t *event) {
     return sent == pdPASS ? BRUCE_OK : BRUCE_ERR_BUSY;
 }
 
-void event_loop__forward_stop(void) {
-    bruce_process_id_t wake[BRUCE_DISPLAY_MAX_TILES];
+void event_loop__forward_set(
+    const bruce_process_id_t *keep, size_t keep_count, const bruce_process_id_t *start, size_t start_count
+) {
+    bruce_process_id_t wake[BRUCE_DISPLAY_MAX_WINDOWS];
+    size_t wake_count = 0;
     event_loop__lock();
-    size_t count = s_forward_target_count;
-    for (size_t i = 0; i < count; ++i) wake[i] = s_forward_targets[i].process_id;
-    event_loop__forward_stop_locked();
+    size_t kept = 0;
+    for (size_t i = 0; i < s_forward_target_count; ++i) {
+        event_loop__forward_target_t target = s_forward_targets[i];
+        bool keeps = false;
+        for (size_t k = 0; k < keep_count && !keeps; ++k) keeps = keep[k] == target.process_id;
+        if (keeps) {
+            s_forward_targets[kept++] = target;
+            continue;
+        }
+        wake[wake_count++] = target.process_id;
+        for (size_t e = s_forward_event_count; e-- > 0;) {
+            if (s_forward_events[e].process_id == target.process_id) event_loop__forward_remove_locked(e);
+        }
+    }
+    s_forward_target_count = kept;
+    for (size_t i = 0; i < start_count; ++i) (void)event_loop__forward_start_locked(start[i]);
     event_loop__unlock();
-    for (size_t i = 0; i < count; ++i) process_registry__event_wake(wake[i]);
+    /* Their blocked reads end, so they see the change. */
+    for (size_t i = 0; i < wake_count; ++i) process_registry__event_wake(wake[i]);
 }
 
 bruce_result_t input__forward(bruce_process_id_t process_id, const bruce_input_event_t *event) {
@@ -441,13 +467,9 @@ bruce_result_t input__forward(bruce_process_id_t process_id, const bruce_input_e
 
     bruce_result_t result = BRUCE_OK;
     event_loop__lock();
-    if (event_loop__forward_target_locked(process_id) == NULL) {
-        if (s_forward_target_count == BRUCE_DISPLAY_MAX_TILES) {
-            event_loop__unlock();
-            return BRUCE_ERR_BUSY;
-        }
-        s_forward_targets[s_forward_target_count++] =
-            (event_loop__forward_target_t){.process_id = process_id};
+    if (event_loop__forward_target_locked(process_id) == NULL && !event_loop__forward_start_locked(process_id)) {
+        event_loop__unlock();
+        return BRUCE_ERR_BUSY;
     }
     bool moved = local.type == BRUCE_INPUT_TOUCH && local.action == BRUCE_INPUT_CHANGE;
     event_loop__forward_event_t *last =

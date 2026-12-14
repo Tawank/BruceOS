@@ -192,6 +192,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 
 ### `input`
 
+- `display__set_tiles` (display.h)
 - `input__inject` (input.h)
 
 ### `ir`
@@ -235,6 +236,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `device__coredump_get_summary` (device.h)
 - `device__coredump_read` (device.h)
 - `device__coredump_erase` (device.h)
+- `display__set_tiles` (display.h)
 - `memory__get_layout` (memory.h)
 - `process__switch_next` (process.h)
 - `process__switch_previous` (process.h)
@@ -9495,7 +9497,9 @@ Not permission-gated.
 | `BRUCE_COLOR_WHITE` | `0xFFFF` |
 | `BRUCE_COLOR_ORANGE` | `0xFD20` |
 | `BRUCE_COLOR_TRANSPARENT` | `0x10000` |
-| `BRUCE_DISPLAY_MAX_TILES` | `4` |
+| `BRUCE_DISPLAY_MAX_TILES` | `4    /* Apps side by side, see display__set_tiles(). */` |
+| `BRUCE_DISPLAY_MAX_WINDOWS` | `8  /* Apps in windows. */` |
+| `BRUCE_DISPLAY_MAX_LAYERS` | `20  /* Entries with windows, the caller's own included. */` |
 | `BRUCE_DISPLAY_MAX_OVERLAYS` | `8` |
 | `BRUCE_DISPLAY_OVERLAY_ID_INVALID` | `((bruce_display_overlay_id_t)0)` |
 
@@ -10799,18 +10803,45 @@ after a dialog was cancelled by Back, or while stopping.
 bruce_result_t display__set_tiles(const bruce_display_tile_t *tiles, size_t count);
 ```
 
-Tiles background apps for the process preview. Built-in only, not exported to external runtimes.
+Shows background apps on parts of the caller's screen: the process preview's tiles, a desktop's windows.
+
+`tiles` goes from the bottom to the top. An entry with a process_id shows
+that app; one with BRUCE_PROCESS_ID_INVALID shows the caller's own pixels
+there, over the entries before it: a window's frame (listed before its
+app), a taskbar or a menu. Call it again with the whole list on every
+change; 0 entries end it, as does another process coming to the foreground.
+
+Without overlaps and entries of the caller's, up to BRUCE_DISPLAY_MAX_TILES
+apps draw straight to the screen, and each redraws on every call.
+
+Otherwise they are windows, which may also reach off the screen. Each app
+then draws into PSRAM of its own, so it redraws only when its size changes,
+not when it is moved or uncovered, and it reads input as if it were in
+front: nothing until input__forward() sends it some. The caller draws its
+screen as usual; the windows appear over it with its next frame.
+
+Returns BRUCE_ERR_NOT_FOREGROUND unless the caller is in front,
+BRUCE_ERR_NOT_FOUND if an app isn't a background GUI process, and for
+windows BRUCE_ERR_UNSUPPORTED without a framebuffer (direct rendering) or
+BRUCE_ERR_NO_MEMORY, which changes nothing.
+
+apps.
 
 ### Parameters
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `tiles` | `const bruce_display_tile_t *` | New tile layout (one rect per process). |
-| `count` | `size_t` | Number of entries in tiles. |
+| `tiles` | `const bruce_display_tile_t *` | Rectangles in screen pixels, the lowest first; one per app. |
+| `count` | `size_t` | Number of entries, up to BRUCE_DISPLAY_MAX_LAYERS, at most BRUCE_DISPLAY_MAX_WINDOWS of them |
 
 ### Returns
 
 `bruce_result_t`
+
+#### Permissions
+
+- `process`
+- `input`
 
 
 ---
@@ -14682,13 +14713,13 @@ queuing.
 bruce_result_t input__forward(bruce_process_id_t process_id, const bruce_input_event_t *event);
 ```
 
-Sends an input event to an app shown in a process preview tile. Built-in only, not exported to external runtimes.
+Sends an input event to an app the caller shows with display__set_tiles().
 
 The app reads it as if it were in front, without coming there. Its input
 ends with its tile. A touch is given in screen pixels, as it was read;
 the app gets it relative to its tile, whose top left corner is 0, 0.
 
-Returns BRUCE_ERR_NOT_FOUND if the app isn't in a tile of the caller, or
+Returns BRUCE_ERR_NOT_FOUND if the caller doesn't show the app, or
 BRUCE_ERR_BUSY if it has too many events waiting.
 
 ### Parameters

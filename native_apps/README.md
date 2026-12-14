@@ -212,8 +212,12 @@ if (display__width() > 0 && display__begin_frame() == BRUCE_OK) {
 }
 ```
 
-Use `display__begin_frame()` and `display__present()` around each frame. Tile layout
-management is launcher-only and is not exported to ELF applications.
+Use `display__begin_frame()` and `display__present()` around each frame.
+
+An application can also show other ones on its own screen, in tiles or
+overlapping windows, with `display__set_tiles()`, and pass them its input with
+`input__forward()` (permissions `process` and `input`). `examples/desktop/`
+is a window manager built on these.
 
 ELF applications may call the unrestricted `notification__push()` and
 `notification__dismiss()` APIs. They may also publish, remove, and list global

@@ -88,6 +88,16 @@ typedef struct {
      * an overlay's `surface` context, never on a normal process context. */
     bruce_display_color_t *target_buffer;
     int16_t target_stride;
+
+    /* An app in a window (overlapping display__set_tiles()) draws into target_buffer
+     * too, with its viewport at 0, 0; s_windows (display.c) has its place on
+     * screen. The buffer must not change during a frame, so a new one (or
+     * NULL, the window is gone) waits in window_next until the frame ends. */
+    bool window_pending;
+    bruce_display_color_t *window_next;
+    int16_t window_next_width;
+    int16_t window_next_height;
+    int16_t window_height; /* Rows of target_buffer. */
 } display__process_context_t;
 
 /* A generic on-top-of-everything drawing layer any process can create for
