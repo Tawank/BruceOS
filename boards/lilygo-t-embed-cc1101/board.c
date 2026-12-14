@@ -10,6 +10,7 @@
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/drivers/led/ws2812.h"
 #include "hal/drivers/rf/cc1101.h"
+#include "hal/drivers/sd/spi.h"
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
 #include "hal/hal_i2c.h"
@@ -48,7 +49,7 @@ HAL_SPI_MASTER(
     spi2, .host = SPI2_HOST, .sck = 11, .mosi = 9, .miso = 10, .max_transfer = LCD_FRAME_TRANSFER(170, 320)
 );
 
-HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(13)}));
+HAL_DEVICE(sd, .driver = &sd_spi_driver, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(13)}));
 
 /* Powered by power_hold. Its probe also parks CS high, so the radio stays
  * off MISO while the SD card and display use the bus. GDO0 (3) carries

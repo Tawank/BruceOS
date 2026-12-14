@@ -122,28 +122,6 @@ menu "Bruce hardware configuration"
                 PSRAM, and the theme defaults to the E-paper preset.
     endmenu
 
-    menu "SD card"
-        config BRUCE_SD_ENABLED
-            bool "SD card slot available"
-            default y
-            help
-                The card is wired as board.c's "sd" device.
-
-        config BRUCE_SD_SPI_FREQ_KHZ
-            int "Maximum SD card SPI clock (kHz)"
-            depends on BRUCE_SD_ENABLED && !BRUCE_SD_NATIVE
-            range 400 40000
-            default 20000
-
-        config BRUCE_SD_NATIVE
-            bool "Native four-bit SDMMC on slot 0"
-            depends on BRUCE_SD_ENABLED && IDF_TARGET_ESP32P4 && !ESP_HOSTED_SDIO_SLOT_0
-            default n
-            help
-                Use the board's SDMMC pins and leave slot 1 available for
-                the Wi-Fi coprocessor.
-    endmenu
-
     menu "Input"
         config BRUCE_INPUT_POLL_PERIOD_MS
             int "Input poll period (ms)"

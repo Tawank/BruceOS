@@ -4,6 +4,7 @@
 #include "hal/drivers/audio/pwm_buzzer.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
+#include "hal/drivers/sd/spi.h"
 #include "hal/hal.h"
 #include "hal/hal_spi.h"
 
@@ -12,7 +13,7 @@ HAL_SPI_MASTER(
     spi2, .host = SPI2_HOST, .sck = 18, .mosi = 23, .miso = 19, .max_transfer = LCD_FRAME_TRANSFER(240, 320)
 );
 
-HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(4)}));
+HAL_DEVICE(sd, .driver = &sd_spi_driver, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(4)}));
 
 /* ILI9341, 240x320. Its RAM is the panel's size: no gaps. */
 static const lcd_config_t display_config = {.pclk_hz = 40000000};

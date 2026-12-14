@@ -17,6 +17,7 @@
 #include "hal/drivers/imu/icm20948.h"
 #include "hal/drivers/power/esp_ldo.h"
 #include "hal/drivers/rf/sx1262.h"
+#include "hal/drivers/sd/sdmmc.h"
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
 #include "hal/hal_i2c.h"
@@ -76,17 +77,10 @@ HAL_SPI_MASTER(spi2, .host = SPI2_HOST, .sck = 2, .mosi = 3, .miso = 4, .max_tra
 /* XL9535 IO15 powers the card, active low. */
 HAL_RAIL(sd_power, .enable = HAL_PIN_LOW(xl9535, 13), .on_delay_ms = 10);
 
-#if CONFIG_BRUCE_SD_NATIVE
-HAL_DEVICE(sd, HAL_RAILS(&sd_power),
+/* On SDMMC slot 0; ESP-Hosted's Wi-Fi uses slot 1. */
+HAL_DEVICE(sd, .driver = &sd_mmc_driver, HAL_RAILS(&sd_power),
     HAL_PINS({"clk", HAL_SOC_PIN(43)}, {"cmd", HAL_SOC_PIN(44)}, {"d0", HAL_SOC_PIN(39)},
              {"d1", HAL_SOC_PIN(40)}, {"d2", HAL_SOC_PIN(41)}, {"d3", HAL_SOC_PIN(42)}));
-#define T_DISPLAY_P4_SD_DEVICES &sd
-#else
-HAL_SPI_MASTER(spi3, .host = SPI3_HOST, .sck = 43, .mosi = 44, .miso = 39, .max_transfer = 4096);
-
-HAL_DEVICE(sd, .bus = &spi3, HAL_PINS({"cs", HAL_SOC_PIN_LOW(42)}), HAL_RAILS(&sd_power));
-#define T_DISPLAY_P4_SD_DEVICES &spi3, &sd
-#endif
 
 /* SX1262: RadioLib's defaults, as LilyGO's examples begin() it: a 1.6 V
  * TCXO on DIO3 and the antenna switch on DIO2. An LR2021 can sit here
@@ -123,5 +117,5 @@ HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(35)}));
 HAL_DEVICE(usb_host);
 
 #define T_DISPLAY_P4_DEVICES                                                                      \
-    &dphy_power, &io_power, &spi2_quiet, &i2c0, &i2c1, &xl9535, &battery, &speaker, &spi2, &sd_power, T_DISPLAY_P4_SD_DEVICES, &lora, \
+    &dphy_power, &io_power, &spi2_quiet, &i2c0, &i2c1, &xl9535, &battery, &speaker, &spi2, &sd_power, &sd, &lora, \
         &coprocessor, &gps, &buttons, &usb_host, &imu

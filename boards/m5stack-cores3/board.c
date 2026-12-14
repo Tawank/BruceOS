@@ -5,6 +5,7 @@
 #include "hal/drivers/battery/axp_battery.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/gpio/aw9523.h"
+#include "hal/drivers/sd/spi.h"
 #include "hal/drivers/touch/ft5x06.h"
 #include "hal/hal.h"
 #include "hal/hal_i2c.h"
@@ -27,7 +28,7 @@ HAL_SPI_MASTER(
     spi2, .host = SPI2_HOST, .sck = 36, .mosi = 37, .miso = 35, .max_transfer = LCD_FRAME_TRANSFER(240, 320)
 );
 
-HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(4)}));
+HAL_DEVICE(sd, .driver = &sd_spi_driver, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(4)}));
 
 /* ILI9341, 240x320. Its RAM is the panel's size: no gaps. No reset
  * line (a software reset). DC (35) is also the bus's MISO, as the board

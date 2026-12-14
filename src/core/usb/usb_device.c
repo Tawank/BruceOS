@@ -18,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hal/hal.h"
 #include "tinyusb.h"
 #include "tinyusb_default_config.h"
 
@@ -35,7 +36,7 @@
 #include "device/usbd_pvt.h"
 #include "esp_vfs_fat.h"
 #include "usb_storage_lib.h"
-#if CONFIG_SOC_SDMMC_HOST_SUPPORTED && CONFIG_BRUCE_SD_ENABLED
+#if CONFIG_SOC_SDMMC_HOST_SUPPORTED
 #define USB_DEVICE__DRIVE 1
 #else
 #define USB_DEVICE__DRIVE 0
@@ -346,7 +347,7 @@ static bruce_result_t usb_device__hid_send(uint8_t report_id, const void *report
 bool usb_device__supported(bruce_usb_mode_t mode) {
     switch (mode) {
 #if USB_DEVICE__DRIVE
-        case BRUCE_USB_MODE_DRIVE: return true;
+        case BRUCE_USB_MODE_DRIVE: return hal_device_find("sd") != NULL;
 #endif
 #if USB_DEVICE__MTP
         case BRUCE_USB_MODE_MTP: return true;

@@ -14,8 +14,7 @@ sizes, such as the screen's.
   driver, parent bus and address, pins by role, power rails, driver
   settings) plus a small state record (`hal_device_state_t`). A device with
   no driver is just a named set of pins and rails for code in `src/core`
-  that drives the hardware itself: `sd`, `ir`, `nrf24`, `buttons`, `gps`,
-  `modem`.
+  that drives the hardware itself: `ir`, `nrf24`, `buttons`, `gps`, `modem`.
 - **Driver** (`hal_driver_t`): a name, a class, `probe`, optional
   `suspend`/`resume`, and the class's operations (`api`). It never knows the
   board: everything it needs comes from its device.
@@ -26,7 +25,7 @@ sizes, such as the screen's.
   `HAL_CLASS_HAPTIC` (`hal_haptic.h`), `HAL_CLASS_CHARGER` (`hal_charger.h`),
   `HAL_CLASS_GPIO` (`hal_gpio.h`), `HAL_CLASS_RF` (`hal_rf.h`),
   `HAL_CLASS_DISPLAY` (`hal_display.h`), `HAL_CLASS_RAIL` (`hal_rail.h`),
-  `HAL_CLASS_AUDIO` (`hal_audio.h`). More come with the drivers that need them.
+  `HAL_CLASS_AUDIO` (`hal_audio.h`), `HAL_CLASS_SD` (`hal_sd.h`). More come with the drivers that need them.
 - **Pins** (`hal_pin_t`): a controller and a pin number. The controller is
   NULL for the SoC's GPIO, or any GPIO-class device: an I2C expander pin
   works exactly like an ESP pin. Levels are logical; `HAL_PIN_ACTIVE_LOW`
@@ -99,15 +98,16 @@ the summary `tools/board.py --list` prints.
 ESP32's controllers from the board's pins. A chip's driver gets its handle
 with `hal_i2c_open()` or `hal_spi_open()` and never names a port, host or
 bus pin. Code in `src/core` that sets up its own chips uses the same buses:
-the SD card and the NRF24 take their chip select from the driverless `sd` and
-`nrf24` devices and the host and bus pins from their bus
-(`hal_spi_bus_config()`); they find the SPI host already set up and only add
-their chip to it. A display on the same bus shares it the same way. An
+the NRF24 takes its chip select from the driverless `nrf24` device and the
+host from its bus (`hal_spi_bus_config()`); it finds the SPI host already set
+up and only adds its chip to it. A display on the same bus shares it the same way. An
 app's I2C or SPI device on a board bus's pins shares that bus as well.
 
-With `CONFIG_BRUCE_SD_NATIVE`, both T-Display P4 variants use the six pins
-of board.c's `sd` device on SDMMC slot 0. Mount, unmount and USB Drive
-operate on that slot, while the Wi-Fi coprocessor uses slot 1.
+The SD card is board.c's `sd`, and its driver says how it is wired:
+`sd_spi_driver` on an SPI bus it may share, with a `cs` pin, or
+`sd_mmc_driver` on SDMMC slot 0 with all four data lines (the T-Display-P4s,
+whose Wi-Fi coprocessor uses slot 1). Core's storage mounts it and lends the
+bare card to USB Drive mode through `hal_sd.h`.
 
 A device on a UART (`gps`, `modem`) has its port and baud rates in a
 `hal_uart_config_t` (`hal_uart.h`) and pins `rx` and `tx`, named from the

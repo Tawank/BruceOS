@@ -231,6 +231,7 @@ idf_component_register(SRCS
                     "hal/hal_led_strip.c"
                     "hal/hal_rail.c"
                     "hal/hal_rf.c"
+                    "hal/hal_sd.c"
                     "hal/hal_spi.c"
                     "hal/hal_touch.c"
                     "hal/hal_uart.c"
@@ -266,6 +267,8 @@ idf_component_register(SRCS
                     "hal/drivers/power/esp_ldo.c"
                     "hal/drivers/rf/cc1101.c"
                     "hal/drivers/rf/sx1262.c"
+                    "hal/drivers/sd/sdmmc.c"
+                    "hal/drivers/sd/spi.c"
                     "hal/drivers/touch/cst3530.c"
                     "hal/drivers/touch/ft5x06.c"
                     "hal/drivers/touch/gt9895.c"
@@ -455,7 +458,8 @@ if(CONFIG_ESP_HOSTED_ENABLED)
     # SDMMC too: the driver hands its SDIO slot to the coprocessor's flasher.
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::espressif__esp_hosted idf::esp_driver_sdmmc idf::sdmmc)
 endif()
-if(CONFIG_BRUCE_SD_NATIVE)
+# hal/drivers/sd/sdmmc.c
+if(CONFIG_SOC_SDMMC_HOST_SUPPORTED)
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::esp_driver_sdmmc)
 endif()
 

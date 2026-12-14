@@ -5,11 +5,9 @@
 #include "core/process/process.h"
 #include "core/storage/storage.h"
 #include "core/usb/usb_internal.h"
-#include "driver/spi_master.h" // IWYU pragma: export
 #include "esp_flash.h"
 #include "esp_partition.h"
-#include "hal/hal_gpio.h"
-#include "hal/hal_spi.h"
+#include "hal/hal.h"
 
 static void disk__set_text(char *destination, size_t capacity, const char *value) {
     if (capacity == 0) return;
@@ -120,10 +118,9 @@ static bool disk__mount_point_valid(const char *mount_point) {
     return true;
 }
 
-#if CONFIG_BRUCE_SD_ENABLED
 /* Mounts the card on board.c's "sd" device. Shared by disk__mount()'s "sd0"
  * case and disk__mount_sd_boot() below so the two entry points can never
- * disagree on which pins to use. */
+ * disagree on which slot to use. */
 static bool disk__sd_mount_default(void) {
 #if CONFIG_BRUCE_QEMU_TEST_MODE
     /* QEMU has no SD card device on the emulated SPI bus, so there is
@@ -134,39 +131,16 @@ static bool disk__sd_mount_default(void) {
     return false;
 #else
     const hal_device_t *sd = hal_device_find("sd");
-#if CONFIG_BRUCE_SD_NATIVE
-    /* The card uses SDMMC slot 0. The Wi-Fi coprocessor uses slot 1. */
-    const storage__sd_config_t config = {
-        .host = 0,
-        .clk_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "clk")),
-        .cmd_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "cmd")),
-        .d0_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "d0")),
-        .d1_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "d1")),
-        .d2_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "d2")),
-        .d3_gpio = hal_pin_soc_gpio(hal_device_pin(sd, "d3")),
-    };
-#else
-    const hal_spi_master_config_t *bus = hal_spi_bus_config(sd);
-    int cs = hal_pin_soc_gpio(hal_device_pin(sd, "cs"));
-    if (bus == NULL || cs < 0) return false;
-    const storage__sd_config_t config = {
-        .host = (spi_host_device_t)bus->host,
-        .cmd_gpio = bus->mosi,
-        .d0_gpio = bus->miso,
-        .clk_gpio = bus->sck,
-        .d3_gpio = cs,
-    };
-#endif
+    if (sd == NULL) return false;
     /* The card's own supply, on boards that switch it (none: no-op). */
     if (hal_device_power(sd, true) != BRUCE_OK) return false;
-    if (!storage__sd_mount(&config)) {
+    if (!storage__sd_mount(sd)) {
         (void)hal_device_power(sd, false);
         return false;
     }
     return true;
 #endif
 }
-#endif
 
 bruce_result_t disk__mount(const char *name, const char *mount_point) {
     if (name == NULL || mount_point == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
@@ -174,11 +148,8 @@ bruce_result_t disk__mount(const char *name, const char *mount_point) {
 
     if (strcmp(name, "sd0") == 0) {
         if (strcmp(mount_point, "/sdcard") != 0) return BRUCE_ERR_INVALID_PATH;
-#if CONFIG_BRUCE_SD_ENABLED
+        if (hal_device_find("sd") == NULL) return BRUCE_ERR_UNSUPPORTED;
         return disk__sd_mount_default() ? BRUCE_OK : BRUCE_ERR_IO;
-#else
-        return BRUCE_ERR_UNSUPPORTED;
-#endif
     }
 
     /* A pendrive mounts itself when plugged in (core/usb/usb_drive.c). */
@@ -204,13 +175,7 @@ bruce_result_t disk__mount(const char *name, const char *mount_point) {
  * this reports success only, matching storage__sd_mount()'s own
  * warning-level logging on failure. Returns false immediately, without
  * touching hardware, when the board has no SD slot at all. */
-bool disk__mount_sd_boot(void) {
-#if CONFIG_BRUCE_SD_ENABLED
-    return disk__sd_mount_default();
-#else
-    return false;
-#endif
-}
+bool disk__mount_sd_boot(void) { return disk__sd_mount_default(); }
 
 bruce_result_t disk__unmount(const char *name_or_mount_point) {
     if (name_or_mount_point == NULL) return BRUCE_ERR_INVALID_ARGUMENT;

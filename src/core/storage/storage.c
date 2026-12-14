@@ -11,12 +11,6 @@
 #include <sys/stat.h>
 
 #include "sdkconfig.h"
-#if CONFIG_BRUCE_SD_NATIVE
-#include "driver/sdmmc_host.h"
-#else
-#include "driver/sdspi_host.h"
-#endif
-#include "esp_private/spi_common_internal.h"
 #include "esp_err.h"
 #include "esp_littlefs.h"
 #include "esp_log.h"
@@ -33,6 +27,7 @@
 #include "core/process/process.h"
 #include "core_sdk/permission.h"
 #include "core_sdk/storage.h"
+#include "hal/hal_sd.h"
 
 #define STORAGE__PATH_MAX 192
 
@@ -43,11 +38,9 @@ static portMUX_TYPE s_storage_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_initialized;
 static bool s_ready;
 static bool s_sd_ready;
-static bool s_sd_bus_owned;
-static int s_sd_host;
 static sdmmc_card_t *s_sd_card;
-/* The pins of the last mount, for remounting after storage__sd_lend(). */
-static storage__sd_config_t s_sd_config;
+/* The slot of the last mount, for remounting after storage__sd_lend(). */
+static const hal_device_t *s_sd_device;
 /* storage__sd_lend() gave the card away: no filesystem, no remount. */
 static bool s_sd_lent;
 static struct {
@@ -554,106 +547,36 @@ bruce_result_t storage__tree_copy_internal(const char *from, const char *to) {
     return result;
 }
 
-#if CONFIG_BRUCE_SD_NATIVE
-static sdmmc_slot_config_t storage__sdmmc_slot(const storage__sd_config_t *config) {
-    sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-    slot.width = 4;
-    slot.clk = config->clk_gpio;
-    slot.cmd = config->cmd_gpio;
-    slot.d0 = config->d0_gpio;
-    slot.d1 = config->d1_gpio;
-    slot.d2 = config->d2_gpio;
-    slot.d3 = config->d3_gpio;
-    slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-    return slot;
-}
-#endif
-
-static sdmmc_host_t storage__sd_host_config(int host_id) {
-#if CONFIG_BRUCE_SD_NATIVE
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-#else
-    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-#if CONFIG_BRUCE_SD_ENABLED
-    host.max_freq_khz = CONFIG_BRUCE_SD_SPI_FREQ_KHZ;
-#endif
-#endif
-    host.slot = host_id;
-    return host;
-}
-
-bool storage__sd_mount(const storage__sd_config_t *config) {
-    if (config == NULL || config->cmd_gpio < 0 || config->d0_gpio < 0 || config->clk_gpio < 0 ||
-        config->d3_gpio < 0)
-        return false;
-#if CONFIG_BRUCE_SD_NATIVE
-    if (config->d1_gpio < 0 || config->d2_gpio < 0) return false;
-#endif
+bool storage__sd_mount(const hal_device_t *device) {
     storage__lock();
     if (s_sd_ready || s_sd_lent) {
         bool ready = s_sd_ready;
         storage__unlock();
         return ready;
     }
-    esp_err_t err;
-#if !CONFIG_BRUCE_SD_NATIVE
-    spi_bus_config_t bus = {
-        .mosi_io_num = config->cmd_gpio,
-        .miso_io_num = config->d0_gpio,
-        .sclk_io_num = config->clk_gpio,
-        .quadwp_io_num = -1,
-        .quadhd_io_num = -1,
-        .max_transfer_sz = 4096,
-    };
-    /* The display or the board's HAL bus may already own the host. */
-    err = spi_bus_get_attr(config->host) != NULL ? ESP_ERR_INVALID_STATE
-                                                : spi_bus_initialize(config->host, &bus, SPI_DMA_CH_AUTO);
-    s_sd_bus_owned = err == ESP_OK;
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGE(TAG, "could not initialize SD SPI bus: %s", esp_err_to_name(err));
-        storage__unlock();
-        return false;
-    }
-#endif
-    sdmmc_host_t host = storage__sd_host_config(config->host);
     bool mount_directory_created = false;
     if (!storage__ensure_mount_directory_locked(STORAGE__SD_MOUNT_PATH, &mount_directory_created)) {
-        if (s_sd_bus_owned) spi_bus_free(config->host);
-        s_sd_bus_owned = false;
         storage__unlock();
         return false;
     }
-    esp_vfs_fat_mount_config_t mount = {
+    const esp_vfs_fat_mount_config_t mount = {
         .format_if_mount_failed = false,
         .max_files = 5,
         .allocation_unit_size = 16 * 1024,
     };
-#if CONFIG_BRUCE_SD_NATIVE
-    const sdmmc_slot_config_t slot = storage__sdmmc_slot(config);
-    err = esp_vfs_fat_sdmmc_mount(STORAGE__SD_MOUNT_PATH, &host, &slot, &mount, &s_sd_card);
-#else
-    sdspi_device_config_t device = SDSPI_DEVICE_CONFIG_DEFAULT();
-    device.gpio_cs = config->d3_gpio;
-    device.host_id = host.slot;
-    err = esp_vfs_fat_sdspi_mount(STORAGE__SD_MOUNT_PATH, &host, &device, &mount, &s_sd_card);
-#endif
-    if (err != ESP_OK) {
-        if (s_sd_bus_owned) spi_bus_free(config->host);
-        s_sd_bus_owned = false;
+    if (hal_sd_mount(device, STORAGE__SD_MOUNT_PATH, &mount, &s_sd_card) != BRUCE_OK) {
         if (mount_directory_created) (void)rmdir(STORAGE__SD_MOUNT_PATH);
-        ESP_LOGW(TAG, "could not mount SD card: %s", esp_err_to_name(err));
         storage__unlock();
         return false;
     }
-    s_sd_host = config->host;
-    s_sd_config = *config;
+    s_sd_device = device;
     s_sd_ready = true;
     ESP_LOGI(
         TAG,
         "mounted SD card at %s (%llu bytes, %s at %d kHz)",
         STORAGE__SD_MOUNT_PATH,
         (unsigned long long)s_sd_card->csd.capacity * s_sd_card->csd.sector_size,
-        (host.flags & SDMMC_HOST_FLAG_SPI) ? "SDSPI" : "SDMMC", s_sd_card->real_freq_khz
+        device->driver->name, s_sd_card->real_freq_khz
     );
     storage__unlock();
     return true;
@@ -673,37 +596,10 @@ bruce_result_t storage__sd_unmount(void) {
         storage__unlock();
         return BRUCE_ERR_IO;
     }
-    if (s_sd_bus_owned) spi_bus_free(s_sd_host);
     s_sd_card = NULL;
     s_sd_ready = false;
-    s_sd_bus_owned = false;
     storage__unlock();
     return BRUCE_OK;
-}
-
-static esp_err_t storage__sd_init_raw(sdmmc_card_t *card) {
-    sdmmc_host_t host = storage__sd_host_config(s_sd_config.host);
-#if CONFIG_BRUCE_SD_NATIVE
-    const sdmmc_slot_config_t slot = storage__sdmmc_slot(&s_sd_config);
-    esp_err_t err = sdmmc_host_init();
-    if (err == ESP_OK) err = sdmmc_host_init_slot(host.slot, &slot);
-    if (err == ESP_OK) {
-        err = sdmmc_card_init(&host, card);
-        if (err != ESP_OK) (void)sdmmc_host_deinit_slot(host.slot);
-    }
-#else
-    sdspi_device_config_t device = SDSPI_DEVICE_CONFIG_DEFAULT();
-    device.gpio_cs = s_sd_config.d3_gpio;
-    device.host_id = s_sd_config.host;
-    sdspi_dev_handle_t handle = -1;
-    esp_err_t err = sdspi_host_init_device(&device, &handle);
-    if (err == ESP_OK) {
-        host.slot = handle;
-        err = sdmmc_card_init(&host, card);
-        if (err != ESP_OK) (void)sdspi_host_remove_device(handle);
-    }
-#endif
-    return err;
 }
 
 bruce_result_t storage__sd_lend(sdmmc_card_t **out_card) {
@@ -718,7 +614,7 @@ bruce_result_t storage__sd_lend(sdmmc_card_t **out_card) {
         storage__unlock();
         return BRUCE_ERR_BUSY;
     }
-    /* Unmounting also drops the card's SPI device or its native SDMMC slot. */
+    /* Unmounting also lets go of the card's SPI device or SDMMC slot. */
     if (esp_vfs_fat_sdcard_unmount(STORAGE__SD_MOUNT_PATH, s_sd_card) != ESP_OK) {
         storage__unlock();
         return BRUCE_ERR_IO;
@@ -726,20 +622,12 @@ bruce_result_t storage__sd_lend(sdmmc_card_t **out_card) {
     s_sd_card = NULL;
     s_sd_ready = false;
     sdmmc_card_t *card = calloc(1, sizeof(*card));
-    esp_err_t err = card != NULL ? storage__sd_init_raw(card) : ESP_ERR_NO_MEM;
-    if (err != ESP_OK) {
+    bruce_result_t result = card != NULL ? hal_sd_card_init(s_sd_device, card) : BRUCE_ERR_NO_MEMORY;
+    if (result != BRUCE_OK) {
         free(card);
-        ESP_LOGW(TAG, "could not lend the SD card: %s", esp_err_to_name(err));
-        bool owned = s_sd_bus_owned;
-        s_sd_bus_owned = false;
         storage__unlock();
-        /* Back to how it was; the bus is still up, so ownership is restored by hand. */
-        if (storage__sd_mount(&s_sd_config) && owned) {
-            storage__lock();
-            s_sd_bus_owned = true;
-            storage__unlock();
-        }
-        return err == ESP_ERR_NO_MEM ? BRUCE_ERR_NO_MEMORY : BRUCE_ERR_IO;
+        (void)storage__sd_mount(s_sd_device); /* Back to how it was. */
+        return result;
     }
     s_sd_card = card;
     s_sd_lent = true;
@@ -755,30 +643,15 @@ bool storage__sd_reclaim(void) {
         storage__unlock();
         return ready;
     }
-#if CONFIG_BRUCE_SD_NATIVE
-    if (sdmmc_host_deinit_slot(s_sd_card->host.slot) != ESP_OK) {
+    if (hal_sd_card_deinit(s_sd_device, s_sd_card) != BRUCE_OK) {
         storage__unlock();
         return false;
     }
-#else
-    (void)sdspi_host_remove_device(s_sd_card->host.slot);
-#endif
     free(s_sd_card);
     s_sd_card = NULL;
     s_sd_lent = false;
-    bool owned = s_sd_bus_owned;
-    s_sd_bus_owned = false;
     storage__unlock();
-    /* An SPI bus stays up across the loan, so the mount won't take ownership. */
-    bool mounted = storage__sd_mount(&s_sd_config);
-    storage__lock();
-    if (mounted) {
-        s_sd_bus_owned = owned;
-    } else if (owned) {
-        spi_bus_free(s_sd_config.host);
-    }
-    storage__unlock();
-    return mounted;
+    return storage__sd_mount(s_sd_device);
 }
 
 bool storage__is_mount_point(const char *path) {

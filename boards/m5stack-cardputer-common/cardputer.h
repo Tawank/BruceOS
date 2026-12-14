@@ -7,6 +7,7 @@
 #include "hal/drivers/battery/adc_battery.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
+#include "hal/drivers/sd/spi.h"
 #include "hal/hal.h"
 #include "hal/hal_spi.h"
 
@@ -26,7 +27,7 @@ PWM_LED_BACKLIGHT(38);
 /* The SD card's own bus. */
 HAL_SPI_MASTER(spi3, .host = SPI3_HOST, .sck = 40, .mosi = 14, .miso = 39, .max_transfer = 4096);
 
-HAL_DEVICE(sd, .bus = &spi3, HAL_PINS({"cs", HAL_SOC_PIN_LOW(12)}));
+HAL_DEVICE(sd, .driver = &sd_spi_driver, .bus = &spi3, HAL_PINS({"cs", HAL_SOC_PIN_LOW(12)}));
 /* A transmitter only. */
 HAL_DEVICE(ir, HAL_PINS({"tx", HAL_SOC_PIN(44)}));
 HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(0)}));

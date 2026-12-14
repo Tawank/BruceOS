@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include "core_sdk/storage.h" // IWYU pragma: export
+#include "hal/hal.h"
 #include "sd_protocol_types.h"
 
 /* All paths are VFS paths: internal files use /..., SD files use /sdcard/....
@@ -16,16 +17,6 @@
 #define STORAGE__SD_MOUNT_PATH "/sdcard"
 /* A USB pendrive in Host mode (core/usb/usb_drive.c). */
 #define STORAGE__USB_MOUNT_PATH "/usb"
-
-typedef struct {
-    int host;
-    int cmd_gpio; /* SPI MOSI */
-    int d0_gpio;  /* SPI MISO */
-    int d1_gpio;
-    int d2_gpio;
-    int clk_gpio;
-    int d3_gpio;  /* SPI CS */
-} storage__sd_config_t;
 
 bool storage__init(void);
 bool storage__mkdir_internal(const char *path);
@@ -43,8 +34,8 @@ bruce_result_t storage__tree_remove_internal(const char *path);
 bool storage__is_sd_path(const char *path);
 bool storage__is_usb_path(const char *path);
 
-/* SD is optional and board-specific. The caller supplies the SPI host and pins. */
-bool storage__sd_mount(const storage__sd_config_t *config);
+/* SD is optional and board-specific: `device` is the board's SD slot. */
+bool storage__sd_mount(const hal_device_t *device);
 bruce_result_t storage__sd_unmount(void);
 bool storage__sd_is_ready(void);
 

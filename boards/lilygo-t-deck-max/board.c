@@ -10,6 +10,7 @@
 #include "hal/drivers/keypad/tca8418.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/drivers/rf/sx1262.h"
+#include "hal/drivers/sd/spi.h"
 #include "hal/drivers/touch/cst3530.h"
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
@@ -33,7 +34,7 @@ HAL_I2C_MASTER(i2c0, .port = 0, .sda = 13, .scl = 14, .pullup = true, .speed_hz 
  * themselves to it. Transfers up to 4096 bytes, as they set it up before. */
 HAL_SPI_MASTER(spi2, .host = SPI2_HOST, .sck = 36, .mosi = 33, .miso = 47, .max_transfer = 4096);
 
-HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(48)}));
+HAL_DEVICE(sd, .driver = &sd_spi_driver, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(48)}));
 
 /* GDEQ031T10 (UC8253), 240x320. BUSY is low while the panel works. */
 static const uc8253_config_t display_config = {.width = 240, .height = 320};

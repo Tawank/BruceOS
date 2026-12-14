@@ -34,8 +34,6 @@ CONFIG_BRUCE_DISPLAY_UI_SCALE=2
 # comes late and the panel flashes (the AMOLED cyan); this keeps it running in IRAM.
 CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
 
-# The SD card on SDMMC slot 0; ESP-Hosted's Wi-Fi uses slot 1.
-CONFIG_BRUCE_SD_NATIVE=y
 CONFIG_BRUCE_GPS_ENABLED=y
 CONFIG_BRUCE_TOUCH_ENABLED=y
 # No Esc or launcher key: swipes in from the sides are Esc, up from the

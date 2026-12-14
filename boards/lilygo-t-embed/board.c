@@ -8,6 +8,7 @@
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/encoder/quadrature.h"
 #include "hal/drivers/led/pwm_led.h"
+#include "hal/drivers/sd/spi.h"
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
 #include "hal/hal_spi.h"
@@ -20,7 +21,7 @@ HAL_HOG(power_hold, true, {"hold", HAL_SOC_PIN(46)});
 /* The SD card's own bus; nothing else is on it on this board. */
 HAL_SPI_MASTER(spi3, .host = SPI3_HOST, .sck = 40, .mosi = 41, .miso = 38, .max_transfer = 4096);
 
-HAL_DEVICE(sd, .bus = &spi3, HAL_PINS({"cs", HAL_SOC_PIN_LOW(39)}));
+HAL_DEVICE(sd, .driver = &sd_spi_driver, .bus = &spi3, HAL_PINS({"cs", HAL_SOC_PIN_LOW(39)}));
 
 /* The display's own bus. A frame goes in one transfer. */
 HAL_SPI_MASTER(
