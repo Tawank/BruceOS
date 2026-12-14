@@ -13,7 +13,7 @@
  */
 typedef enum {
     BRUCE_USB_MODE_CONSOLE = 0, /**< Default: the USB serial console. */
-    BRUCE_USB_MODE_HOST,        /**< Bruce powers the port; a keyboard or mouse plugged in controls Bruce,
+    BRUCE_USB_MODE_HOST,        /**< Bruce powers the port if the board can; a keyboard or mouse plugged in controls Bruce,
                                      a pendrive mounts at /usb, a serial adapter is core_sdk/usb_serial.h's. */
     BRUCE_USB_MODE_DRIVE,       /**< A computer sees the SD card as a USB drive; Bruce can't use the card meanwhile. */
     BRUCE_USB_MODE_MTP,         /**< A computer browses Bruce's files (internal flash and SD card), like a phone's. */
@@ -22,9 +22,10 @@ typedef enum {
 } bruce_usb_mode_t;
 
 /**
- * @brief Whether this board can use `mode`. Host also needs a charger able to
- * power the port or a host port the board powers itself (T-Display-P4); Drive
- * and MTP need PSRAM and the usb_storage library in /lib.
+ * @brief Whether this board can use `mode`. Host works on every target with USB
+ * OTG, but only a board with a charger able to power the port, or a host port
+ * it powers itself (T-Display-P4), feeds the device; elsewhere it needs a
+ * powered hub or its own power. Drive and MTP need PSRAM and the usb_storage library in /lib.
  */
 bool usb__mode_supported(bruce_usb_mode_t mode);
 
@@ -99,7 +100,9 @@ bruce_result_t usb__host_release(uint32_t release_id);
 /* -------------------------------------------------------------------------
  * HID mode: Bruce as the computer's keyboard and mouse.
  * Each call returns BRUCE_ERR_INVALID_STATE outside BRUCE_USB_MODE_HID and
- * BRUCE_ERR_NOT_FOUND while no computer is connected. Keys are HID usages
+ * BRUCE_ERR_NOT_FOUND while no computer is connected. A host that only knows
+ * boot keyboards (a BIOS, another Bruce in Host mode) gets the keyboard
+ * alone: mouse and media keys return BRUCE_ERR_UNSUPPORTED there. Keys are HID usages
  * (USB HID Usage Tables, Keyboard/Keypad page: 0x04 'a' ... 0x28 Enter).
  * ---------------------------------------------------------------------- */
 
@@ -116,6 +119,15 @@ bruce_result_t usb__host_release(uint32_t release_id);
 #define BRUCE_USB_HID_LED_NUM_LOCK 0x01
 #define BRUCE_USB_HID_LED_CAPS_LOCK 0x02
 #define BRUCE_USB_HID_LED_SCROLL_LOCK 0x04
+
+/**
+ * @brief The key that types `c` on a US-layout keyboard, in any USB mode.
+ *
+ * @param out_modifiers Receives BRUCE_USB_HID_MOD_LSHIFT if it needs Shift, else 0.
+ * @param out_key Receives the key's HID usage.
+ * @return false for a character a US keyboard can't type.
+ */
+bool usb__hid_text_key(char c, uint8_t *out_modifiers, uint8_t *out_key);
 
 /** @brief Holds `modifiers` and up to six `keys` (0: none) down until the next report. */
 bruce_result_t usb__hid_keyboard(uint8_t modifiers, const uint8_t keys[6]);

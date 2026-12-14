@@ -71,6 +71,13 @@ static bool serialmon__should_exit(const char *input, size_t size) {
     return input != NULL && memchr(input, SERIALMON__EXIT_BYTE, size) != NULL;
 }
 
+/* With nothing connected to send them to, Ctrl+C, Ctrl+D and Esc quit too. */
+static bool serialmon__should_stop_waiting(const char *input, size_t size) {
+    if (serialmon__should_exit(input, size)) return true;
+    /* An arrow key also starts with Esc, but is longer. */
+    return memchr(input, 0x03, size) != NULL || memchr(input, 0x04, size) != NULL || (size == 1 && input[0] == 0x1b);
+}
+
 /* Waits until an adapter can be opened; false when the user quits first. */
 static bool serialmon__wait_for_adapter(const serialmon__options_t *opts, bruce_result_t *out_result) {
     bool announced = false;
@@ -96,7 +103,7 @@ static bool serialmon__wait_for_adapter(const serialmon__options_t *opts, bruce_
             char input[16];
             size_t size = 0;
             (void)stdio__read(input, sizeof(input), 0, &size);
-            if (serialmon__should_exit(input, size)) {
+            if (serialmon__should_stop_waiting(input, size)) {
                 *out_result = BRUCE_OK;
                 return false;
             }

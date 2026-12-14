@@ -797,6 +797,10 @@ static void terminal__handle_input(terminal__state_t *state, const bruce_input_e
         terminal__write_input(state, "\177", 1);
     } else if (event->code > 0 && event->code <= TERMINAL__ASCII_DELETE) {
         char byte = (char)event->code;
+        /* Keyboards only turn Ctrl+letter into its control code. The rest are
+         * Ctrl+[ \ ] ^ _, e.g. Ctrl+], which quits ssh, nc and serialmon. */
+        bool ctrl = (event->x & (BRUCE_INPUT_MOD_CTRL | BRUCE_INPUT_MOD_CTRL << 4)) != 0;
+        if (ctrl && byte >= '[' && byte <= '_') byte &= 0x1f;
         terminal__write_input(state, &byte, 1);
     }
 }

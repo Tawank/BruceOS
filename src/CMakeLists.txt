@@ -330,6 +330,7 @@ idf_component_register(SRCS
                      "modules/recorder/recorder_app.c"
                      "modules/recorder/recorder_spectrum.c"
                      "modules/recorder/recorder_take.c"
+                     "modules/usb_keyboard/usb_keyboard_app.c"
                      "modules/text/text_app.c"
                      "modules/utils/launcher/launcher_app.c"
                      "modules/utils/man/man_app.c"
@@ -894,6 +895,11 @@ target_include_directories(bruce_sdk_builtin_recorder_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/recorder")
 
+add_library(bruce_sdk_builtin_usb_keyboard_check OBJECT "modules/usb_keyboard/usb_keyboard_app.c")
+target_include_directories(bruce_sdk_builtin_usb_keyboard_check PRIVATE
+                           "${CMAKE_CURRENT_LIST_DIR}"
+                           "${CMAKE_CURRENT_LIST_DIR}/modules/usb_keyboard")
+
 add_library(bruce_sdk_builtin_nmap_check OBJECT "modules/nmap/nmap_app.c")
 target_include_directories(bruce_sdk_builtin_nmap_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
@@ -994,6 +1000,7 @@ set(BRUCE_ARGS_SDK_CHECK_TARGETS
     bruce_sdk_builtin_nmap_check
     bruce_sdk_builtin_player_check
     bruce_sdk_builtin_recorder_check
+    bruce_sdk_builtin_usb_keyboard_check
     bruce_sdk_builtin_ssh_check
     bruce_sdk_builtin_ssh_sftp_check
     bruce_sdk_builtin_system_menu_check

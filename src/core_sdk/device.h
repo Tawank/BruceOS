@@ -73,8 +73,9 @@ typedef enum {
 } bruce_usb_host_state_t;
 
 /**
- * @brief Powers the USB port (from the battery through the charger, or as the
- * board wires its host port) and takes input from a USB device.
+ * @brief Powers the USB port where the board can (from the battery through the
+ * charger, or as it wires its host port) and takes input from a USB device.
+ * Elsewhere the device needs a powered hub or its own power.
  *
  * Supported so far: boot-protocol keyboards and mice, and both at once on one
  * combo receiver (a mouse moves an on-screen
@@ -87,7 +88,7 @@ typedef enum {
  *
  * @return BRUCE_ERR_BUSY while a computer or charger is plugged in (boards
  *         whose charger powers the port);
- *         BRUCE_ERR_UNSUPPORTED on boards that can't power the port.
+ *         BRUCE_ERR_UNSUPPORTED on targets without USB OTG.
  */
 bruce_result_t device__usb_host_start(void);
 

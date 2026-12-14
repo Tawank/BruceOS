@@ -130,6 +130,7 @@ static bool s_kb_fn_held;
 static bool s_kb_shift_held;
 static bool s_kb_ctrl_held;
 static bool s_kb_alt_held;
+static bool s_kb_opt_held;
 
 static bool s_kb_initialized;
 
@@ -344,6 +345,18 @@ static const char *input__kb_label(int x, int y) {
     return s_kb_shift_held ? s_kb_shifted[y][x] : s_kb_normal[y][x];
 }
 
+static void input__kb_emit(bruce_input_action_t action, int32_t code, int32_t value) {
+    int16_t modifiers = (s_kb_ctrl_held ? BRUCE_INPUT_MOD_CTRL : 0) | (s_kb_shift_held ? BRUCE_INPUT_MOD_SHIFT : 0) |
+                        (s_kb_opt_held ? BRUCE_INPUT_MOD_GUI : 0);
+#ifndef INPUT__KB_HAS_SYMBOLS /* There Alt only picks the symbol. */
+    if (s_kb_alt_held) modifiers |= BRUCE_INPUT_MOD_ALT;
+#endif
+    const bruce_input_event_t event = {
+        .type = BRUCE_INPUT_KEY, .action = action, .code = code, .value = value, .x = modifiers,
+    };
+    (void)input__inject(&event);
+}
+
 static bool input__kb_is_modifier(int x, int y) {
     const char *label = s_kb_normal[y][x];
     return strcmp(label, "fn") == 0 || strcmp(label, "shift") == 0 || strcmp(label, "ctrl") == 0 ||
@@ -355,6 +368,7 @@ static void input__kb_update_modifiers(const bool pressed[INPUT__KB_ROWS][INPUT_
     s_kb_shift_held = false;
     s_kb_ctrl_held = false;
     s_kb_alt_held = false;
+    s_kb_opt_held = false;
 
     for (int y = 0; y < INPUT__KB_ROWS; ++y) {
         for (int x = 0; x < INPUT__KB_COLS; ++x) {
@@ -369,6 +383,8 @@ static void input__kb_update_modifiers(const bool pressed[INPUT__KB_ROWS][INPUT_
                 s_kb_ctrl_held = true;
             } else if (strcmp(label, "alt") == 0) {
                 s_kb_alt_held = true;
+            } else if (strcmp(label, "opt") == 0) {
+                s_kb_opt_held = true;
             }
         }
     }
@@ -506,19 +522,19 @@ void input_keyboard__poll(void) {
                         }
                     } else if (s_kb_fn_held) {
                         if (INPUT__KB_IS_ESC(x, y)) {
-                            input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, '`', '`');
+                            input__kb_emit(BRUCE_INPUT_PRESS, '`', '`');
                         } else {
                             int32_t nav = input__kb_decode_fn_nav(x, y);
                             if (nav != 0) {
                                 /* Keep Fn navigation distinguishable from punctuation
                                  * keys that share these legacy input codes. */
-                                input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, nav, -1);
+                                input__kb_emit(BRUCE_INPUT_PRESS, nav, -1);
                             }
                         }
                     } else {
                         int32_t code = input__kb_char_code(input__kb_label(x, y));
                         if (INPUT__KB_IS_ESC(x, y) && code == '`') {
-                            input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_BACK, -1);
+                            input__kb_emit(BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_BACK, -1);
                         } else if (s_kb_ctrl_held && code == ';') {
                             /* ';'/'.' already double as the UP/DOWN nav
                              * codes elsewhere (BRUCE_INPUT_CODE_UP/DOWN are
@@ -531,13 +547,13 @@ void input_keyboard__poll(void) {
                              * key it is, the same way Fn-nav codes are
                              * distinguished from a literal typed character
                              * above despite sharing a numeric value. */
-                            input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_PAGE_UP, -1);
+                            input__kb_emit(BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_PAGE_UP, -1);
                         } else if (s_kb_ctrl_held && code == '.') {
-                            input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_PAGE_DOWN, -1);
+                            input__kb_emit(BRUCE_INPUT_PRESS, BRUCE_INPUT_CODE_PAGE_DOWN, -1);
                         } else {
                             if (s_kb_ctrl_held && code >= 'a' && code <= 'z') code &= 0x1f;
                             if (s_kb_ctrl_held && code >= 'A' && code <= 'Z') code &= 0x1f;
-                            if (code != 0) { input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, code, code); }
+                            if (code != 0) { input__kb_emit(BRUCE_INPUT_PRESS, code, code); }
                         }
                     }
                 }
@@ -554,9 +570,9 @@ void input_keyboard__poll(void) {
                             if (code != 0) {
                                 /* A tapped Esc replays as the semantic Back key, same as an unbound press. */
                                 bool esc = INPUT__KB_IS_ESC(x, y);
-                                input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, esc ? BRUCE_INPUT_CODE_BACK : code,
+                                input__kb_emit(BRUCE_INPUT_PRESS, esc ? BRUCE_INPUT_CODE_BACK : code,
                                             esc ? -1 : code);
-                                input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_RELEASE, code, code);
+                                input__kb_emit(BRUCE_INPUT_RELEASE, code, code);
                             }
                         }
                         s_kb_hold_pending[y][x] = false;
@@ -565,7 +581,7 @@ void input_keyboard__poll(void) {
                         s_kb_hotkey_consumed[y][x] = false;
                     } else {
                         int32_t code = input__kb_char_code(input__kb_label(x, y));
-                        if (code != 0) { input__emit(BRUCE_INPUT_KEY, BRUCE_INPUT_RELEASE, code, code); }
+                        if (code != 0) { input__kb_emit(BRUCE_INPUT_RELEASE, code, code); }
                     }
                 }
             }

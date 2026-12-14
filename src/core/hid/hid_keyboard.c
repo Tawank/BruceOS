@@ -5,8 +5,10 @@
 
 #include "core_sdk/input.h"
 
-static bruce_result_t hid_keyboard__inject(bruce_input_type_t type, bruce_input_action_t action, int32_t code, int32_t value) {
-    bruce_input_event_t event = {.type = type, .action = action, .code = code, .value = value};
+static bruce_result_t hid_keyboard__inject(bruce_input_action_t action, int32_t code, int32_t value, uint8_t modifiers) {
+    bruce_input_event_t event = {
+        .type = BRUCE_INPUT_KEY, .action = action, .code = code, .value = value, .x = modifiers,
+    };
     return input__inject(&event);
 }
 
@@ -108,7 +110,7 @@ bruce_result_t hid_keyboard__report(hid_keyboard_t *keyboard, const uint8_t *dat
         }
         if (!retained && keyboard->codes[old] != 0) {
             bruce_result_t injected =
-                hid_keyboard__inject(BRUCE_INPUT_KEY, BRUCE_INPUT_RELEASE, keyboard->codes[old], 0);
+                hid_keyboard__inject(BRUCE_INPUT_RELEASE, keyboard->codes[old], 0, data[0]);
             if (result == BRUCE_OK && injected != BRUCE_OK) result = injected;
         }
     }
@@ -135,7 +137,7 @@ bruce_result_t hid_keyboard__report(hid_keyboard_t *keyboard, const uint8_t *dat
             if (ctrl && ((code >= 'a' && code <= 'z') || (code >= 'A' && code <= 'Z'))) value = code = code & 0x1f;
             next_codes[current] = code;
             if (code != 0) {
-                bruce_result_t injected = hid_keyboard__inject(BRUCE_INPUT_KEY, BRUCE_INPUT_PRESS, code, value);
+                bruce_result_t injected = hid_keyboard__inject(BRUCE_INPUT_PRESS, code, value, data[0]);
                 if (result == BRUCE_OK && injected != BRUCE_OK) result = injected;
             }
         }

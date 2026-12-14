@@ -2097,6 +2097,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(usb_serial__read),
     ESP_ELFSYM_EXPORT(usb_serial__write),
     ESP_ELFSYM_EXPORT(usb_serial__close),
+    ESP_ELFSYM_EXPORT(usb__hid_text_key),
     ESP_ELFSYM_EXPORT(usb__hid_keyboard),
     ESP_ELFSYM_EXPORT(usb__hid_key_tap),
     ESP_ELFSYM_EXPORT(usb__hid_type),

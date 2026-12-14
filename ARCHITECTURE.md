@@ -1271,10 +1271,13 @@ after TinyUSB is uninstalled.
 ### USB host
 
 `device__usb_host_start()` (`core/usb/usb_host.c`; Config > USB Mode > Host, `config usb host [on|off]`) turns the USB port into a host. Boot-protocol keyboards and mice can use every boot interface on the same device, each with its own interrupt endpoint and key state.
-It refuses with `BRUCE_ERR_BUSY` while a USB device mode holds the port. It needs a charger chip that can power the port (`hal_charger_set_otg()`:
-the SY6970's boost, which the T-Deck MAX enables with its OTG pin pulled high)
+It refuses with `BRUCE_ERR_BUSY` while a USB device mode holds the port. Where a charger chip can power the port (`hal_charger_set_otg()`: the SY6970's
+boost, which the T-Deck MAX enables with its OTG pin pulled high) it does so,
 and refuses with `BRUCE_ERR_BUSY` while a computer or charger is plugged in:
 the SY6970 leaves its boost only above 6 V, so it would push 5 V against them.
+Other boards with USB OTG (the Cardputers) have Host too but put no 5 V on the
+port: the device needs a powered hub or its own power.
+
 - **Session:** a task installs ESP-IDF's USB host library (`espressif/usb`),
   which moves the ESP32-S3's USB pins from the USB serial console to USB OTG,
   claims the keyboard's boot interface, asks for the boot protocol and reads

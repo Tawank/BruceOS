@@ -60,6 +60,7 @@
 #include "modules/ssh/ssh_sftp_app.h"
 #include "modules/system_menu/system_menu_app.h"
 #include "modules/text/text_app.h"
+#include "modules/usb_keyboard/usb_keyboard_app.h"
 #include "modules/utils/launcher/launcher_app.h"
 #include "modules/utils/man/man_app.h"
 #include "modules/utils/notify/notify_app.h"
@@ -103,6 +104,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"tone",                 "Play a square-wave audio tone",                             "System",  bnu_tone_app_main,            0,     false},
     {"ffplay",               "Minimal ffplay stand-in (plays local .wav)",                "System",  ffplay_app_main,              8192,  false},
     {"top",                  "Processes, CPU, RAM usage",                                 "System",  bnu_top_app_main,             0,     false},
+    {"usbkeyboard",          "Type on a computer over USB",                               "System",  usb_keyboard_app_main,        6144,  true },
     {"wev",                  "Print raw input events",                                    "System",  bnu_wev_app_main,             0,     false},
 
     /* Storage - filesystems, partitions, and file management. */

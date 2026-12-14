@@ -33,13 +33,14 @@
   "Files@folder-open": "filemanager",
   "Browser@web": "browser",
   "Terminal@console": "terminal",
-  "Serial Monitor@lan-connect": "serialmon",
   "Clock@clock-outline": "clock",
+  "Task Manager@square-activity": "process list",
   "Others@chart-donut-variant": {
     "Recorder@microphone": "recorder",
-    "USB@usb": "config usb"
+    "USB@usb": "config usb",
+    "USB Keyboard@keyboard": "usbkeyboard",
+    "Serial Monitor@lan-connect": "serialmon"
   },
-  "Task Manager@application-array": "process list",
   "Config@cog": {
     "Display & UI": "config display",
     "Launcher": "launcher config",

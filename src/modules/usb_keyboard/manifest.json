@@ -1,0 +1,20 @@
+{
+  "appName": "USB Keyboard",
+  "entryPoint": "usb_keyboard_app_main",
+  "appIcon": "icon:keyboard",
+  "coreAbiVersion": 4,
+  "permissions": [],
+  "stackSize": 6144,
+  "singleInstance": true,
+  "build": {
+    "sources": [
+      "usb_keyboard_app.c"
+    ],
+    "includeDirs": [
+      "."
+    ],
+    "targets": [
+      "elf"
+    ]
+  }
+}

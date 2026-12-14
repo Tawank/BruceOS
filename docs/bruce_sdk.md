@@ -7936,7 +7936,7 @@ typedef enum {
 bruce_result_t device__usb_host_start(void);
 ```
 
-Powers the USB port (from the battery through the charger, or as the board wires its host port) and takes input from a USB device.
+Powers the USB port where the board can (from the battery through the charger, or as it wires its host port) and takes input from a USB device. Elsewhere the device needs a powered hub or its own power.
 
 Supported so far: boot-protocol keyboards and mice, and both at once on one
 combo receiver (a mouse moves an on-screen
@@ -7949,7 +7949,7 @@ where usb__host_by_default() (core_sdk/usb.h), only on device__usb_host_stop().
 
 @return BRUCE_ERR_BUSY while a computer or charger is plugged in (boards
         whose charger powers the port);
-        BRUCE_ERR_UNSUPPORTED on boards that can't power the port.
+        BRUCE_ERR_UNSUPPORTED on targets without USB OTG.
 
 ### Returns
 
@@ -14034,6 +14034,10 @@ Closes a GIF object opened by image__gif_open().
 | `BRUCE_INPUT_CODE_GAMEPAD_AXIS_RY` | `0x303` |
 | `BRUCE_INPUT_CODE_TOUCH` | `0x400` |
 | `BRUCE_INPUT_CODE_MOUSE` | `0x401` |
+| `BRUCE_INPUT_MOD_CTRL` | `0x01` |
+| `BRUCE_INPUT_MOD_SHIFT` | `0x02` |
+| `BRUCE_INPUT_MOD_ALT` | `0x04` |
+| `BRUCE_INPUT_MOD_GUI` | `0x08` |
 
 ---
 
@@ -21253,7 +21257,7 @@ the default takes the port away from the USB serial console.
 ```c
 typedef enum {
     BRUCE_USB_MODE_CONSOLE = 0, /**< Default: the USB serial console. */
-    BRUCE_USB_MODE_HOST,        /**< Bruce powers the port; a keyboard or mouse plugged in controls Bruce,
+    BRUCE_USB_MODE_HOST,        /**< Bruce powers the port if the board can; a keyboard or mouse plugged in controls Bruce,
                                      a pendrive mounts at /usb, a serial adapter is core_sdk/usb_serial.h's. */
     BRUCE_USB_MODE_DRIVE,       /**< A computer sees the SD card as a USB drive; Bruce can't use the card meanwhile. */
     BRUCE_USB_MODE_MTP,         /**< A computer browses Bruce's files (internal flash and SD card), like a phone's. */
@@ -21276,7 +21280,7 @@ the default takes the port away from the USB serial console.
 bool usb__mode_supported(bruce_usb_mode_t mode);
 ```
 
-Whether this board can use `mode`. Host also needs a charger able to power the port or a host port the board powers itself (T-Display-P4); Drive and MTP need PSRAM and the usb_storage library in /lib.
+Whether this board can use `mode`. Host works on every target with USB OTG, but only a board with a charger able to power the port, or a host port it powers itself (T-Display-P4), feeds the device; elsewhere it needs a powered hub or its own power. Drive and MTP need PSRAM and the usb_storage library in /lib.
 
 ### Parameters
 
@@ -21495,6 +21499,31 @@ The USB device remains enumerated until physically unplugged.
 ### Returns
 
 `bruce_result_t`
+
+
+---
+
+## usb__hid_text_key()
+
+```c
+bool usb__hid_text_key(char c, uint8_t *out_modifiers, uint8_t *out_key);
+```
+
+The key that types `c` on a US-layout keyboard, in any USB mode.
+
+@return false for a character a US keyboard can't type.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `c` | `char` |  |
+| `out_modifiers` | `uint8_t *` | Receives BRUCE_USB_HID_MOD_LSHIFT if it needs Shift, else 0. |
+| `out_key` | `uint8_t *` | Receives the key's HID usage. |
+
+### Returns
+
+`bool`
 
 
 ---

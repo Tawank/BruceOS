@@ -159,10 +159,11 @@ static usb_host__power_t usb_host__power_source(void) {
     };
 }
 
-bool usb_host__supported(void) {
-    usb_host__power_t power = usb_host__power_source();
-    return power.charger != NULL || power.port != NULL;
-}
+/* Boards that can't power the port have Host too: a powered hub or a device
+ * with its own battery doesn't need them to. */
+static bool usb_host__powers_port(const usb_host__power_t *power) { return power->charger != NULL || power->port != NULL; }
+
+bool usb_host__supported(void) { return true; }
 
 /* A port the board powers itself, on a PHY of its own (the P4's high-speed
  * one; the console is elsewhere): nothing to save by stopping, so Host waits
@@ -181,6 +182,7 @@ bool usb_host__stays_on(void) {
  * notice them. OTG is the chip's own 5 V already on the port. A board's
  * port is powered however the board wires it. */
 static bruce_result_t usb_host__power_on(const usb_host__power_t *power) {
+    if (!usb_host__powers_port(power)) return BRUCE_OK;
     if (power->charger == NULL) return hal_device_power(power->port, true);
     bruce_device_power_t input;
     bruce_result_t result = hal_charger_read(power->charger, false, &input);
@@ -190,6 +192,7 @@ static bruce_result_t usb_host__power_on(const usb_host__power_t *power) {
 }
 
 static void usb_host__power_off(const usb_host__power_t *power) {
+    if (!usb_host__powers_port(power)) return;
     if (power->charger != NULL) {
         (void)hal_charger_set_otg(power->charger, false);
     } else {
@@ -720,7 +723,10 @@ bruce_result_t device__usb_host_start(void) {
         return BRUCE_ERR_NO_MEMORY;
     }
     /* Where Host is on for good (the P4) there's nothing to tell at boot. */
-    if (!s_stays_on) usb_host__notify("USB host on", "Plug a device in within 15 s");
+    if (!s_stays_on) {
+        usb_host__notify("USB host on", usb_host__powers_port(power) ? "Plug a device in within 15 s"
+                                                                     : "No 5 V here: use a powered hub or device");
+    }
     return BRUCE_OK;
 }
 

@@ -261,10 +261,13 @@ static const uint8_t s_hid_report[] = {
     TUD_HID_REPORT_DESC_MOUSE(HID_REPORT_ID(USB_DEVICE__HID_REPORT_MOUSE)),
     TUD_HID_REPORT_DESC_CONSUMER(HID_REPORT_ID(USB_DEVICE__HID_REPORT_CONSUMER)),
 };
+/* A boot keyboard, so that hosts which only know those (a BIOS, a KVM switch,
+ * Bruce's own Host mode) can use it too. They ask for the boot protocol;
+ * computers stay with the report protocol and the descriptor above. */
 static const uint8_t s_hid_config[] = {
     TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
-    TUD_HID_DESCRIPTOR(0, USB_DEVICE__STR_INTERFACE, HID_ITF_PROTOCOL_NONE, sizeof(s_hid_report), USB_DEVICE__EP_IN,
-                       16, 1),
+    TUD_HID_DESCRIPTOR(0, USB_DEVICE__STR_INTERFACE, HID_ITF_PROTOCOL_KEYBOARD, sizeof(s_hid_report),
+                       USB_DEVICE__EP_IN, 16, 1),
 };
 static StaticSemaphore_t s_hid_lock_storage;
 static SemaphoreHandle_t s_hid_lock;
@@ -321,11 +324,15 @@ static bruce_result_t usb_device__hid_send(uint8_t report_id, const void *report
             vTaskDelay(1);
             waited += portTICK_PERIOD_MS;
         }
+        /* Boot reports are the keyboard's 8 bytes alone, without an ID. */
+        bool boot = tud_hid_get_protocol() == HID_PROTOCOL_BOOT;
         if (!tud_mounted()) {
             result = BRUCE_ERR_NOT_FOUND;
         } else if (!tud_hid_ready()) {
             result = BRUCE_ERR_TIMEOUT;
-        } else if (!tud_hid_report(report_id, report, length)) {
+        } else if (boot && report_id != USB_DEVICE__HID_REPORT_KEYBOARD) {
+            result = BRUCE_ERR_UNSUPPORTED;
+        } else if (!tud_hid_report(boot ? 0 : report_id, report, length)) {
             result = BRUCE_ERR_IO;
         }
     }

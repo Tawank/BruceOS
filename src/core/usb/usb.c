@@ -3,6 +3,7 @@
 #include "sdkconfig.h"
 
 #include "core/config/config.h"
+#include "core/hid/hid_text.h"
 #include "core_sdk/device.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -106,6 +107,13 @@ bruce_result_t usb__set_boot_mode(bruce_usb_mode_t mode) {
     if ((int)mode < 0 || mode >= BRUCE_USB_MODE_COUNT) return BRUCE_ERR_INVALID_ARGUMENT;
     if (mode == BRUCE_USB_MODE_HOST) mode = BRUCE_USB_MODE_CONSOLE;
     return config__set_usb_boot_mode((int)mode);
+}
+
+bool usb__hid_text_key(char c, uint8_t *out_modifiers, uint8_t *out_key) {
+    bool shift = false;
+    if (!hid_text__key(c, out_key, &shift)) return false;
+    if (out_modifiers != NULL) *out_modifiers = shift ? BRUCE_USB_HID_MOD_LSHIFT : 0;
+    return true;
 }
 
 bool usb__connected(void) {

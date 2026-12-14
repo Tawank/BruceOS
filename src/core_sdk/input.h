@@ -72,13 +72,22 @@ typedef enum {
 #define BRUCE_INPUT_CODE_TOUCH 0x400
 #define BRUCE_INPUT_CODE_MOUSE 0x401
 
+/* Modifiers held during a BRUCE_INPUT_KEY event, with the bits a USB keyboard
+ * report uses: these are the left keys, and the right ones are << 4. `code`
+ * already has Shift and Ctrl applied. A modifier on its own sends no event. */
+#define BRUCE_INPUT_MOD_CTRL 0x01
+#define BRUCE_INPUT_MOD_SHIFT 0x02
+#define BRUCE_INPUT_MOD_ALT 0x04
+#define BRUCE_INPUT_MOD_GUI 0x08
+
 /*
  * BRUCE_INPUT_TOUCH events have `code` BRUCE_INPUT_CODE_TOUCH, which no key
  * uses, so apps that only compare codes never mistake a touch for a key. The
  * point is in `x`/`y` (panel pixel space, after any swap/mirror configured
  * for the board - see BRUCE_TOUCH_SWAP_XY/MIRROR_X/MIRROR_Y in Kconfig);
  * other event types leave them 0, but BRUCE_INPUT_MOUSE, where they are the
- * movement. BRUCE_INPUT_PRESS/RELEASE mark the start/end of a touch;
+ * movement, and BRUCE_INPUT_KEY, where `x` is the modifiers held
+ * (BRUCE_INPUT_MOD_*). BRUCE_INPUT_PRESS/RELEASE mark the start/end of a touch;
  * BRUCE_INPUT_CHANGE is emitted while it moves (a drag).
  */
 typedef struct {
