@@ -25,10 +25,11 @@ typedef struct {
 /**
  * @brief Probes for a connected nRF24 radio.
  *
- * The radio attaches to the shared external SPI3_HOST bus and does not use
- * display-owned SPI2_HOST.
+ * Wired as board.c's "nrf24" device, on an SPI bus it may share with the SD
+ * card or the display.
  *
  * @param out_connected Receives whether a radio was detected.
+ * @return BRUCE_ERR_UNSUPPORTED on boards without one wired.
  * @permission rf
  */
 bruce_result_t nrf24__probe(bool *out_connected);

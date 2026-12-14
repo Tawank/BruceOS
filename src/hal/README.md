@@ -4,9 +4,9 @@ Bruce's hardware layer: a tree of devices described by the board and bound
 to drivers, after Linux's device model (buses, drivers, GPIO descriptors,
 regulators, deferred probe) and Zephyr's static device definitions.
 
-Only some hardware has moved here so far. Most is still set up from Kconfig
-(`src/Kconfig.projbuild`) by the code in `src/core`; it moves over one
-device class at a time.
+All of a board's wiring is here. Kconfig (`src/Kconfig.projbuild`) keeps
+only what must be known at build time: code a board has no use for and
+sizes, such as the screen's.
 
 ## Pieces
 
@@ -14,13 +14,15 @@ device class at a time.
   driver, parent bus and address, pins by role, power rails, driver
   settings) plus a small state record (`hal_device_state_t`). A device with
   no driver is just a named set of pins and rails for code in `src/core`
-  that still drives the chip itself (`gps`, `modem` on the T-Deck MAX).
+  that drives the hardware itself: `sd`, `ir`, `nrf24`, `buttons`, `gps`,
+  `modem`.
 - **Driver** (`hal_driver_t`): a name, a class, `probe`, optional
   `suspend`/`resume`, and the class's operations (`api`). It never knows the
   board: everything it needs comes from its device.
 - **Classes**: `HAL_CLASS_I2C` (`hal_i2c.h`), `HAL_CLASS_SPI` (`hal_spi.h`),
   `HAL_CLASS_BATTERY` (`hal_battery.h`), `HAL_CLASS_TOUCH` (`hal_touch.h`),
-  `HAL_CLASS_KEYPAD` (`hal_keypad.h`), `HAL_CLASS_IMU` (`hal_imu.h`),
+  `HAL_CLASS_KEYPAD` (`hal_keypad.h`), `HAL_CLASS_ENCODER`
+  (`hal_encoder.h`), `HAL_CLASS_IMU` (`hal_imu.h`),
   `HAL_CLASS_HAPTIC` (`hal_haptic.h`), `HAL_CLASS_CHARGER` (`hal_charger.h`),
   `HAL_CLASS_GPIO` (`hal_gpio.h`), `HAL_CLASS_RF` (`hal_rf.h`),
   `HAL_CLASS_DISPLAY` (`hal_display.h`), `HAL_CLASS_RAIL` (`hal_rail.h`),
@@ -64,8 +66,7 @@ its `sdkconfig.defaults`, so any build directory gets it (`build/` after
 `tools/board.py --set-default`, as well as `build-board/<id>`).
 
 ```c
-static const hal_i2c_master_config_t i2c0_config = {.port = 0, .sda = 13, .scl = 14, .pullup = true};
-HAL_DEVICE(i2c0, .driver = &hal_i2c_master_driver, .config = &i2c0_config);
+HAL_I2C_MASTER(i2c0, .port = 0, .sda = 13, .scl = 14, .pullup = true, .speed_hz = 400000);
 HAL_DEVICE(xl9555, .driver = &xl9555_driver, .bus = &i2c0, .address = 0x20, .config = &xl9555_config);
 HAL_RAIL(gps_power, .enable = HAL_PIN(xl9555, 2));
 HAL_DEVICE(gps, HAL_RAILS(&gps_power));
@@ -77,22 +78,41 @@ Device names are how code finds them, so they name the role (`gps`,
 `modem`), not the chip. Moving a pin to another controller, or a supply to
 another rail, changes only the board file.
 
+Only what is built into the board is listed. A module the user wires to a
+header or Grove port isn't: those pins are theirs to use.
+
+What most boards have alike comes from macros: `HAL_I2C_MASTER()`,
+`HAL_SPI_MASTER()`, `HAL_RAIL()`, `HAL_HOG()`, `PWM_LED_BACKLIGHT()`, and the
+`LCD_GAP_*` tables. Boards that are versions of one another share a header in
+a `boards/<name>-common` directory (the Cardputers, the T-Display-P4s). They
+can share an `sdkconfig.defaults` there too: a board's `common` file names
+the directory, whose defaults are then loaded before its own.
+
+A board's `sdkconfig.defaults` sets the chip (`CONFIG_IDF_TARGET`),
+`CONFIG_BRUCE_BOARD_ID`, memory and flash, and the options of
+`src/Kconfig.projbuild` that differ from their defaults. Its first line is
+the summary `tools/board.py --list` prints.
+
 ## Buses
 
 `hal_i2c_master_driver` and `hal_spi_master_driver` set up one of the
 ESP32's controllers from the board's pins. A chip's driver gets its handle
 with `hal_i2c_open()` or `hal_spi_open()` and never names a port, host or
-bus pin. Code in `src/core` that still sets up its own chips uses the same
-buses: with `CONFIG_BRUCE_BOARD_I2C_HAL`, `board_i2c__acquire()`,
-`board_i2c__pins()` and `board_i2c__speed_hz()` give the first HAL I2C bus
-and its `hal_i2c_master_config_t` instead of the Kconfig pins. With
-`CONFIG_BRUCE_SD_HAL`, the SD card takes its chip select from board.c's
-driverless `sd` device and the host and bus pins from its bus
-(`hal_spi_bus_config()`); it finds the SPI host already set up and only
-adds its chip to it. A display on the same bus shares it the same way.
+bus pin. Code in `src/core` that sets up its own chips uses the same buses:
+the SD card and the NRF24 take their chip select from the driverless `sd` and
+`nrf24` devices and the host and bus pins from their bus
+(`hal_spi_bus_config()`); they find the SPI host already set up and only add
+their chip to it. A display on the same bus shares it the same way. An
+app's I2C or SPI device on a board bus's pins shares that bus as well.
+
 With `CONFIG_BRUCE_SD_NATIVE`, both T-Display P4 variants use the six pins
 of board.c's `sd` device on SDMMC slot 0. Mount, unmount and USB Drive
 operate on that slot, while the Wi-Fi coprocessor uses slot 1.
+
+A device on a UART (`gps`, `modem`) has its port and baud rates in a
+`hal_uart_config_t` (`hal_uart.h`) and pins `rx` and `tx`, named from the
+ESP's side; `hal_uart_open()` opens it. The modem's `ri` and `dtr` pins are
+optional.
 
 ## Audio
 
@@ -150,11 +170,13 @@ and hold it.
 
 ## Battery
 
-A battery-class driver (`drivers/battery/`, e.g. `bq27220.c`) reads charge
-and whether external power is in. A board that sets
-`CONFIG_BRUCE_BATTERY_BACKEND_HAL` gets its level from the first battery
-device in `board.c`: the `device_bus` process polls it with
-`hal_battery_read()` as it does the Kconfig backends.
+A battery-class driver (`drivers/battery/`) reads charge and whether
+external power is in: `bq27220.c` a fuel gauge, `axp_battery.c` the AXP2101
+and AXP192 PMICs, `adc_battery.c` a cell behind a 1:2 divider on an ADC pin
+(`sense`). The board's level is its first battery device's. The `device_bus`
+process polls it with `hal_battery_read()`, except a driver marked
+`on_demand` (the ADC), which `device__get_battery()` reads itself. Without a
+battery device the level is `BRUCE_ERR_UNSUPPORTED`.
 
 A charger-class driver (`drivers/charger/`, e.g. `sy6970.c`) reports what
 is plugged into the USB port, whether the input is usable, the charge state
@@ -177,11 +199,18 @@ A touch driver (`drivers/touch/`, e.g. `cst3530.c`) reports a point in
 screen pixels, turned by its board-given `hal_touch_orientation_t`, and
 any touch key held. A keypad driver (`drivers/keypad/`, e.g. `tca8418.c`)
 hands out matrix key changes one at a time; what a key means stays with
-the keyboard layout in `src/modules/input`. `CONFIG_BRUCE_TOUCH_HAL` and
-`CONFIG_BRUCE_KEYBOARD_TCA8418_HAL` make the `device_bus` and input
-processes use the board's first touch and keypad devices.
+the keyboard layout in `src/modules/input`, picked in Kconfig
+(`BRUCE_KEYBOARD_LAYOUT_*`). `matrix.c` scans the Cardputer's matrix itself
+and numbers the keys as the ADV's TCA8418 does, so both share a layout. An
+encoder driver (`drivers/encoder/quadrature.c`) counts detents, each a PREV
+or NEXT press; with one, the input process polls every 5 ms. The
+`device_bus` and input processes use the board's first device of each class.
 
-Both drivers pulse their `reset` pin at probe and set the chip up on the
+Buttons are the pins of the driverless `buttons` device, by role: `select`,
+`a`, `b`, `c`, `d` and `esc` (Esc/Back). `select` also wakes the device from
+sleep.
+
+`cst3530.c` and `tca8418.c` pulse their `reset` pin at probe and set the chip up on the
 first read, so boot doesn't wait for the chips to start. `gt9895.c`
 finds its report address in the firmware's runtime info then, and reads
 reports as events, as Linux's goodix_berlin does: a finger stays down until

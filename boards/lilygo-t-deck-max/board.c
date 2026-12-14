@@ -1,5 +1,4 @@
-/* LilyGO T-Deck MAX: what the HAL drives so far. Wiring from LilyGO's
- * TDeckMaxBoard.h; more devices move here as their drivers join the HAL. */
+/* LilyGO T-Deck MAX. Wiring from LilyGO's TDeckMaxBoard.h. */
 
 #include "hal/drivers/audio/i2s.h"
 #include "hal/drivers/battery/bq27220.h"
@@ -17,32 +16,23 @@
 #include "hal/hal_i2c.h"
 #include "hal/hal_rail.h"
 #include "hal/hal_spi.h"
+#include "hal/hal_uart.h"
 
 /* Off the shared SPI bus from boot, as LilyGO's firmware does, until
  * their drivers take over: LoRa, SD card and e-paper. */
-static const hal_hog_config_t spi2_quiet_config = {.active = false};
-HAL_DEVICE(
-    spi2_quiet, .driver = &hal_hog_driver, .config = &spi2_quiet_config,
-    HAL_PINS(
-        {"lora-cs", HAL_SOC_PIN_LOW(3)}, {"lora-reset", HAL_SOC_PIN_LOW(4)}, {"sd-cs", HAL_SOC_PIN_LOW(48)},
-        {"display-cs", HAL_SOC_PIN_LOW(34)}
-    )
+HAL_HOG(
+    spi2_quiet, false,
+    {"lora-cs", HAL_SOC_PIN_LOW(3)}, {"lora-reset", HAL_SOC_PIN_LOW(4)}, {"sd-cs", HAL_SOC_PIN_LOW(48)},
+    {"display-cs", HAL_SOC_PIN_LOW(34)}
 );
 
 /* Keyboard, touch, XL9555, ES8311, BQ27220, SY6970. */
-static const hal_i2c_master_config_t i2c0_config = {
-    .port = 0, .sda = 13, .scl = 14, .pullup = true, .speed_hz = 400000
-};
-HAL_DEVICE(i2c0, .driver = &hal_i2c_master_driver, .config = &i2c0_config);
+HAL_I2C_MASTER(i2c0, .port = 0, .sda = 13, .scl = 14, .pullup = true, .speed_hz = 400000);
 
 /* SD card (CS 48), e-paper (CS 34) and LoRa (CS 3); their drivers add
  * themselves to it. Transfers up to 4096 bytes, as they set it up before. */
-static const hal_spi_master_config_t spi2_config = {
-    .host = SPI2_HOST, .sck = 36, .mosi = 33, .miso = 47, .max_transfer = 4096
-};
-HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
+HAL_SPI_MASTER(spi2, .host = SPI2_HOST, .sck = 36, .mosi = 33, .miso = 47, .max_transfer = 4096);
 
-/* No driver yet: core/storage sets it up on spi2. */
 HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(48)}));
 
 /* GDEQ031T10 (UC8253), 240x320. BUSY is low while the panel works. */
@@ -57,17 +47,7 @@ HAL_DEVICE(
 
 /* The front light. LilyGO runs it at 50/255: full power can brown out the
  * board, so 255 is 64 here. */
-static const pwm_led_config_t backlight_config = {
-    .timer = LEDC_TIMER_0,
-    .channel = LEDC_CHANNEL_7,
-    .freq_hz = 256,
-    .resolution_bits = 13,
-    .max = 64,
-    .fade = true
-};
-HAL_DEVICE(
-    backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(41)})
-);
+PWM_LED_BACKLIGHT(41, .max = 64);
 
 /* Outputs at boot: 4 internal LoRa antenna, 6 speaker amplifier on,
  * 7 touch and 9 keyboard out of reset, whichever code then drives them. */
@@ -128,14 +108,21 @@ HAL_DEVICE(
     HAL_RAILS(&lora_power)
 );
 
-/* No drivers yet: core/gps and core/cellular drive them through these. */
-HAL_DEVICE(gps, HAL_RAILS(&gps_power));
+/* u-blox MIA-M10Q. */
+static const hal_uart_config_t gps_config = {.port = UART_NUM_1, .baud = 38400};
 HAL_DEVICE(
-    modem,
+    gps, .config = &gps_config, HAL_PINS({"rx", HAL_SOC_PIN(2)}, {"tx", HAL_SOC_PIN(16)}), HAL_RAILS(&gps_power)
+);
+
+/* A7682E. Mobile data needs more than 115200's ~11 KB/s (AT+IPR, up to 3686400). */
+static const hal_uart_config_t modem_config = {.port = UART_NUM_2, .baud = 115200, .fast_baud = 921600};
+HAL_DEVICE(
+    modem, .config = &modem_config,
     HAL_PINS(
-        {"pwrkey", HAL_PIN(xl9555, 8)}, /* High presses the A7682E's power key. */
-        {"audio-select", HAL_PIN(xl9555, 10)}
-    ), /* High: speaker and mic to the modem. */
+        {"rx", HAL_SOC_PIN(11)}, {"tx", HAL_SOC_PIN(10)}, {"ri", HAL_SOC_PIN_LOW(7)}, {"dtr", HAL_SOC_PIN(8)},
+        {"pwrkey", HAL_PIN(xl9555, 8)},       /* High presses the power key. */
+        {"audio-select", HAL_PIN(xl9555, 10)} /* High: speaker and mic to the modem. */
+    ),
     HAL_RAILS(&modem_power)
 );
 
@@ -146,8 +133,11 @@ HAL_DEVICE(
              {"data_in", HAL_SOC_PIN(17)}, {"mclk", HAL_SOC_PIN(38)})
 );
 
+/* BOOT. */
+HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(0)}));
+
 HAL_BOARD(
     "LilyGO T-Deck MAX", &spi2_quiet, &i2c0, &spi2, &sd, &display, &backlight, &xl9555, &battery, &charger,
     &touch, &keyboard, &keyboard_light, &modem_power, &gps_power, &imu_power, &imu, &motor_power, &motor,
-    &lora_power, &lora, &gps, &modem, &speaker
+    &lora_power, &lora, &gps, &modem, &speaker, &buttons
 );

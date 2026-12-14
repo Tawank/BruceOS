@@ -80,4 +80,4 @@ When asked to make a new function or module **behave like** a legacy one:
 
 - Activate ESP-IDF with `source ~/esp/idf/export.sh` or `source ~/.espressif/tools/activate_idf_v6.1.sh`.
 - `idf.py build` from the repo root (use tail to truncate the output never use it without it). Builds the default board (M5 Cardputer).
-- For a specific board, use `python tools/board.py <board> build` (see `tools/board.py --list`); board configs live under `boards/<board>/`, output goes to `build-board/<board>/`.
+- For a specific board, use `python tools/board.py <board> build` (see `tools/board.py --list`); board configs live under `boards/<board>/` (`board.c` is the wiring, `sdkconfig.defaults` only build-time options), output goes to `build-board/<board>/`.

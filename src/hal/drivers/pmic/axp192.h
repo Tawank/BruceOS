@@ -5,8 +5,8 @@
 /* X-Powers AXP192 PMIC (M5Stack Core2, StickC Plus): its switchable supplies
  * as GPIO-class pins, numbered by their bit in the power output control
  * register, so a rail or hog in board.c switches them like any pin. Only
- * the switches and LDO2/LDO3 voltages: the battery gauge is still Core's
- * (BRUCE_BATTERY_BACKEND_AXP192). */
+ * the switches and LDO2/LDO3 voltages: the battery is a device of its own
+ * (drivers/battery/axp_battery.h). */
 #define AXP192_DCDC1 0
 #define AXP192_DCDC3 1
 #define AXP192_LDO2 2

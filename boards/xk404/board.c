@@ -1,4 +1,4 @@
-/* XK404: what the HAL drives so far. More devices move here as their drivers join the HAL. */
+/* XK404. No battery level: its BQ25896 charger has no gauge. */
 
 #include "hal/drivers/audio/pwm_buzzer.h"
 #include "hal/drivers/display/lcd.h"
@@ -7,32 +7,31 @@
 #include "hal/hal_spi.h"
 
 /* The display and the SD card share it. A frame goes in one transfer. */
-static const hal_spi_master_config_t spi2_config = {
-    .host = SPI2_HOST, .sck = 17, .mosi = 18, .miso = 8, .max_transfer = 240 * 280 * 2 + 8
-};
-HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
+HAL_SPI_MASTER(
+    spi2, .host = SPI2_HOST, .sck = 17, .mosi = 18, .miso = 8, .max_transfer = LCD_FRAME_TRANSFER(240, 280)
+);
 
-/* No driver yet: core/storage sets it up on spi2. */
 HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(3)}));
 
 /* ST7789, 240x280. */
-static const lcd_config_t display_config = {
-    .pclk_hz = 40000000,
-    .gap = {{0, 0}, {0, 0}, {0, 0}, {0, 0}},
-};
+static const lcd_config_t display_config = {.pclk_hz = 40000000};
 HAL_DEVICE(
     display, .driver = &st7789_driver, .bus = &spi2, .config = &display_config,
     HAL_PINS({"cs", HAL_SOC_PIN_LOW(7)}, {"dc", HAL_SOC_PIN(15)}, {"reset", HAL_SOC_PIN_LOW(16)})
 );
 
-/* PWM-dimmed backlight. */
-static const pwm_led_config_t backlight_config = {
-    .timer = LEDC_TIMER_0, .channel = LEDC_CHANNEL_7, .freq_hz = 256, .resolution_bits = 13, .fade = true
-};
-HAL_DEVICE(
-    backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(6)})
-);
+PWM_LED_BACKLIGHT(6);
 
 HAL_DEVICE(speaker, .driver = &pwm_buzzer_driver, HAL_PINS({"output", HAL_SOC_PIN(40)}));
 
-HAL_BOARD("XK404", &spi2, &sd, &display, &backlight, &speaker);
+HAL_DEVICE(ir, HAL_PINS({"tx", HAL_SOC_PIN(2)}, {"rx", HAL_SOC_PIN(1)}));
+
+/* OK, up, down, right, left. */
+HAL_DEVICE(
+    buttons, HAL_PINS(
+                 {"select", HAL_SOC_PIN_LOW(0)}, {"a", HAL_SOC_PIN_LOW(39)}, {"b", HAL_SOC_PIN_LOW(38)},
+                 {"c", HAL_SOC_PIN_LOW(11)}, {"d", HAL_SOC_PIN_LOW(10)}
+             )
+);
+
+HAL_BOARD("XK404", &spi2, &sd, &display, &backlight, &speaker, &ir, &buttons);

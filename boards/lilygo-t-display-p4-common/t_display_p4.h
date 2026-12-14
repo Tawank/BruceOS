@@ -22,6 +22,7 @@
 #include "hal/hal_i2c.h"
 #include "hal/hal_rail.h"
 #include "hal/hal_spi.h"
+#include "hal/hal_uart.h"
 
 /* On-chip LDOs, on from boot as LilyGO's InitPower() has them: VO3 at
  * 2.5 V feeds the MIPI D-PHY, VO4 at 3.3 V the pins the SD card is on. */
@@ -32,22 +33,13 @@ HAL_DEVICE(io_power, .driver = &esp_ldo_driver, .config = &io_power_config);
 
 /* The LoRa radio's chip select off the SPI bus from boot, until its driver
  * takes it. GPIO 24 is also USB Serial/JTAG's D-, unused on this board. */
-static const hal_hog_config_t spi2_quiet_config = {.active = false};
-HAL_DEVICE(
-    spi2_quiet, .driver = &hal_hog_driver, .config = &spi2_quiet_config, HAL_PINS({"lora-cs", HAL_SOC_PIN_LOW(24)})
-);
+HAL_HOG(spi2_quiet, false, {"lora-cs", HAL_SOC_PIN_LOW(24)});
 
 /* XL9535, BQ27220, PCF8563 and the touch controller. */
-static const hal_i2c_master_config_t i2c0_config = {
-    .port = 0, .sda = 7, .scl = 8, .pullup = true, .speed_hz = 400000
-};
-HAL_DEVICE(i2c0, .driver = &hal_i2c_master_driver, .config = &i2c0_config);
+HAL_I2C_MASTER(i2c0, .port = 0, .sda = 7, .scl = 8, .pullup = true, .speed_hz = 400000);
 
 /* ES8311, AW86224, SGM38121, ICM20948 and the camera. */
-static const hal_i2c_master_config_t i2c1_config = {
-    .port = 1, .sda = 20, .scl = 21, .pullup = true, .speed_hz = 400000
-};
-HAL_DEVICE(i2c1, .driver = &hal_i2c_master_driver, .config = &i2c1_config);
+HAL_I2C_MASTER(i2c1, .port = 1, .sda = 20, .scl = 21, .pullup = true, .speed_hz = 400000);
 
 /* XL9535 (the XL9555's registers). Pins 0-7 are its IO0-IO7, 8-15 its
  * IO10-IO17:
@@ -79,10 +71,7 @@ HAL_DEVICE(
 HAL_DEVICE(imu, .driver = &icm20948_driver, .bus = &i2c1, .address = 0x68);
 
 /* LoRa (CS 24) and the keyboard expansion's radios. */
-static const hal_spi_master_config_t spi2_config = {
-    .host = SPI2_HOST, .sck = 2, .mosi = 3, .miso = 4, .max_transfer = 4096
-};
-HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
+HAL_SPI_MASTER(spi2, .host = SPI2_HOST, .sck = 2, .mosi = 3, .miso = 4, .max_transfer = 4096);
 
 /* XL9535 IO15 powers the card, active low. */
 HAL_RAIL(sd_power, .enable = HAL_PIN_LOW(xl9535, 13), .on_delay_ms = 10);
@@ -93,10 +82,7 @@ HAL_DEVICE(sd, HAL_RAILS(&sd_power),
              {"d1", HAL_SOC_PIN(40)}, {"d2", HAL_SOC_PIN(41)}, {"d3", HAL_SOC_PIN(42)}));
 #define T_DISPLAY_P4_SD_DEVICES &sd
 #else
-static const hal_spi_master_config_t spi3_config = {
-    .host = SPI3_HOST, .sck = 43, .mosi = 44, .miso = 39, .max_transfer = 4096
-};
-HAL_DEVICE(spi3, .driver = &hal_spi_master_driver, .config = &spi3_config);
+HAL_SPI_MASTER(spi3, .host = SPI3_HOST, .sck = 43, .mosi = 44, .miso = 39, .max_transfer = 4096);
 
 HAL_DEVICE(sd, .bus = &spi3, HAL_PINS({"cs", HAL_SOC_PIN_LOW(42)}), HAL_RAILS(&sd_power));
 #define T_DISPLAY_P4_SD_DEVICES &spi3, &sd
@@ -118,6 +104,13 @@ HAL_DEVICE(
  * through its enable while Wi-Fi and Bluetooth are off. */
 HAL_DEVICE(coprocessor, .driver = &esp_hosted_driver, HAL_PINS({"enable", HAL_PIN(xl9535, 12)}));
 
+/* Quectel L76K. LilyGO names the pins from the module's side. */
+static const hal_uart_config_t gps_config = {.port = UART_NUM_1, .baud = 9600};
+HAL_DEVICE(gps, .config = &gps_config, HAL_PINS({"rx", HAL_SOC_PIN(22)}, {"tx", HAL_SOC_PIN(23)}));
+
+/* BOOT. */
+HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(35)}));
+
 /* USB Host mode (core/usb/usb_host.c) on the P4's high-speed OTG port (pins
  * DM/DP), wired in parallel to the USB-A and the left USB-C; the right
  * USB-C is a USB-serial chip on UART0. One device at a time, on either.
@@ -131,4 +124,4 @@ HAL_DEVICE(usb_host);
 
 #define T_DISPLAY_P4_DEVICES                                                                      \
     &dphy_power, &io_power, &spi2_quiet, &i2c0, &i2c1, &xl9535, &battery, &speaker, &spi2, &sd_power, T_DISPLAY_P4_SD_DEVICES, &lora, \
-        &coprocessor, &usb_host, &imu
+        &coprocessor, &gps, &buttons, &usb_host, &imu

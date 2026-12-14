@@ -179,9 +179,8 @@ bruce_result_t device__set_keyboard_light(int percent);
  * @brief Shared board I2C sensor topics (touch, battery).
  *
  * On boards with a touchscreen or an I2C fuel-gauge/PMIC battery backend,
- * the device_bus built-in process owns the shared board I2C bus (see
- * core/device/board_i2c.h) and is the only thing that ever talks to those
- * controllers directly; it publishes their readings on these topics (via
+ * the device_bus built-in process is the only thing that ever talks to
+ * those controllers; it publishes their readings on these topics (via
  * core_sdk/pubsub.h) instead. device__get_battery() already reads from the
  * latest reading for you - subscribe to BRUCE_DEVICE_TOPIC_BATTERY
  * yourself only if you need updates as they happen.

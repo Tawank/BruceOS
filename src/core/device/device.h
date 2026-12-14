@@ -47,7 +47,7 @@ bruce_result_t device__wait(device__waiter_t waiter, bool busy, uint32_t busy_ms
 /* Ends a wait early (another process has input for it). */
 void device__wake_waiter(device__waiter_t waiter);
 
-/* The latest battery level from an I2C gauge, set by device_bus; what
+/* The latest battery level from a gauge it polls, set by device_bus; what
  * device__get_battery() returns on those boards. */
 void device__set_battery_internal(int percent, bool charging);
 /* The charger chip's latest reading (device_bus). */

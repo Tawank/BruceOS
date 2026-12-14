@@ -28,9 +28,9 @@
 
 #if CONFIG_BRUCE_CELLULAR_ENABLED
 #include "driver/gpio.h"
-#include "driver/uart.h"
 #include "esp_log.h"
 #include "freertos/stream_buffer.h"
+#include "hal/hal_uart.h"
 
 #include "cmux.h"
 #include "core/network/network.h"
@@ -548,7 +548,9 @@ size_t cellular__sms_ucs2(const char *text, size_t max_chars, char *out, size_t 
 
 #if CONFIG_BRUCE_CELLULAR_ENABLED
 
-#define CELLULAR__PORT ((uart_port_t)CONFIG_BRUCE_CELLULAR_UART_PORT)
+/* board.c's "modem": its UART, set by cellular__open(), pins and supply. */
+static const hal_uart_config_t *s_uart;
+#define CELLULAR__PORT ((uart_port_t)s_uart->port)
 /* An AT+CMGR body is up to about 300 characters of hex. */
 #define CELLULAR__LINE_MAX 400
 #define CELLULAR__POLL_IDLE_MS 20000
@@ -637,9 +639,10 @@ static void cellular__lock(void) {
 
 static void cellular__unlock(void) { xSemaphoreGive(s_lock); }
 
-/* The board's "modem" device: its supply, and pins by role. */
+static const hal_pin_t *cellular__pin(const char *role) { return hal_device_pin(hal_device_find("modem"), role); }
+
 static void cellular__modem_pin(const char *role, bool active) {
-    (void)hal_pin_set(hal_device_pin(hal_device_find("modem"), role), active);
+    (void)hal_pin_set(cellular__pin(role), active);
 }
 
 static void cellular__supply(bool on) { (void)hal_device_power(hal_device_find("modem"), on); }
@@ -754,21 +757,9 @@ static bool cellular__command(const char *command, uint32_t timeout_ms) {
 }
 
 static bool cellular__open(void) {
-    uart_config_t config = {
-        .baud_rate = CONFIG_BRUCE_CELLULAR_BAUD,
-        .data_bits = UART_DATA_8_BITS,
-        .parity = UART_PARITY_DISABLE,
-        .stop_bits = UART_STOP_BITS_1,
-        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
-        .source_clk = UART_SCLK_DEFAULT,
-    };
-    if (uart_driver_install(CELLULAR__PORT, 4096, 0, 0, NULL, 0) != ESP_OK) return false;
-    if (uart_param_config(CELLULAR__PORT, &config) != ESP_OK ||
-        uart_set_pin(CELLULAR__PORT, CONFIG_BRUCE_CELLULAR_TX_GPIO, CONFIG_BRUCE_CELLULAR_RX_GPIO, -1, -1) !=
-            ESP_OK) {
-        uart_driver_delete(CELLULAR__PORT);
-        return false;
-    }
+    const hal_device_t *modem = hal_device_find("modem");
+    if (!hal_uart_open(modem, 4096)) return false;
+    s_uart = modem->config;
     return true;
 }
 
@@ -777,8 +768,9 @@ static bool cellular__open(void) {
 /* DTR high lets the modem sleep (after AT+CSCLK=1); held through the
  * device's light sleep, since pins may change state in it. */
 static void cellular__set_dtr(bool sleep) {
-    if (CONFIG_BRUCE_CELLULAR_DTR_GPIO < 0) return;
-    gpio_num_t pin = (gpio_num_t)CONFIG_BRUCE_CELLULAR_DTR_GPIO;
+    int dtr = hal_pin_soc_gpio(cellular__pin("dtr"));
+    if (dtr < 0) return;
+    gpio_num_t pin = (gpio_num_t)dtr;
     gpio_hold_dis(pin);
     gpio_set_direction(pin, GPIO_MODE_OUTPUT);
     gpio_set_level(pin, sleep ? 1 : 0);
@@ -786,11 +778,11 @@ static void cellular__set_dtr(bool sleep) {
 }
 
 /* Faster rates the A76XX takes with AT+IPR, best first; only those up to
- * BRUCE_CELLULAR_FAST_BAUD and above the start rate are tried. */
+ * the board's fast_baud and above the start rate are tried. */
 static const uint32_t s_fast_rates[] = {921600, 460800, 230400};
 
 static bool cellular__fast_rate_allowed(uint32_t baud) {
-    return baud <= (uint32_t)CONFIG_BRUCE_CELLULAR_FAST_BAUD && baud > (uint32_t)CONFIG_BRUCE_CELLULAR_BAUD;
+    return baud <= s_uart->fast_baud && baud > s_uart->baud;
 }
 
 /* A few tries: the first AT after a rate change can arrive garbled. */
@@ -825,7 +817,7 @@ static bool cellular__switch_rate(uint32_t from, uint32_t to) {
 static void cellular__speed_up(void) {
     for (size_t i = 0; i < sizeof(s_fast_rates) / sizeof(s_fast_rates[0]); ++i) {
         if (!cellular__fast_rate_allowed(s_fast_rates[i])) continue;
-        if (cellular__switch_rate(CONFIG_BRUCE_CELLULAR_BAUD, s_fast_rates[i])) {
+        if (cellular__switch_rate(s_uart->baud, s_fast_rates[i])) {
             ESP_LOGI(TAG, "modem link at %lu baud", (unsigned long)s_fast_rates[i]);
             return;
         }
@@ -837,7 +829,7 @@ static void cellular__speed_up(void) {
  * it back to the start rate so speeding up starts from a known place. */
 static bool cellular__find_modem(void) {
     static const uint8_t close_down[] = {CMUX_FLAG, 0x03, CMUX_UIH, 0x05, 0xC3, 0x01, 0xF2, CMUX_FLAG};
-    uint32_t rates[1 + sizeof(s_fast_rates) / sizeof(s_fast_rates[0])] = {CONFIG_BRUCE_CELLULAR_BAUD};
+    uint32_t rates[1 + sizeof(s_fast_rates) / sizeof(s_fast_rates[0])] = {s_uart->baud};
     size_t rate_count = 1;
     for (size_t i = 0; i < sizeof(s_fast_rates) / sizeof(s_fast_rates[0]); ++i) {
         if (cellular__fast_rate_allowed(s_fast_rates[i])) rates[rate_count++] = s_fast_rates[i];
@@ -851,10 +843,10 @@ static bool cellular__find_modem(void) {
             }
             if (!cellular__answers_at(rates[i])) continue;
             if (i == 0) return true;
-            return cellular__switch_rate(rates[i], CONFIG_BRUCE_CELLULAR_BAUD);
+            return cellular__switch_rate(rates[i], s_uart->baud);
         }
     }
-    uart_set_baudrate(CELLULAR__PORT, CONFIG_BRUCE_CELLULAR_BAUD);
+    uart_set_baudrate(CELLULAR__PORT, s_uart->baud);
     return false;
 }
 
@@ -909,10 +901,10 @@ static void cellular__setup(void) {
     cellular__command("AT+CSDH=1", 1000);
     cellular__command("AT+CNMI=2,1,0,0,0", 1000);
     /* RI pulses low on a call or text, so it can wake the device. */
-    if (CONFIG_BRUCE_CELLULAR_RI_GPIO >= 0) cellular__command("AT+CFGRI=1", 1000);
+    if (cellular__pin("ri") != NULL) cellular__command("AT+CFGRI=1", 1000);
     /* The modem sleeps whenever DTR is high (only while the device is
      * suspended). Not saved by the modem, so set after every start. */
-    if (CONFIG_BRUCE_CELLULAR_DTR_GPIO >= 0) cellular__command("AT+CSCLK=1", 1000);
+    if (cellular__pin("dtr") != NULL) cellular__command("AT+CSCLK=1", 1000);
     cellular__set_volume_level();
     cellular__query_network();
 }
@@ -1168,8 +1160,7 @@ static void cellular__resync(void) {
     }
 }
 
-#if CONFIG_FREERTOS_USE_TICKLESS_IDLE && CONFIG_BRUCE_CELLULAR_RI_GPIO >= 0
-static const hal_pin_t s_ri = {.number = CONFIG_BRUCE_CELLULAR_RI_GPIO, .flags = HAL_PIN_ACTIVE_LOW};
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE
 static bool s_ri_armed;
 static bool s_modem_asleep;
 
@@ -1195,7 +1186,7 @@ static void cellular__modem_wake(void) {
  * An idle data link stays up (no LCP echo); a link being dialled keeps it awake. */
 static void cellular__modem_sleep_step(void) {
     bool dialling = s_data_running && !s_data_connected;
-    bool want = CONFIG_BRUCE_CELLULAR_DTR_GPIO >= 0 && device__pm_asleep() && !dialling && !s_after_sleep &&
+    bool want = cellular__pin("dtr") != NULL && device__pm_asleep() && !dialling && !s_after_sleep &&
                 !cellular__in_call() && uxQueueMessagesWaiting(s_requests) == 0;
     if (want == s_modem_asleep) return;
     if (!want) {
@@ -1213,10 +1204,10 @@ static void cellular__modem_sleep_step(void) {
  * asleep, the UART missed part of it: ask the modem, as after a suspend. */
 static void cellular__ri_check(void) {
     if (!s_ri_armed) {
-        s_ri_armed = hal_pin_irq_enable(&s_ri, true) == BRUCE_OK;
+        s_ri_armed = hal_pin_irq_enable(cellular__pin("ri"), true) == BRUCE_OK;
         return;
     }
-    if (!hal_pin_irq_take(&s_ri)) return;
+    if (!hal_pin_irq_take(cellular__pin("ri"))) return;
     if (s_modem_asleep) {
         cellular__modem_wake();
         return;
@@ -1793,9 +1784,10 @@ static bruce_result_t cellular__request(
 }
 
 int cellular__sleep_prepare(void) {
-    if (CONFIG_BRUCE_CELLULAR_RI_GPIO < 0 || !s_alive) return -1;
+    int ri = hal_pin_soc_gpio(cellular__pin("ri"));
+    if (ri < 0 || !s_alive) return -1;
     gpio_config_t config = {
-        .pin_bit_mask = 1ULL << CONFIG_BRUCE_CELLULAR_RI_GPIO,
+        .pin_bit_mask = 1ULL << ri,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
@@ -1807,7 +1799,7 @@ int cellular__sleep_prepare(void) {
     cellular__unlock();
     /* The modem sleeps too once idle (10-20 s); RI still reports calls and texts. */
     cellular__set_dtr(true);
-    return CONFIG_BRUCE_CELLULAR_RI_GPIO;
+    return ri;
 }
 
 void cellular__sleep_done(bool ring) {

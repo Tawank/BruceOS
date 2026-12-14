@@ -10,3 +10,8 @@ typedef struct {
 } hal_hog_config_t;
 
 extern const hal_driver_t hal_hog_driver;
+
+/* HAL_HOG(id, level, pins...): the pins held active (true) or inactive. */
+#define HAL_HOG(id, level, ...)                                                                   \
+    static const hal_hog_config_t id##__hog = {.active = (level)};                                \
+    HAL_DEVICE(id, .driver = &hal_hog_driver, .config = &id##__hog, HAL_PINS(__VA_ARGS__))

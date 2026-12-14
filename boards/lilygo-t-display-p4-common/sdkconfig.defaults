@@ -1,0 +1,43 @@
+# LilyGO T-Display-P4 V1.0: what both panel versions share. Loaded before the
+# own sdkconfig.defaults of each board whose `common` file names this
+# directory. Settings of every ESP32-P4 board are sdkconfig.defaults.esp32p4.
+CONFIG_IDF_TARGET="esp32p4"
+
+# The V1.0 board's ESP32-P4 is chip revision v1.0. IDF 6.1 builds for v3.x
+# by default, and one image can't run on both: v1.x needs this, as
+# LilyGO's firmware (built on IDF 5.x, which defaulted to v0.1) had.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# A 4 MB app partition: the build is over partitions.csv's 3 MB.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_esp32p4.csv"
+
+# As LilyGO's lilygobox-espidf: 16-line PSRAM at 200 MHz, code run from a
+# PSRAM copy so flash writes don't stall it, and a 256 KB L2 cache with
+# 128-byte lines. With PSRAM, sdkconfig.defaults.psram applies.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_CACHE_L2_CACHE_256KB=y
+CONFIG_CACHE_L2_CACHE_LINE_128B=y
+# Internal DMA memory kept for ESP-Hosted's SDIO buffers (LilyGO's value),
+# and its tasks' stacks in PSRAM.
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=131072
+CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=y
+
+# About 530 px across: text at the size of a 265 px screen.
+CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=0
+CONFIG_BRUCE_DISPLAY_UI_SCALE=2
+# The DSI DMA is restarted from an interrupt after every frame. With the
+# cache off during a flash write it would wait for the write to end, the frame
+# comes late and the panel flashes (the AMOLED cyan); this keeps it running in IRAM.
+CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
+
+# The SD card on SDMMC slot 0; ESP-Hosted's Wi-Fi uses slot 1.
+CONFIG_BRUCE_SD_NATIVE=y
+CONFIG_BRUCE_GPS_ENABLED=y
+CONFIG_BRUCE_TOUCH_ENABLED=y
+# No Esc or launcher key: swipes in from the sides are Esc, up from the
+# bottom the launcher (down from the top is the system menu).
+CONFIG_BRUCE_TOUCH_EDGE_GESTURES=y

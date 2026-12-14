@@ -12,7 +12,7 @@
 #include "sdkconfig.h"
 
 #if CONFIG_BRUCE_GPS_ENABLED
-#include "driver/uart.h"
+#include "hal/hal_uart.h"
 #endif
 
 #define GPS__FIELDS_MAX 20
@@ -150,7 +150,8 @@ bool gps__parse_sentence(const char *line, gps_parser_t *parser, bool *out_posit
 
 #if CONFIG_BRUCE_GPS_ENABLED
 
-#define GPS__PORT ((uart_port_t)CONFIG_BRUCE_GPS_UART_PORT)
+/* board.c's "gps": its UART, pins and supply. */
+static const hal_device_t *gps__device(void) { return hal_device_find("gps"); }
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task;
@@ -162,30 +163,12 @@ static gps_parser_t s_parser;
 
 static uint64_t gps__now(void) { return (uint64_t)(esp_timer_get_time() / 1000); }
 
-/* Through the board's "gps" device; nothing to do on boards that power it always. */
-static void gps__power(bool on) { (void)hal_device_power(hal_device_find("gps"), on); }
+/* Nothing to do on boards that power it always. */
+static void gps__power(bool on) { (void)hal_device_power(gps__device(), on); }
 
 void gps__power_off(void) { gps__power(false); }
 
 bool gps__is_on(void) { return s_on; }
-
-static bool gps__open(void) {
-    uart_config_t config = {
-        .baud_rate = CONFIG_BRUCE_GPS_BAUD,
-        .data_bits = UART_DATA_8_BITS,
-        .parity = UART_PARITY_DISABLE,
-        .stop_bits = UART_STOP_BITS_1,
-        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
-        .source_clk = UART_SCLK_DEFAULT,
-    };
-    if (uart_driver_install(GPS__PORT, 1024, 0, 0, NULL, 0) != ESP_OK) return false;
-    if (uart_param_config(GPS__PORT, &config) != ESP_OK ||
-        uart_set_pin(GPS__PORT, CONFIG_BRUCE_GPS_TX_GPIO, CONFIG_BRUCE_GPS_RX_GPIO, -1, -1) != ESP_OK) {
-        uart_driver_delete(GPS__PORT);
-        return false;
-    }
-    return true;
-}
 
 static void gps__line(const char *line) {
     bool position = false;
@@ -202,9 +185,10 @@ static void gps__line(const char *line) {
 }
 
 /* Reads sentences while someone polls gps__read(); without data it tries the other usual baud rate. */
-static void gps__receive(void) {
-    static const int other = CONFIG_BRUCE_GPS_BAUD == 9600 ? 38400 : 9600;
-    int baud = CONFIG_BRUCE_GPS_BAUD;
+static void gps__receive(const hal_uart_config_t *uart) {
+    const uart_port_t port = (uart_port_t)uart->port;
+    const uint32_t other = uart->baud == 9600 ? 38400 : 9600;
+    uint32_t baud = uart->baud;
     uint64_t baud_at = gps__now();
     char line[GPS__LINE_MAX];
     size_t len = 0;
@@ -218,11 +202,11 @@ static void gps__receive(void) {
         portEXIT_CRITICAL(&s_mux);
         if (idle) return;
         if (now - baud_at > GPS__BAUD_SWITCH_MS && now - data_at > GPS__BAUD_SWITCH_MS) {
-            baud = baud == CONFIG_BRUCE_GPS_BAUD ? other : CONFIG_BRUCE_GPS_BAUD;
-            uart_set_baudrate(GPS__PORT, baud);
+            baud = baud == uart->baud ? other : uart->baud;
+            uart_set_baudrate(port, baud);
             baud_at = now;
         }
-        int count = uart_read_bytes(GPS__PORT, buffer, sizeof(buffer), pdMS_TO_TICKS(100));
+        int count = uart_read_bytes(port, buffer, sizeof(buffer), pdMS_TO_TICKS(100));
         for (int i = 0; i < count; ++i) {
             char c = (char)buffer[i];
             if (c == '$') len = 0;
@@ -242,9 +226,11 @@ static void gps__task(void *context) {
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         gps__power(true);
-        if (gps__open()) {
-            gps__receive();
-            uart_driver_delete(GPS__PORT);
+        const hal_device_t *device = gps__device();
+        if (hal_uart_open(device, 1024)) {
+            const hal_uart_config_t *uart = device->config;
+            gps__receive(uart);
+            uart_driver_delete((uart_port_t)uart->port);
         } else {
             portENTER_CRITICAL(&s_mux);
             s_on = false;

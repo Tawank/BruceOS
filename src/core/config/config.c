@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
+#include "hal/hal.h"
 
 static StaticSemaphore_t s_config_mutex_storage;
 static SemaphoreHandle_t s_config_mutex;
@@ -149,23 +150,18 @@ static void config__set_defaults(config__t *cfg) {
     config__assign(&cfg->hotkeys.items[2].key, "ctrl + space");
     config__assign(&cfg->hotkeys.items[2].action, "launcher");
 
-#if CONFIG_BRUCE_BUTTON_ESC_ENABLED
-    /* The board's Esc key: a tap opens the system menu, a hold is Esc. */
-    config__assign(&cfg->hotkeys.items[3].key, "BACK");
-    config__assign(&cfg->hotkeys.items[3].action, "GUI=1 OVERLAY=1 menu");
-    config__assign(&cfg->hotkeys.items[4].key, "500ms BACK");
-    config__assign(&cfg->hotkeys.items[4].action, "bind BACK");
-    cfg->hotkeys.count = 5;
-#elif CONFIG_BRUCE_BUTTON_SELECT_ENABLED && !CONFIG_BRUCE_BUTTON_A_ENABLED && !CONFIG_BRUCE_BUTTON_B_ENABLED && \
-    !CONFIG_BRUCE_BUTTON_C_ENABLED && !CONFIG_BRUCE_BUTTON_D_ENABLED
-    config__assign(&cfg->hotkeys.items[3].key, "2s SELECT");
+    const hal_device_t *buttons = hal_device_find("buttons");
     config__assign(&cfg->hotkeys.items[3].action, "GUI=1 OVERLAY=1 menu");
     cfg->hotkeys.count = 4;
-#else
-    config__assign(&cfg->hotkeys.items[3].key, "2s BTN_A");
-    config__assign(&cfg->hotkeys.items[3].action, "GUI=1 OVERLAY=1 menu");
-    cfg->hotkeys.count = 4;
-#endif
+    if (hal_device_pin(buttons, "esc") != NULL) {
+        /* The board's Esc key: a tap opens the system menu, a hold is Esc. */
+        config__assign(&cfg->hotkeys.items[3].key, "BACK");
+        config__assign(&cfg->hotkeys.items[4].key, "500ms BACK");
+        config__assign(&cfg->hotkeys.items[4].action, "bind BACK");
+        cfg->hotkeys.count = 5;
+    } else {
+        config__assign(&cfg->hotkeys.items[3].key, hal_device_pin(buttons, "a") != NULL ? "2s BTN_A" : "2s SELECT");
+    }
 
 #if CONFIG_BRUCE_TOUCH_ENABLED
     config__assign(&cfg->hotkeys.items[cfg->hotkeys.count].key, "SWIPE_DOWN");
@@ -253,12 +249,9 @@ static void config__validate(config__t *cfg) {
     if (cfg->ledBrightness > 100) cfg->ledBrightness = 100;
     if (cfg->ledBlinkEnabled > 1) cfg->ledBlinkEnabled = 1;
     if (cfg->ledEffect < 0 || cfg->ledEffect > 9) cfg->ledEffect = 0;
-#if CONFIG_BRUCE_ENCODER_ENABLED
     /* 11 steps the effect by the encoder (core/led). */
-    if (cfg->ledEffectSpeed > 11) cfg->ledEffectSpeed = 11;
-#else
-    if (cfg->ledEffectSpeed > 10) cfg->ledEffectSpeed = 10;
-#endif
+    int max_speed = hal_device_first(HAL_CLASS_ENCODER) != NULL ? 11 : 10;
+    if (cfg->ledEffectSpeed > max_speed) cfg->ledEffectSpeed = max_speed;
     if (cfg->ledEffectSpeed < 0) cfg->ledEffectSpeed = 1;
     if (cfg->ledEffectDirection > 1 || cfg->ledEffectDirection == 0) cfg->ledEffectDirection = 1;
     if (cfg->ledEffectDirection < -1) cfg->ledEffectDirection = -1;

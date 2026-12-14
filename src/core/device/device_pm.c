@@ -39,6 +39,14 @@ void device__wake_waiter(device__waiter_t waiter) {
     if (s_wait[waiter] != NULL) xSemaphoreGive(s_wait[waiter]);
 }
 
+static const hal_pin_t *device__select_pin(void) { return hal_device_pin(hal_device_find("buttons"), "select"); }
+
+bool device__pm_select_pressed(void) {
+    bool pressed = false;
+    (void)hal_pin_get(device__select_pin(), &pressed);
+    return pressed;
+}
+
 #if CONFIG_FREERTOS_USE_TICKLESS_IDLE
 
 static esp_pm_lock_handle_t s_awake;
@@ -50,9 +58,6 @@ static uint64_t s_slept_at;
 static StaticSemaphore_t s_woken_storage;
 static SemaphoreHandle_t s_woken;
 static portMUX_TYPE s_sleep_lock = portMUX_INITIALIZER_UNLOCKED;
-#if CONFIG_BRUCE_BUTTON_SELECT_ENABLED
-static const hal_pin_t s_select = {.number = CONFIG_BRUCE_BUTTON_SELECT_GPIO, .flags = HAL_PIN_ACTIVE_LOW};
-#endif
 
 void device__power_management_init(void) {
     for (int i = 0; i < DEVICE__WAITERS; ++i) s_wait[i] = xSemaphoreCreateBinaryStatic(&s_wait_storage[i]);
@@ -124,39 +129,26 @@ void device__pm_wake(bool by_select) {
     device__keyboard_light_apply(true);
     led__suspend(false);
     event_loop__note_input();
-#if CONFIG_BRUCE_BUTTON_SELECT_ENABLED
     /* The press that woke the device is not input: drop it until the input
      * poller has debounced the release. */
     if (by_select) {
-        while (gpio_get_level((gpio_num_t)CONFIG_BRUCE_BUTTON_SELECT_GPIO) == 0) vTaskDelay(pdMS_TO_TICKS(20));
+        while (device__pm_select_pressed()) vTaskDelay(pdMS_TO_TICKS(20));
         vTaskDelay(pdMS_TO_TICKS(CONFIG_BRUCE_INPUT_DEBOUNCE_MS + 2 * CONFIG_BRUCE_INPUT_POLL_PERIOD_MS + 20));
     }
-#else
-    (void)by_select;
-#endif
     event_loop__set_input_blocked(false);
     ESP_LOGI(TAG, "awake");
     xSemaphoreGive(s_woken);
 }
 
-bool device__pm_select_pressed(void) {
-#if CONFIG_BRUCE_BUTTON_SELECT_ENABLED
-    return gpio_get_level((gpio_num_t)CONFIG_BRUCE_BUTTON_SELECT_GPIO) == 0;
-#else
-    return false;
-#endif
-}
-
 bruce_result_t device__wait(device__waiter_t waiter, bool busy, uint32_t busy_ms) {
-#if CONFIG_BRUCE_BUTTON_SELECT_ENABLED
     static bool s_select_armed;
-    if (waiter == DEVICE__WAITER_INPUT) {
+    const hal_pin_t *select = waiter == DEVICE__WAITER_INPUT ? device__select_pin() : NULL;
+    if (select != NULL) {
         /* After the input process set the pin up as a button. */
-        if (!s_select_armed) s_select_armed = hal_pin_irq_enable(&s_select, true) == BRUCE_OK;
+        if (!s_select_armed) s_select_armed = hal_pin_irq_enable(select, true) == BRUCE_OK;
         /* Re-armed only once released, or a held button would wake this at once, over and over. */
-        if (!device__pm_select_pressed()) (void)hal_pin_irq_take(&s_select);
+        if (!device__pm_select_pressed()) (void)hal_pin_irq_take(select);
     }
-#endif
     TickType_t started = xTaskGetTickCount();
     uint32_t wait_ms = busy ? busy_ms : DEVICE__IDLE_WAIT_MS;
     if (xSemaphoreTake(s_wait[waiter], pdMS_TO_TICKS(wait_ms)) == pdTRUE) {
@@ -182,7 +174,6 @@ void device__pm_next_any_input(bool any_input) { (void)any_input; }
 bool device__pm_input_since_sleep(void) { return false; }
 bruce_result_t device__pm_sleep(void) { return BRUCE_ERR_UNSUPPORTED; }
 void device__pm_wake(bool by_select) { (void)by_select; }
-bool device__pm_select_pressed(void) { return false; }
 
 bruce_result_t device__wait(device__waiter_t waiter, bool busy, uint32_t busy_ms) {
     (void)waiter;

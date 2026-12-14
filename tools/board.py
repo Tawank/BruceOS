@@ -2,9 +2,11 @@
 """Run idf.py against one of the boards/ configurations.
 
 Each board under boards/<id>/ contributes:
-  - sdkconfig.defaults: CONFIG_BRUCE_BOARD_* selection and any other
-    Kconfig overrides that need to differ per board.
-  - target: the IDF_TARGET chip name (e.g. esp32, esp32s3), one line.
+  - board.c: its hardware, as HAL devices (src/hal/README.md).
+  - sdkconfig.defaults: the chip (CONFIG_IDF_TARGET), CONFIG_BRUCE_BOARD_ID
+    and what must be known at build time, such as memory and screen size.
+  - common, optional: the name of another boards/ directory, whose
+    sdkconfig.defaults is loaded before the board's own.
 
 Between the shared and the board's own file come sdkconfig.defaults.psram for
 boards whose sdkconfig.defaults sets CONFIG_SPIRAM=y, and
@@ -25,8 +27,7 @@ fails or silently targets the wrong chip:
     own target, overriding whatever the caller's shell already had.
   - That same check also resolves "the project's sdkconfig" itself, and
     without a -D SDKCONFIG override it always falls back to
-    <project_dir>/sdkconfig (this repo's checked-in Cardputer/esp32s3
-    config) for any build directory that hasn't been configured by CMake
+    <project_dir>/sdkconfig (the --set-default board's) for any build directory that hasn't been configured by CMake
     yet - it has no idea about our build-board/<id> redirect since that
     logic only exists inside CMakeLists.txt. So this script also passes
     -D SDKCONFIG=<build-dir>/sdkconfig explicitly, pointing at the same
@@ -53,8 +54,7 @@ the personal, gitignored .vscode/settings.json's idf.customExtraVars.
 IDF_TARGET and idf.openOcdConfigs target file to match, so the ESP-IDF
 extension doesn't fight the new default the way IDF_TARGET env var
 mismatches did for build-board/<id> builds (see below). The regenerated
-root sdkconfig/sdkconfig.old are ordinary tracked files - commit them to
-make the new default apply for everyone who clones the repo.
+root sdkconfig is git-ignored: run it again after a board's defaults change.
 """
 
 import argparse
@@ -75,29 +75,34 @@ def discover_boards() -> dict[str, Path]:
     boards = {}
     for entry in sorted(BOARDS_DIR.iterdir()):
         defaults = entry / "sdkconfig.defaults"
-        if entry.is_dir() and defaults.is_file():
+        if (entry / "board.c").is_file() and defaults.is_file():
             boards[entry.name] = defaults
     return boards
 
 
 def board_defaults(board: str) -> list[str]:
     """The sdkconfig defaults files for a board, in order; keep in sync with CMakeLists.txt."""
-    board_file = BOARDS_DIR / board / "sdkconfig.defaults"
-    has_psram = any(line.startswith("CONFIG_SPIRAM=y") for line in board_file.read_text().splitlines())
+    own = [f"boards/{board}/sdkconfig.defaults"]
+    common_file = BOARDS_DIR / board / "common"
+    if common_file.is_file():
+        own.insert(0, f"boards/{common_file.read_text().strip()}/sdkconfig.defaults")
+    lines = [line for name in own for line in (REPO_ROOT / name).read_text().splitlines()]
+    has_psram = any(line.startswith("CONFIG_SPIRAM=y") for line in lines)
     memory = "sdkconfig.defaults.psram" if has_psram else "sdkconfig.defaults.no-psram"
-    return ["sdkconfig.defaults", memory, f"boards/{board}/sdkconfig.defaults"]
+    return ["sdkconfig.defaults", memory, *own]
 
 
-def board_target(board_dir_name: str) -> str:
-    target_file = BOARDS_DIR / board_dir_name / "target"
-    if not target_file.is_file():
-        print(
-            f"error: boards/{board_dir_name}/target is missing (should contain the "
-            "IDF_TARGET chip name, e.g. esp32 or esp32s3)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    return target_file.read_text().strip()
+def board_target(board: str) -> str:
+    """The board's chip, its defaults' CONFIG_IDF_TARGET."""
+    for name in reversed(board_defaults(board)):
+        for line in (REPO_ROOT / name).read_text().splitlines():
+            if line.startswith("CONFIG_IDF_TARGET="):
+                return line.split("=", 1)[1].strip().strip('"')
+    print(
+        f"error: boards/{board}/sdkconfig.defaults doesn't set CONFIG_IDF_TARGET (e.g. \"esp32s3\")",
+        file=sys.stderr,
+    )
+    sys.exit(1)
 
 
 def board_summary(defaults_file: Path) -> str:
@@ -180,8 +185,6 @@ def set_default(board: str) -> int:
     if ret == 0:
         update_vscode_intellisense(target)
         print(f"\n'{board}' is now the project-wide default (root sdkconfig + build/).")
-        print("Review and commit the regenerated sdkconfig/sdkconfig.old to make this")
-        print("the default for everyone who clones the repo.")
     return ret
 
 

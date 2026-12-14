@@ -1,12 +1,12 @@
-/* LilyGO T-Embed CC1101: what the HAL drives so far. Wiring from the legacy
- * pins_arduino.h (its T_EMBED_1101 branch); more devices move here as their
- * drivers join the HAL. Everything else still comes from sdkconfig.defaults. */
+/* LilyGO T-Embed CC1101. Wiring from the legacy pins_arduino.h, its
+ * T_EMBED_1101 branch. */
 
 #include "hal/drivers/audio/i2s.h"
 #include "hal/drivers/audio/pdm_mic.h"
 #include "hal/drivers/battery/bq27220.h"
 #include "hal/drivers/charger/sy6970.h"
 #include "hal/drivers/display/lcd.h"
+#include "hal/drivers/encoder/quadrature.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/drivers/led/ws2812.h"
 #include "hal/drivers/rf/cc1101.h"
@@ -19,29 +19,20 @@
  * "Power on CC1101 and LED", set first thing in interface.cpp; it feeds the
  * display and SD card too). Left low the ESP32-S3 still boots off USB, but
  * the display, SD card and radio stay unpowered. Low powers it off. */
-static const hal_hog_config_t power_hold_config = {.active = true};
-HAL_DEVICE(
-    power_hold, .driver = &hal_hog_driver, .config = &power_hold_config, HAL_PINS({"hold", HAL_SOC_PIN(15)})
-);
+HAL_HOG(power_hold, true, {"hold", HAL_SOC_PIN(15)});
 
 /* Everything on the shared SPI wires kept off MISO from boot, until its own
  * driver takes it, as the legacy _setup_gpio() does: chip selects high, the
  * NRF24 shield's CE low. Without it the shield's floating CS (44) lets the
  * NRF24 talk over the SD card. */
-static const hal_hog_config_t spi2_quiet_config = {.active = false};
-HAL_DEVICE(
-    spi2_quiet, .driver = &hal_hog_driver, .config = &spi2_quiet_config,
-    HAL_PINS(
-        {"cc1101-cs", HAL_SOC_PIN_LOW(12)}, {"display-cs", HAL_SOC_PIN_LOW(41)},
-        {"sd-cs", HAL_SOC_PIN_LOW(13)}, {"nrf24-cs", HAL_SOC_PIN_LOW(44)}, {"nrf24-ce", HAL_SOC_PIN(43)}
-    )
+HAL_HOG(
+    spi2_quiet, false,
+    {"cc1101-cs", HAL_SOC_PIN_LOW(12)}, {"display-cs", HAL_SOC_PIN_LOW(41)},
+    {"sd-cs", HAL_SOC_PIN_LOW(13)}, {"nrf24-cs", HAL_SOC_PIN_LOW(44)}, {"nrf24-ce", HAL_SOC_PIN(43)}
 );
 
 /* Grove port and the BQ27220 (legacy GROVE_SDA/GROVE_SCL). */
-static const hal_i2c_master_config_t i2c0_config = {
-    .port = 0, .sda = 8, .scl = 18, .pullup = true, .speed_hz = 400000
-};
-HAL_DEVICE(i2c0, .driver = &hal_i2c_master_driver, .config = &i2c0_config);
+HAL_I2C_MASTER(i2c0, .port = 0, .sda = 8, .scl = 18, .pullup = true, .speed_hz = 400000);
 
 HAL_DEVICE(battery, .driver = &bq27220_driver, .bus = &i2c0, .address = 0x55);
 
@@ -53,12 +44,10 @@ HAL_DEVICE(charger, .driver = &bq25896_driver, .bus = &i2c0, .address = 0x6B);
 /* The display, the SD card and the CC1101 share these wires (legacy TFT_*,
  * SD and CC1101 pins), so one host drives them all. A frame goes in one
  * transfer. */
-static const hal_spi_master_config_t spi2_config = {
-    .host = SPI2_HOST, .sck = 11, .mosi = 9, .miso = 10, .max_transfer = 170 * 320 * 2 + 8
-};
-HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
+HAL_SPI_MASTER(
+    spi2, .host = SPI2_HOST, .sck = 11, .mosi = 9, .miso = 10, .max_transfer = LCD_FRAME_TRANSFER(170, 320)
+);
 
-/* No driver yet: core/storage sets it up on spi2. */
 HAL_DEVICE(sd, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(13)}));
 
 /* Powered by power_hold. Its probe also parks CS high, so the radio stays
@@ -88,7 +77,7 @@ static const lcd_init_cmd_t display_init[] = {
 };
 static const lcd_config_t display_config = {
     .pclk_hz = 80000000, /* As the legacy TFT_eSPI SPI_FREQUENCY: a frame goes in half the time. */
-    .gap = {{35, 0}, {0, 35}, {35, 0}, {0, 35}},
+    .gap = LCD_GAP_170X320,
     .bgr = true,
     .init = display_init,
     .init_count = sizeof(display_init) / sizeof(display_init[0]),
@@ -126,7 +115,22 @@ HAL_DEVICE(
 
 HAL_DEVICE(mic, .driver = &pdm_mic_driver, HAL_PINS({"clock", HAL_SOC_PIN(39)}, {"data", HAL_SOC_PIN(42)}));
 
+/* Only the Plus version has it; on the others the NRF24 app reports none. */
+HAL_DEVICE(nrf24, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(44)}, {"ce", HAL_SOC_PIN(43)}));
+
+HAL_DEVICE(ir, HAL_PINS({"tx", HAL_SOC_PIN(2)}, {"rx", HAL_SOC_PIN(1)}));
+
+/* Two steps a detent, as the legacy RotaryDecoder had it. */
+static const quadrature_config_t encoder_config = {.steps_per_detent = 2};
+HAL_DEVICE(
+    encoder, .driver = &quadrature_driver, .config = &encoder_config,
+    HAL_PINS({"a", HAL_SOC_PIN(4)}, {"b", HAL_SOC_PIN(5)})
+);
+
+/* The encoder's push, and the back key. */
+HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(0)}, {"esc", HAL_SOC_PIN_LOW(6)}));
+
 HAL_BOARD(
     "LilyGO T-Embed CC1101", &spi2_quiet, &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd,
-    &display, &backlight, &leds, &speaker, &mic
+    &display, &backlight, &leds, &speaker, &mic, &nrf24, &ir, &encoder, &buttons
 );

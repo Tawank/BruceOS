@@ -1,35 +1,38 @@
-/* M5Stack DinMeter: what the HAL drives so far. More devices move here as their drivers join the HAL. */
+/* M5Stack DinMeter. Display pins from M5GFX.cpp's board_M5DinMeter. */
 
 #include "hal/drivers/audio/pwm_buzzer.h"
+#include "hal/drivers/battery/adc_battery.h"
 #include "hal/drivers/display/lcd.h"
+#include "hal/drivers/encoder/quadrature.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/hal.h"
 #include "hal/hal_spi.h"
 
 /* The display's own bus. A frame goes in one transfer. */
-static const hal_spi_master_config_t spi2_config = {
-    .host = SPI2_HOST, .sck = 6, .mosi = 5, .miso = -1, .max_transfer = 135 * 240 * 2 + 8
-};
-HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
+HAL_SPI_MASTER(
+    spi2, .host = SPI2_HOST, .sck = 6, .mosi = 5, .miso = -1, .max_transfer = LCD_FRAME_TRANSFER(135, 240)
+);
 
 /* ST7789, 135x240. */
-static const lcd_config_t display_config = {
-    .pclk_hz = 40000000,
-    .gap = {{52, 40}, {40, 53}, {53, 40}, {40, 52}},
-};
+static const lcd_config_t display_config = {.pclk_hz = 40000000, .gap = LCD_GAP_135X240};
 HAL_DEVICE(
     display, .driver = &st7789_driver, .bus = &spi2, .config = &display_config,
     HAL_PINS({"cs", HAL_SOC_PIN_LOW(7)}, {"dc", HAL_SOC_PIN(4)}, {"reset", HAL_SOC_PIN_LOW(8)})
 );
 
-/* PWM-dimmed backlight. */
-static const pwm_led_config_t backlight_config = {
-    .timer = LEDC_TIMER_0, .channel = LEDC_CHANNEL_7, .freq_hz = 256, .resolution_bits = 13, .fade = true
-};
-HAL_DEVICE(
-    backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(9)})
-);
+PWM_LED_BACKLIGHT(9);
 
 HAL_DEVICE(speaker, .driver = &pwm_buzzer_driver, HAL_PINS({"output", HAL_SOC_PIN(3)}));
 
-HAL_BOARD("M5Stack DinMeter", &spi2, &display, &backlight, &speaker);
+HAL_DEVICE(battery, .driver = &adc_battery_driver, HAL_PINS({"sense", HAL_SOC_PIN(10)}));
+
+static const quadrature_config_t encoder_config = {.steps_per_detent = 4};
+HAL_DEVICE(
+    encoder, .driver = &quadrature_driver, .config = &encoder_config,
+    HAL_PINS({"a", HAL_SOC_PIN(41)}, {"b", HAL_SOC_PIN(40)})
+);
+
+/* The encoder's push. */
+HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(42)}));
+
+HAL_BOARD("M5Stack DinMeter", &spi2, &display, &backlight, &speaker, &battery, &encoder, &buttons);

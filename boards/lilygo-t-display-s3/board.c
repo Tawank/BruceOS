@@ -1,7 +1,7 @@
-/* LilyGO T-Display S3: what the HAL drives so far. Wiring from the legacy
- * pins_arduino.h; more devices move here as their drivers join the HAL.
- * Everything else still comes from sdkconfig.defaults. */
+/* LilyGO T-Display S3. Wiring from the legacy pins_arduino.h, its version
+ * without touch and MMC: those have other pins. */
 
+#include "hal/drivers/battery/adc_battery.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/hal.h"
@@ -9,16 +9,13 @@
 
 /* GPIO 15 high powers the battery-sense path and, on battery, keeps the
  * board on (legacy PIN_POWER_ON). Low powers it off. */
-static const hal_hog_config_t power_hold_config = {.active = true};
-HAL_DEVICE(
-    power_hold, .driver = &hal_hog_driver, .config = &power_hold_config, HAL_PINS({"hold", HAL_SOC_PIN(15)})
-);
+HAL_HOG(power_hold, true, {"hold", HAL_SOC_PIN(15)});
 
 /* ST7789, 170x320. On the 8-bit parallel (i80) bus, not SPI. */
 static const lcd_config_t display_config = {
     .pclk_hz = 10000000,
-    .i80_max_transfer = 170 * 320 * 2 + 8,
-    .gap = {{35, 0}, {0, 35}, {35, 0}, {0, 35}},
+    .i80_max_transfer = LCD_FRAME_TRANSFER(170, 320),
+    .gap = LCD_GAP_170X320,
 };
 HAL_DEVICE(
     display, .driver = &st7789_driver, .config = &display_config,
@@ -30,12 +27,13 @@ HAL_DEVICE(
     )
 );
 
-/* PWM-dimmed backlight. */
-static const pwm_led_config_t backlight_config = {
-    .timer = LEDC_TIMER_0, .channel = LEDC_CHANNEL_7, .freq_hz = 256, .resolution_bits = 13, .fade = true
-};
+PWM_LED_BACKLIGHT(38);
+
+HAL_DEVICE(battery, .driver = &adc_battery_driver, HAL_PINS({"sense", HAL_SOC_PIN(4)}));
+
+/* The front button, and the two side ones. */
 HAL_DEVICE(
-    backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(38)})
+    buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(16)}, {"a", HAL_SOC_PIN_LOW(0)}, {"b", HAL_SOC_PIN_LOW(14)})
 );
 
-HAL_BOARD("LilyGO T-Display S3", &power_hold, &display, &backlight);
+HAL_BOARD("LilyGO T-Display S3", &power_hold, &display, &backlight, &battery, &buttons);

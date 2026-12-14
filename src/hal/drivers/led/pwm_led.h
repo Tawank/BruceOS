@@ -18,3 +18,13 @@ typedef struct {
 } pwm_led_config_t;
 
 extern const hal_driver_t pwm_led_driver;
+
+/* A display's PWM-dimmed `backlight` as most boards have it: a smooth fade
+ * on LEDC timer 0, channel 7. More pwm_led_config_t fields may follow. */
+#define PWM_LED_BACKLIGHT(gpio, ...)                                                              \
+    static const pwm_led_config_t backlight_config = {                                            \
+        .timer = LEDC_TIMER_0, .channel = LEDC_CHANNEL_7, .freq_hz = 256, .resolution_bits = 13,  \
+        .fade = true, __VA_ARGS__                                                                 \
+    };                                                                                            \
+    HAL_DEVICE(backlight, .driver = &pwm_led_driver, .config = &backlight_config,                 \
+               HAL_PINS({"led", HAL_SOC_PIN(gpio)}))

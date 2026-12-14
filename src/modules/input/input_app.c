@@ -23,13 +23,9 @@
 #include "sdkconfig.h"
 
 
-#ifndef INPUT__POLL_PERIOD_MS
-#ifdef CONFIG_BRUCE_INPUT_POLL_PERIOD_MS
-#define INPUT__POLL_PERIOD_MS CONFIG_BRUCE_INPUT_POLL_PERIOD_MS
-#else
-#define INPUT__POLL_PERIOD_MS 20
-#endif
-#endif
+/* An encoder is decoded by polling: a fast turn passes a whole detent
+ * within the usual period, and steps between two polls are lost. */
+#define INPUT__ENCODER_POLL_PERIOD_MS 5
 
 uint64_t input__now_ms(void) { return runtime__now(); }
 
@@ -59,7 +55,6 @@ static bruce_result_t input_app__init(void) {
 #if CONFIG_BRUCE_TOUCH_ENABLED
     input_touch__init();
 #endif
-    input_encoder__init();
 #endif
     return BRUCE_OK;
 }
@@ -86,16 +81,19 @@ int input_app_main(int argc, char **argv) {
     bruce_result_t result = input_app__init();
     if (result != BRUCE_OK) { return result; }
 
+    uint32_t period_ms = input__has_encoder() && CONFIG_BRUCE_INPUT_POLL_PERIOD_MS > INPUT__ENCODER_POLL_PERIOD_MS
+                             ? INPUT__ENCODER_POLL_PERIOD_MS
+                             : CONFIG_BRUCE_INPUT_POLL_PERIOD_MS;
     while (process__current_signal() == 0) {
         input_app__poll();
 #if CONFIG_BRUCE_QEMU_TEST_MODE
-        result = runtime__sleep(INPUT__POLL_PERIOD_MS);
+        result = runtime__sleep(period_ms);
         if (result != BRUCE_OK && process__current_signal() == 0) { return result; }
 #else
         /* Polls while something is held; otherwise, where the chip light-sleeps,
          * waits for a key, touch or button interrupt. */
         bool busy = input_keyboard__busy() || input_buttons__busy() || input_encoder__busy();
-        (void)device__wait(DEVICE__WAITER_INPUT, busy, INPUT__POLL_PERIOD_MS);
+        (void)device__wait(DEVICE__WAITER_INPUT, busy, period_ms);
 #endif
     }
     return BRUCE_OK;

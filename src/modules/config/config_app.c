@@ -9,6 +9,7 @@
 #include "core_sdk/device.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/display.h"
+#include "core_sdk/input.h"
 #include "core_sdk/memory.h"
 #include "core_sdk/result.h"
 #include "core_sdk/runtime.h"
@@ -1300,14 +1301,6 @@ static bool config_app__led_effect_has_direction(int effect) {
     return effect == 2 || effect == 3 || effect == 4 || effect == 5 || effect == 6 || effect == 7;
 }
 
-static bool config_app__led_has_encoder(void) {
-#if CONFIG_BRUCE_ENCODER_ENABLED
-    return true;
-#else
-    return false;
-#endif
-}
-
 static void config_app__led_color_name(uint32_t color, char *out, size_t size) {
     for (size_t i = 0; i < CONFIG_APP__LED_COLOR_COUNT; ++i) {
         if (s_led_colors[i].color == color) {
@@ -1396,7 +1389,7 @@ static bruce_result_t config_app__led_effect_gui(void) {
 static bruce_result_t config_app__led_speed_gui(void) {
     char labels[11][16];
     bruce_dialog_choice_t choices[11];
-    size_t count = config_app__led_has_encoder() ? 11 : 10;
+    size_t count = input__has_encoder() ? 11 : 10;
     for (size_t i = 0; i < count; ++i) {
         if (i < 10) snprintf(labels[i], sizeof(labels[i]), "%d", (int)i + 1);
         else snprintf(labels[i], sizeof(labels[i]), "Sync to encoder");
@@ -1534,7 +1527,7 @@ static int config_app__led_cli(ArgParser *led) {
     }
     if (strcmp(setting, "speed") == 0) {
         if (strcmp(value, "encoder") == 0) {
-            return config_app__led_has_encoder() ? config__set_led_effect_speed(CONFIG_APP__LED_SPEED_ENCODER)
+            return input__has_encoder() ? config__set_led_effect_speed(CONFIG_APP__LED_SPEED_ENCODER)
                                                  : BRUCE_ERR_UNSUPPORTED;
         }
         long speed = strtol(value, &end, 10);

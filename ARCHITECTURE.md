@@ -444,30 +444,24 @@ Zephyr's static devices. `hal__init()` probes them early in boot, parents
 first, deferring any whose bus, pin controller or rail isn't ready. Core
 code finds a device by role name (`hal_device_find("modem")`), asks for its
 pins by role and switches its power, without knowing whether a pin is an
-ESP GPIO or an expander pin; all of that is in the board file. A board
-without `board.c` has no HAL devices and those calls do nothing. Every
-board's display, backlight and power-hold pin have moved (each board has a
-`board.c`), and on the T-Deck MAX its buses (I2C, and the SPI host the SD
-card and e-paper share), its XL9555 and what that powers (GPS, modem power,
-PWRKEY, audio routing), its BQ27220 battery gauge
-(`BRUCE_BATTERY_BACKEND_HAL`), CST3530 touch (`BRUCE_TOUCH_HAL`) and TCA8418
-keyboard controller (`BRUCE_KEYBOARD_TCA8418_HAL`). There `BRUCE_BOARD_I2C_HAL` makes `board_i2c__acquire()`,
-`board_i2c__pins()` and `board_i2c__speed_hz()` answer from the HAL's I2C
-bus, so its pins live only in `board.c`; `BRUCE_SD_HAL` does the same for
-the SD card (`sd` on `spi2`, next to the e-paper `display`),
-and a hog (`spi2_quiet`) keeps the bus's chip selects off from boot; the BHI260AP
+ESP GPIO or an expander pin; all of that is in the board file. Kconfig
+keeps only what must be known at build time, such as the screen's size. A
+build without a board (QEMU) has no HAL devices and those calls do nothing.
+
+On the T-Deck MAX, a hog (`spi2_quiet`) keeps the chip selects of the bus
+the SD card, e-paper and LoRa share off from boot; the BHI260AP
 (`imu`) loads Bosch's firmware from `/lib/firmware` on its first
 `hal_device_get()`. The XL9555 keeps its outputs through an ESP restart
 (it is still set up), and the modem and IMU rails (`.keep`) stay on with it,
-so the modem stays registered and the IMU keeps its firmware; the rest is still configured from Kconfig and
-moves one device class at a time. `src/hal/README.md` has the details; the
-`hal` command lists the devices and their state.
+so the modem stays registered and the IMU keeps its firmware.
+`src/hal/README.md` has the details; the `hal` command lists the devices and
+their state.
 
 ### Device state
 
 `device__get_battery()` returns a battery percentage from 0 through 100. The
-current Cardputer and StickC Plus2 backends estimate charge from calibrated ADC
-voltage; unsupported hardware returns `BRUCE_ERR_UNSUPPORTED` rather than a fake
+level comes from board.c's battery device: a fuel gauge, or an estimate from the
+cell's voltage (a PMIC's or a calibrated ADC's). Hardware without one returns `BRUCE_ERR_UNSUPPORTED` rather than a fake
 percentage. Configured local wall time comes from `clock__get_local()`, which
 fails with `BRUCE_ERR_INVALID_STATE` until the system clock contains a valid
 date. These APIs expose state only; launcher status-bar rendering remains
@@ -476,7 +470,7 @@ module-owned.
 ### GPS
 
 `gps__read()` (permission `gps`) returns the latest state of the board's
-NMEA receiver (`BRUCE_GPS_*` in Kconfig): position, altitude, speed,
+NMEA receiver (`BRUCE_GPS_ENABLED`, board.c's `gps`): position, altitude, speed,
 course, satellites, HDOP and UTC time from RMC and GGA sentences. The first
 call powers the receiver on (the board's HAL `gps` device, an XL9555 power
 rail on the T-Deck MAX) and
@@ -596,7 +590,7 @@ The backlight goes off and back without being saved.
 
 ### Cellular
 
-`core/cellular` drives a SIMCom A76xx modem (`BRUCE_CELLULAR_*` in Kconfig;
+`core/cellular` drives a SIMCom A76xx modem (`BRUCE_CELLULAR_ENABLED`, board.c's `modem`;
 the T-Deck MAX's A7682E on UART2). One Core task owns the UART: it powers the
 modem with LilyGO's sequence (supply on, PWRKEY pulsed only when `AT` gets no
 answer), configures it (`ATE0`, `+CLIP`, `+CREG`/`+CEREG` reports, `IRA`
@@ -1392,12 +1386,12 @@ write/read transactions of at most 4096 bytes. Reserved addresses outside
 0x08 through 0x77 are rejected. A probe NACK is `BRUCE_OK` with `present=false`;
 transaction NACK is `BRUCE_ERR_NOT_FOUND`.
 
-SPI devices are opened with `spi__open()` on the board's external
-`SPI3_HOST`. The first device selects the SCK/MISO/MOSI tuple; additional
-devices may attach while that tuple matches and have independent CS, mode, and
-clock settings. Device handles are process-owned, close automatically, and allow
-bounded full-duplex transfers of at most 64 bytes without DMA. The display continues to
-own `SPI2_HOST` and is never attached through this API. Core hardware drivers
+SPI devices are opened with `spi__open()`. One on the wires of a board.c SPI
+bus joins that bus; otherwise it gets a host board.c doesn't use, `SPI3_HOST`
+first, or `BRUCE_ERR_BUSY` when there is none. The first device selects the
+SCK/MISO/MOSI tuple; additional devices may attach while that tuple matches
+and have independent CS, mode, and clock settings. Device handles are process-owned, close automatically, and allow
+bounded full-duplex transfers of at most 64 bytes without DMA. Core hardware drivers
 use trusted private GPIO/bus entry points so their capability-specific
 permission remains authoritative.
 
@@ -1784,7 +1778,7 @@ transmission is always made and `repeats` specifies additional transmissions.
 Raw waveform durations may exceed one RMT symbol and are split without changing
 the mark/space level; zero-duration transitions are collapsed. A zero carrier
 frequency requests an unmodulated waveform.
-IR GPIOs are board defaults configurable through Kconfig.
+The IR pins are board.c's `ir` device.
 The built-in Infrared app provides regional TV power-code runs, RMT-backed
 basic/enhanced/sweep/random/empty jammer patterns, custom learning, and TV, AC,
 fan, sound, and LED-strip quick-learning templates. Learned remotes use the
@@ -1799,10 +1793,10 @@ presence, channel operations cover the hardware range 0 through 125, and
 `nrf24__scan()` returns bounded counts from the radio's RPD threshold detector.
 RPD results indicate 2.4 GHz activity only; they are not calibrated RSSI and do
 not decode packets. Core owns the radio and serializes synchronous operations.
-NRF24 attaches to the shared external SPI Core bus on `SPI3_HOST`, leaving the
-display-owned `SPI2_HOST` untouched, with
-board-specific SCK, MISO, MOSI, CS, and CE defaults configurable through
-Kconfig. The built-in NRF24 app exposes status and passive spectrum scans in
+Its wiring is board.c's `nrf24` device: CS, CE and an SPI bus it may share with
+the SD card or display. Only a radio built into the board is listed there
+(T-Embed CC1101 Plus). Boards without one return
+`BRUCE_ERR_UNSUPPORTED`. The built-in NRF24 app exposes status and passive spectrum scans in
 both launcher GUI and terminal forms. The v1 API intentionally excludes packet
 transmit, MouseJack, and constant-carrier jamming.
 

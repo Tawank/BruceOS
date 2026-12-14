@@ -15,8 +15,7 @@
 #include "core_sdk/pubsub.h"
 #include "sdkconfig.h"
 
-/* The touch controller and the board I2C bus it shares with the PMIC are
- * owned exclusively by the device_bus process (see
+/* The touch controller is polled only by the device_bus process (see
  * modules/device_bus/) - this module never talks to either
  * directly. It just relays BRUCE_DEVICE_TOPIC_TOUCH messages onto the
  * normal input queue, the same way it would relay physical button presses. */

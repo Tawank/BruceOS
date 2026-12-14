@@ -1,7 +1,7 @@
 #include "device.h"
 
-#include "board_i2c.h"
 #include "hal/hal.h"
+#include "hal/hal_battery.h"
 #include "hal/hal_charger.h"
 #include "hal/hal_gpio.h"
 
@@ -20,9 +20,6 @@
 #include <string.h> // IWYU pragma: keep
 
 #include "driver/gpio.h"             // IWYU pragma: keep
-#include "esp_adc/adc_cali.h"        // IWYU pragma: keep
-#include "esp_adc/adc_cali_scheme.h" // IWYU pragma: keep
-#include "esp_adc/adc_oneshot.h"     // IWYU pragma: keep
 #include "esp_sleep.h"
 #include "sdkconfig.h"
 #if CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
@@ -37,27 +34,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#define DEVICE__BATTERY_EMPTY_MV 3300
-#define DEVICE__BATTERY_FULL_MV 4150
-#define DEVICE__BATTERY_DIVIDER 2
-#define DEVICE__BATTERY_SAMPLES 8
-#define DEVICE__BATTERY_CACHE_MS 30000
 #define DEVICE__VALID_EPOCH_MIN 1577836800
-
-#if CONFIG_BRUCE_QEMU_TEST_MODE || !CONFIG_BRUCE_BATTERY_ENABLED
-#define DEVICE__NO_BATTERY 1
-#elif CONFIG_BRUCE_BATTERY_BACKEND_AXP2101 || CONFIG_BRUCE_BATTERY_BACKEND_AXP192 ||                         \
-    CONFIG_BRUCE_BATTERY_BACKEND_BQ27220 || CONFIG_BRUCE_BATTERY_BACKEND_HAL
-/* All I2C fuel-gauge/PMIC backends are read the same way from here: the
- * device_bus process (modules/device_bus/) is the sole
- * owner of the shared board I2C bus; it hands each reading to
- * device__set_battery_internal() and publishes it on
- * BRUCE_DEVICE_TOPIC_BATTERY. */
-#define DEVICE__BATTERY_BACKEND_I2C 1
-#else
-#define DEVICE__BATTERY_CHANNEL ((adc_channel_t)CONFIG_BRUCE_BATTERY_ADC_CHANNEL)
-#endif
-
 
 static void device__restart_task(void *context) {
     uint32_t delay_ms = (uint32_t)(uintptr_t)context;
@@ -117,12 +94,14 @@ bruce_result_t device__power_off(uint32_t delay_ms) {
 bruce_result_t device__sleep(void) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_PROCESS);
     if (permission != BRUCE_OK) return permission;
-#if CONFIG_FREERTOS_USE_TICKLESS_IDLE && CONFIG_BRUCE_BUTTON_SELECT_ENABLED && !CONFIG_BRUCE_QEMU_TEST_MODE
+    /* Select ends the sleep: none without one. */
+    int select = hal_pin_soc_gpio(hal_device_pin(hal_device_find("buttons"), "select"));
+    if (select < 0) return BRUCE_ERR_UNSUPPORTED;
     while (device__pm_select_pressed()) vTaskDelay(pdMS_TO_TICKS(20));
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE
     return device__pm_sleep();
-#elif CONFIG_BRUCE_BUTTON_SELECT_ENABLED && !CONFIG_BRUCE_QEMU_TEST_MODE
-    gpio_num_t pin = (gpio_num_t)CONFIG_BRUCE_BUTTON_SELECT_GPIO;
-    while (gpio_get_level(pin) == 0) vTaskDelay(pdMS_TO_TICKS(20));
+#else
+    gpio_num_t pin = (gpio_num_t)select;
     /* An incoming call or text wakes the device too. */
     int ring_pin = cellular__sleep_prepare();
     event_loop__set_input_blocked(true);
@@ -148,13 +127,11 @@ bruce_result_t device__sleep(void) {
     display__freeze(false);
     /* The press that woke the device is not input: drop it until the input
      * poller has debounced the release. */
-    while (gpio_get_level(pin) == 0) vTaskDelay(pdMS_TO_TICKS(20));
+    while (device__pm_select_pressed()) vTaskDelay(pdMS_TO_TICKS(20));
     vTaskDelay(pdMS_TO_TICKS(CONFIG_BRUCE_INPUT_DEBOUNCE_MS + 2 * CONFIG_BRUCE_INPUT_POLL_PERIOD_MS + 20));
     event_loop__set_input_blocked(false);
     cellular__sleep_done(ring);
     return BRUCE_OK;
-#else
-    return BRUCE_ERR_UNSUPPORTED;
 #endif
 }
 
@@ -265,8 +242,6 @@ bruce_result_t device__coredump_erase(void) {
 #endif
 }
 
-#if defined(DEVICE__BATTERY_BACKEND_I2C)
-
 /* -1 until device_bus has read the gauge once. Kept here rather than in a
  * subscription of the caller's: that would close with the process that
  * happened to ask first, and miss every reading after it. */
@@ -302,141 +277,14 @@ bruce_result_t device__get_power(bruce_device_power_t *out) {
 }
 
 int device__get_battery(void) {
+    const hal_device_t *battery = hal_device_first(HAL_CLASS_BATTERY);
+    if (battery == NULL) return BRUCE_ERR_UNSUPPORTED;
     int percent = s_cached_battery;
+    if (hal_battery_on_demand(battery)) {
+        hal_battery_reading_t reading;
+        bruce_result_t result = hal_battery_read(battery, &reading);
+        if (result != BRUCE_OK) return result;
+        percent = reading.percent;
+    }
     return percent >= 0 ? percent : BRUCE_ERR_NOT_FOUND;
 }
-
-#elif !defined(DEVICE__NO_BATTERY)
-static StaticSemaphore_t s_lock_storage;
-static SemaphoreHandle_t s_lock;
-static portMUX_TYPE s_init_mux = portMUX_INITIALIZER_UNLOCKED;
-
-static bool device__ensure_lock(void) {
-    if (s_lock != NULL) return true;
-    portENTER_CRITICAL(&s_init_mux);
-    if (s_lock == NULL) { s_lock = xSemaphoreCreateMutexStatic(&s_lock_storage); }
-    portEXIT_CRITICAL(&s_init_mux);
-    return s_lock != NULL;
-}
-
-static adc_oneshot_unit_handle_t s_adc;
-static adc_cali_handle_t s_adc_cali;
-static bool s_battery_initialized;
-static bool s_cached_battery_valid;
-static int s_cached_battery;
-static uint64_t s_battery_read_at;
-
-static bruce_result_t device__init_battery(void) {
-    if (s_battery_initialized) return BRUCE_OK;
-
-    adc_oneshot_unit_init_cfg_t unit_config = {
-        .unit_id = ADC_UNIT_1,
-        .ulp_mode = ADC_ULP_MODE_DISABLE,
-    };
-    adc_oneshot_unit_handle_t adc = NULL;
-    adc_cali_handle_t cali = NULL;
-    if (adc_oneshot_new_unit(&unit_config, &adc) != ESP_OK) return BRUCE_ERR_IO;
-
-    adc_oneshot_chan_cfg_t channel_config = {
-        .atten = ADC_ATTEN_DB_12,
-        .bitwidth = ADC_BITWIDTH_DEFAULT,
-    };
-    if (adc_oneshot_config_channel(adc, DEVICE__BATTERY_CHANNEL, &channel_config) != ESP_OK) {
-        (void)adc_oneshot_del_unit(adc);
-        return BRUCE_ERR_IO;
-    }
-
-#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
-    adc_cali_curve_fitting_config_t cali_config = {
-        .unit_id = ADC_UNIT_1,
-        .chan = DEVICE__BATTERY_CHANNEL,
-        .atten = ADC_ATTEN_DB_12,
-        .bitwidth = ADC_BITWIDTH_DEFAULT,
-    };
-    if (adc_cali_create_scheme_curve_fitting(&cali_config, &cali) != ESP_OK) {
-        (void)adc_oneshot_del_unit(adc);
-        return BRUCE_ERR_IO;
-    }
-#elif ADC_CALI_SCHEME_LINE_FITTING_SUPPORTED
-    adc_cali_line_fitting_config_t cali_config = {
-        .unit_id = ADC_UNIT_1,
-        .atten = ADC_ATTEN_DB_12,
-        .bitwidth = ADC_BITWIDTH_DEFAULT,
-    };
-    if (adc_cali_create_scheme_line_fitting(&cali_config, &cali) != ESP_OK) {
-        (void)adc_oneshot_del_unit(adc);
-        return BRUCE_ERR_IO;
-    }
-#else
-    (void)adc_oneshot_del_unit(adc);
-    return BRUCE_ERR_UNSUPPORTED;
-#endif
-
-    s_adc = adc;
-    s_adc_cali = cali;
-    s_battery_initialized = true;
-    return BRUCE_OK;
-}
-
-int device__get_battery(void) {
-    if (!device__ensure_lock()) return BRUCE_ERR_NO_MEMORY;
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-
-    uint64_t now = runtime__now();
-    if (s_cached_battery_valid && now - s_battery_read_at < DEVICE__BATTERY_CACHE_MS) {
-        int cached = s_cached_battery;
-        xSemaphoreGive(s_lock);
-        return cached;
-    }
-
-    bruce_result_t init = device__init_battery();
-    if (init != BRUCE_OK) {
-        xSemaphoreGive(s_lock);
-        return init;
-    }
-
-    int raw_total = 0;
-    for (int i = 0; i < DEVICE__BATTERY_SAMPLES; ++i) {
-        int raw = 0;
-        if (adc_oneshot_read(s_adc, DEVICE__BATTERY_CHANNEL, &raw) != ESP_OK) {
-            xSemaphoreGive(s_lock);
-            return BRUCE_ERR_IO;
-        }
-        raw_total += raw;
-    }
-
-    int pin_mv = 0;
-    if (adc_cali_raw_to_voltage(s_adc_cali, raw_total / DEVICE__BATTERY_SAMPLES, &pin_mv) != ESP_OK) {
-        xSemaphoreGive(s_lock);
-        return BRUCE_ERR_IO;
-    }
-    int battery_mv = pin_mv * DEVICE__BATTERY_DIVIDER;
-    int percent =
-        (battery_mv - DEVICE__BATTERY_EMPTY_MV) * 100 / (DEVICE__BATTERY_FULL_MV - DEVICE__BATTERY_EMPTY_MV);
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-
-    s_cached_battery = percent;
-    s_cached_battery_valid = true;
-    s_battery_read_at = now;
-    xSemaphoreGive(s_lock);
-    return percent;
-}
-
-#else /* DEVICE__NO_BATTERY */
-
-int device__get_battery(void) { return BRUCE_ERR_UNSUPPORTED; }
-
-#endif
-
-#if !defined(DEVICE__BATTERY_BACKEND_I2C)
-/* Only the I2C fuel gauges and PMICs report external power. */
-bool device__is_charging(void) { return false; }
-
-bruce_result_t device__get_power(bruce_device_power_t *out) {
-    (void)out;
-    return BRUCE_ERR_UNSUPPORTED;
-}
-
-void device__set_power_internal(const bruce_device_power_t *power) { (void)power; }
-#endif

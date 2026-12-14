@@ -1,112 +1,11 @@
 # LilyGO T-Embed (ESP32-S3, ST7789 170x320 round-corner bar display, no CC1101 radio).
-#
-# Do not confuse this with boards/lilygo-t-embed-cc1101 - it's a different
-# physical board with entirely different pin numbers, not just a variant
-# missing the radio. (The legacy PlatformIO tree shares one pins_arduino.h
-# file between the two, gated on `#ifdef T_EMBED_1101`; this file was
-# translated from that same file's `#else` branch, i.e. plain T_EMBED.)
-#
-# Peripherals with no equivalent in this HAL yet (W5500 ethernet, PN532 NFC,
-# PDM mic, RGB LED, BadUSB, FM radio) are not ported. IR and NRF24 are also
-# not wired here even though the legacy code default-enables IR: on this
-# board those, the board I2C bus, and the optional CC1101 add-on all
-# time-share the same two expansion-header GPIOs (43/44) depending on what's
-# plugged in, which this HAL's static one-purpose-per-pin config can't
-# express - see the help text below.
-#
-# Selected via `python tools/board.py lilygo-t-embed build` (see
-# tools/board.py), which passes this file through SDKCONFIG_DEFAULTS after
-# the shared sdkconfig.defaults. The build system automatically also loads
-# sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
-# sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_BRUCE_BOARD_ID="lilygo-t-embed"
-
-# PSRAM: this board's ESP32-S3 module has 8MB of in-package Octal PSRAM
-# (legacy board_build.arduino.memory_type = qio_opi - "opi" is Octal PSRAM,
-# distinct from the Quad-PSRAM "qspi" some other boards use, e.g.
-# lilygo-t-lora-pager's qio_qspi). 80MHz is the standard, non-experimental
-# speed for Octal PSRAM on ESP32-S3 (120MHz is flagged experimental/
-# thermal-sensitive in Kconfig.spiram; 40MHz leaves it underused). CLK/CS
-# IO default to the fixed internal pins the R8 in-package PSRAM actually
-# uses, not GPIOs, so nothing else needs configuring here. With PSRAM,
-# sdkconfig.defaults.psram applies.
+# 8 MB of PSRAM in the chip package, octal (the legacy qio_opi).
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
-
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
-
-# Power: board.c's power_hold drives GPIO46 high at boot.
-
-# Board I2C bus (legacy GROVE_SDA/GROVE_SCL, aka SYS_I2C_SDA/SYS_I2C_SCL):
-# left disabled here because these same two GPIOs (43/44) are also the
-# legacy default IR TX/RX pins and the NRF24/CC1101 add-on's CS/CE pins on
-# this board's shared expansion header - wiring it up by default would
-# silently contend with whichever of those a future patch ports next.
-# Uncomment if you need the QWIIC header as a plain I2C bus and aren't using
-# the header for IR/NRF24/CC1101:
-# CONFIG_BRUCE_BOARD_I2C_ENABLED=y
-# CONFIG_BRUCE_BOARD_I2C_SDA_GPIO=44
-# CONFIG_BRUCE_BOARD_I2C_SCL_GPIO=43
-
-# Display: board.c's "display", an ST7789 170x320 on its own SPI2 bus, and
-# "backlight" (capped for its boost converter). Portrait wiring, rotation 3.
 CONFIG_BRUCE_DISPLAY_WIDTH=170
 CONFIG_BRUCE_DISPLAY_HEIGHT=320
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-
-# Battery: no fuel-gauge/PMIC IC on this variant (unlike the CC1101 board's
-# BQ27220) - legacy ANALOG_BAT_PIN 4 reads a raw divider on ADC1, which on
-# ESP32-S3 is GPIO4 = ADC1 channel 3.
-CONFIG_BRUCE_BATTERY_ENABLED=y
-CONFIG_BRUCE_BATTERY_BACKEND_ADC=y
-CONFIG_BRUCE_BATTERY_ADC_CHANNEL=3
-
-# SD card: board.c's "sd" device on its own spi3 bus (legacy
-# SPI_MOSI_PIN/MISO_PIN/SCK_PIN/SDCARD_CS).
-CONFIG_BRUCE_SD_ENABLED=y
-CONFIG_BRUCE_SD_HAL=y
-
-# Buttons: this board's only physical input besides the encoder's own turn
-# motion is the encoder's center press (legacy ENCODER_KEY/SEL_BTN), mapped
-# to BUTTON_A. Unlike the CC1101 variant there is no separate back button
-# (no BK_BTN on this board). BRUCE_BUTTON_SELECT_ENABLED defaults to y on
-# its own GPIO0 (Kconfig.projbuild), which without this override would
-# double up with BUTTON_A on the same pin.
-CONFIG_BRUCE_BUTTON_SELECT_ENABLED=y
-CONFIG_BRUCE_BUTTON_SELECT_GPIO=0
-# CONFIG_BRUCE_BUTTON_A_ENABLED is not set
-# CONFIG_BRUCE_BUTTON_B_ENABLED is not set
-# CONFIG_BRUCE_BUTTON_C_ENABLED is not set
-
-# No GPIO matrix keyboard on this board.
-# CONFIG_BRUCE_KEYBOARD_ENABLED is not set
-
-# Rotary encoder: quadrature turn (legacy ENCODER_INA/INB), synthesized as
-# PREV/NEXT presses (see BRUCE_ENCODER_ENABLED's help text) - works with
-# every existing menu, including horizontal carousels (e.g. the system
-# menu) that only handle PREV/NEXT/LEFT/RIGHT, not just the up/down ones.
-# The center-press part is the SELECT button above, not here.
-CONFIG_BRUCE_ENCODER_ENABLED=y
-CONFIG_BRUCE_ENCODER_PIN_A=2
-CONFIG_BRUCE_ENCODER_PIN_B=1
-# This encoder is 2 quadrature sub-steps per detent, not the usual 4 - the
-# legacy Arduino driver used RotaryDecoder's stepsPerDetent=2 default here
-# (see BRUCE_ENCODER_STEPS_PER_DETENT's help text).
-CONFIG_BRUCE_ENCODER_STEPS_PER_DETENT=2
-# input_encoder.c decodes quadrature by polling the A/B pins on the shared
-# input task tick rather than by GPIO interrupt, so a transition that
-# happens between two polls is silently missed (not miscounted - the
-# gray-code table just treats the skipped state as a no-op). With only 2
-# sub-steps per detent, a fast flick of the knob can easily produce both
-# transitions of a detent inside one 20ms (the default
-# BRUCE_INPUT_POLL_PERIOD_MS) window, or straddle two windows badly enough
-# to drop one - the faster you spin it, the more detents get eaten before
-# they ever become a NEXT/PREV event, which is why scrolling fast feels
-# like it lags behind the knob while scrolling slowly tracks it exactly.
-# Polling every 5ms instead (the lowest BRUCE_INPUT_POLL_PERIOD_MS allows)
-# gives quadrature decoding a much finer sampling rate for the cost of a
-# few extra cheap GPIO reads/sec; it does not affect button debounce, which
-# is timed off wall-clock ms, not poll ticks.
-CONFIG_BRUCE_INPUT_POLL_PERIOD_MS=5

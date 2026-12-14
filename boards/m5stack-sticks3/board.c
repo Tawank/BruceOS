@@ -1,4 +1,5 @@
-/* M5StickS3: what the HAL drives so far. More devices move here as their drivers join the HAL. */
+/* M5StickS3. No driver yet: ES8311 audio and the M5PM1 PMIC, so no sound
+ * and no battery level. */
 
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
@@ -6,27 +7,22 @@
 #include "hal/hal_spi.h"
 
 /* The display's own bus. A frame goes in one transfer. */
-static const hal_spi_master_config_t spi2_config = {
-    .host = SPI2_HOST, .sck = 40, .mosi = 39, .miso = -1, .max_transfer = 135 * 240 * 2 + 8
-};
-HAL_DEVICE(spi2, .driver = &hal_spi_master_driver, .config = &spi2_config);
+HAL_SPI_MASTER(
+    spi2, .host = SPI2_HOST, .sck = 40, .mosi = 39, .miso = -1, .max_transfer = LCD_FRAME_TRANSFER(135, 240)
+);
 
 /* ST7789, 135x240. */
-static const lcd_config_t display_config = {
-    .pclk_hz = 40000000,
-    .gap = {{52, 40}, {40, 53}, {53, 40}, {40, 52}},
-};
+static const lcd_config_t display_config = {.pclk_hz = 40000000, .gap = LCD_GAP_135X240};
 HAL_DEVICE(
     display, .driver = &st7789_driver, .bus = &spi2, .config = &display_config,
     HAL_PINS({"cs", HAL_SOC_PIN_LOW(41)}, {"dc", HAL_SOC_PIN(45)}, {"reset", HAL_SOC_PIN_LOW(21)})
 );
 
-/* PWM-dimmed backlight. */
-static const pwm_led_config_t backlight_config = {
-    .timer = LEDC_TIMER_0, .channel = LEDC_CHANNEL_7, .freq_hz = 256, .resolution_bits = 13, .fade = true
-};
-HAL_DEVICE(
-    backlight, .driver = &pwm_led_driver, .config = &backlight_config, HAL_PINS({"led", HAL_SOC_PIN(38)})
-);
+PWM_LED_BACKLIGHT(38);
 
-HAL_BOARD("M5StickS3", &spi2, &display, &backlight);
+HAL_DEVICE(ir, HAL_PINS({"tx", HAL_SOC_PIN(46)}, {"rx", HAL_SOC_PIN(42)}));
+
+/* The front button, and the side one. */
+HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(11)}, {"a", HAL_SOC_PIN_LOW(12)}));
+
+HAL_BOARD("M5StickS3", &spi2, &display, &backlight, &ir, &buttons);

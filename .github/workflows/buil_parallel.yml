@@ -76,8 +76,8 @@ jobs:
         run: |
           mkdir release-assets
           source "$IDF_PATH/export.sh"
-          chip=$(tr -d '[:space:]' < boards/${{ matrix.board }}/target)
           build_dir=build-board/${{ matrix.board }}
+          chip=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["extra_esptool_args"]["chip"])' "$build_dir/flasher_args.json")
           read -r flash_mode flash_freq flash_size < <(python3 -c 'import json, sys; settings = json.load(open(sys.argv[1]))["flash_settings"]; print(settings["flash_mode"], settings["flash_freq"], settings["flash_size"])' "$build_dir/flasher_args.json")
           [[ "$flash_size" == "detect" ]] && flash_size=keep
           flash_args=()

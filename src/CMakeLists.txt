@@ -110,7 +110,6 @@ idf_component_register(SRCS
                     "core/dialog/dialog_term.c"
                     "core/dialog/dialog_time.c"
                     "core/dialog/dialog_viewer.c"
-                    "core/device/board_i2c.c"
                     "core/device/device.c"
                     "core/display/display.c"
                     "core/display/display_draw.c"
@@ -221,6 +220,7 @@ idf_component_register(SRCS
                     "hal/hal_charger.c"
                     "hal/hal_coprocessor.c"
                     "hal/hal_display.c"
+                    "hal/hal_encoder.c"
                     "hal/hal_gpio.c"
                     "hal/hal_haptic.c"
                     "hal/hal_hog.c"
@@ -233,6 +233,9 @@ idf_component_register(SRCS
                     "hal/hal_rf.c"
                     "hal/hal_spi.c"
                     "hal/hal_touch.c"
+                    "hal/hal_uart.c"
+                    "hal/drivers/battery/adc_battery.c"
+                    "hal/drivers/battery/axp_battery.c"
                     "hal/drivers/battery/bq27220.c"
                     "hal/drivers/charger/sy6970.c"
                     "hal/drivers/coprocessor/hosted.c"
@@ -249,11 +252,13 @@ idf_component_register(SRCS
                     "hal/drivers/display/lcd.c"
                     "hal/drivers/display/mipi_dsi.c"
                     "hal/drivers/display/uc8253.c"
+                    "hal/drivers/encoder/quadrature.c"
                     "hal/drivers/gpio/aw9523.c"
                     "hal/drivers/gpio/xl9555.c"
                     "hal/drivers/haptic/drv2605.c"
                     "hal/drivers/imu/bhi260ap.c"
                     "hal/drivers/imu/icm20948.c"
+                    "hal/drivers/keypad/matrix.c"
                     "hal/drivers/keypad/tca8418.c"
                     "hal/drivers/led/pwm_led.c"
                     "hal/drivers/led/ws2812.c"
@@ -262,6 +267,7 @@ idf_component_register(SRCS
                     "hal/drivers/rf/cc1101.c"
                     "hal/drivers/rf/sx1262.c"
                     "hal/drivers/touch/cst3530.c"
+                    "hal/drivers/touch/ft5x06.c"
                     "hal/drivers/touch/gt9895.c"
                     "hal/drivers/touch/hi8561_touch.c"
                     "modules/hal/hal_app.c"
@@ -391,8 +397,6 @@ idf_component_register(SRCS
                     esp_lcd
                     esp_driver_ppa
                     esp_lcd_ili9341
-                    esp_lcd_touch
-                    esp_lcd_touch_ft5x06
                     esp_timer
                     esp_pm
                     esp_jpeg
@@ -672,11 +676,9 @@ add_library(bruce_sdk_builtin_input_check OBJECT
 target_include_directories(bruce_sdk_builtin_input_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/input")
-# GPIO and touch access go through core_sdk/gpio.h and core_sdk/pubsub.h only;
-# the one remaining direct ESP-IDF dependency is the keyboard matrix scan's
-# microsecond settle delay (esp_rom_delay_us), which has no core_sdk
-# equivalent and isn't hardware access requiring a permission gate.
-target_link_libraries(bruce_sdk_builtin_input_check PRIVATE idf::esp_rom idf::freertos idf::log)
+# Buttons, keypad and encoder come from the board's HAL devices (src/hal),
+# touch from core_sdk/pubsub.h.
+target_link_libraries(bruce_sdk_builtin_input_check PRIVATE idf::freertos idf::log)
 
 add_library(bruce_sdk_builtin_clock_check OBJECT
             "modules/clock/clock_app.c"
@@ -1019,12 +1021,8 @@ endforeach()
 # - selftest is explicitly permitted to include Core-private headers and call
 #   FreeRTOS/ESP-IDF directly (see selftest.h and migration_plan.md) so it can
 #   validate Core's private internals.
-# - device_bus owns the shared board I2C bus via the same Core-private
-#   core/device/board_i2c.h that core/display/display_driver.c also depends
-#   on for its boot-time (pre-process) backlight init; core_sdk/i2c.h's
-#   process-scoped i2c__open() cannot be used at that boot stage, so this
-#   module is Core-private by necessity rather than SDK-only like other
-#   built-ins.
+# - device_bus polls the board's touch, battery and charger HAL devices
+#   (src/hal) and hands their readings to Core.
 # - modules/privileged/app_settings reads/writes /config/permissions.json
 #   directly via core/storage/storage.h's storage__read_file()/
 #   storage__write_file_atomic(); that path is unconditionally refused by the

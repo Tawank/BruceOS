@@ -40,7 +40,8 @@ idf.py build
 
 This builds the default board (M5 Cardputer). To build for a specific board,
 use `tools/board.py` instead, which picks the right chip target and
-board-specific `sdkconfig.defaults` (see `boards/<board>/`) and puts the
+board-specific files (`boards/<board>/`: `board.c` is the wiring, see
+`src/hal/README.md`, `sdkconfig.defaults` the build options) and puts the
 build output in its own `build-board/<board>/` directory:
 
 ```sh

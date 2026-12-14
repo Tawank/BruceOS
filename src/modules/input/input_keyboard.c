@@ -8,53 +8,15 @@
 #include "input_hotkey.h"
 
 #include "core_sdk/config.h"
-#include "core_sdk/gpio.h"
-#include "core_sdk/i2c.h"
 #include "hal/hal_keypad.h"
 
 #include "esp_log.h"
-#include "esp_rom_sys.h"
 #include "sdkconfig.h"
 
 #define TAG "bruce_input_kb"
 
-#define INPUT__HAS_KEYBOARD (CONFIG_BRUCE_KEYBOARD_ENABLED || CONFIG_BRUCE_KEYBOARD_TCA8418_ENABLED)
-#if CONFIG_BRUCE_KEYBOARD_ENABLED
-#define INPUT__KB_OUT_PINS                                                                                   \
-    {CONFIG_BRUCE_KEYBOARD_OUT0_GPIO, CONFIG_BRUCE_KEYBOARD_OUT1_GPIO, CONFIG_BRUCE_KEYBOARD_OUT2_GPIO}
-#define INPUT__KB_IN_PINS                                                                                    \
-    {CONFIG_BRUCE_KEYBOARD_IN0_GPIO,                                                                         \
-     CONFIG_BRUCE_KEYBOARD_IN1_GPIO,                                                                         \
-     CONFIG_BRUCE_KEYBOARD_IN2_GPIO,                                                                         \
-     CONFIG_BRUCE_KEYBOARD_IN3_GPIO,                                                                         \
-     CONFIG_BRUCE_KEYBOARD_IN4_GPIO,                                                                         \
-     CONFIG_BRUCE_KEYBOARD_IN5_GPIO,                                                                         \
-     CONFIG_BRUCE_KEYBOARD_IN6_GPIO}
-#define INPUT__KB_AUTODETECT_ALT CONFIG_BRUCE_KEYBOARD_AUTODETECT_ALT
-#if CONFIG_BRUCE_KEYBOARD_AUTODETECT_ALT
-#define INPUT__KB_IN_ALT_PINS                                                                                \
-    {CONFIG_BRUCE_KEYBOARD_IN_ALT0_GPIO,                                                                     \
-     CONFIG_BRUCE_KEYBOARD_IN_ALT1_GPIO,                                                                     \
-     CONFIG_BRUCE_KEYBOARD_IN_ALT2_GPIO,                                                                     \
-     CONFIG_BRUCE_KEYBOARD_IN_ALT3_GPIO,                                                                     \
-     CONFIG_BRUCE_KEYBOARD_IN_ALT4_GPIO,                                                                     \
-     CONFIG_BRUCE_KEYBOARD_IN_ALT5_GPIO,                                                                     \
-     CONFIG_BRUCE_KEYBOARD_IN_ALT6_GPIO}
-#endif
-#endif
+#if !CONFIG_BRUCE_KEYBOARD_NONE
 
-#ifndef INPUT__KB_SCAN_SETTLE_US
-#ifdef CONFIG_BRUCE_INPUT_SCAN_SETTLE_US
-#define INPUT__KB_SCAN_SETTLE_US CONFIG_BRUCE_INPUT_SCAN_SETTLE_US
-#else
-#define INPUT__KB_SCAN_SETTLE_US 30
-#endif
-#endif
-
-#if INPUT__HAS_KEYBOARD
-
-#define INPUT__KB_OUT_COUNT 3
-#define INPUT__KB_IN_COUNT 7
 #define INPUT__KB_HOTKEY_NONE BRUCE_CONFIG_HOTKEY_MAX_COUNT
 
 #if CONFIG_BRUCE_KEYBOARD_LAYOUT_TDECK
@@ -106,17 +68,6 @@ static const char *const s_kb_shifted[INPUT__KB_ROWS][INPUT__KB_COLS] = {
 };
 #endif
 
-#if CONFIG_BRUCE_KEYBOARD_ENABLED
-static const int s_kb_out_pins[INPUT__KB_OUT_COUNT] = INPUT__KB_OUT_PINS;
-static const int s_kb_in_pins[INPUT__KB_IN_COUNT] = INPUT__KB_IN_PINS;
-#if INPUT__KB_AUTODETECT_ALT
-static const int s_kb_in_alt_pins[INPUT__KB_IN_COUNT] = INPUT__KB_IN_ALT_PINS;
-#endif
-#endif
-
-#if INPUT__KB_AUTODETECT_ALT
-static bool s_kb_use_alt_in_pins;
-#endif
 static bool s_kb_prev_pressed[INPUT__KB_ROWS][INPUT__KB_COLS];
 static bool s_kb_hotkey_consumed[INPUT__KB_ROWS][INPUT__KB_COLS];
 static bool s_kb_hold_pending[INPUT__KB_ROWS][INPUT__KB_COLS];
@@ -134,198 +85,23 @@ static bool s_kb_opt_held;
 
 static bool s_kb_initialized;
 
-#if CONFIG_BRUCE_KEYBOARD_TCA8418_ENABLED
-static bool s_kb_tca_pressed[INPUT__KB_ROWS][INPUT__KB_COLS];
-#endif
+/* The keys held now, by the keypad's events. */
+static bool s_kb_held[INPUT__KB_ROWS][INPUT__KB_COLS];
 
-#if CONFIG_BRUCE_KEYBOARD_TCA8418_ENABLED
-static const hal_device_t *s_kb_keypad;
-
-#if !CONFIG_BRUCE_KEYBOARD_TCA8418_HAL
-#define INPUT__TCA_REG_CFG 0x01
-#define INPUT__TCA_REG_INT_STAT 0x02
-#define INPUT__TCA_REG_KEY_LCK_EC 0x03
-#define INPUT__TCA_REG_KEY_EVENT_A 0x04
-#define INPUT__TCA_REG_KP_GPIO1 0x1D
-#define INPUT__TCA_REG_KP_GPIO2 0x1E
-#define INPUT__TCA_REG_KP_GPIO3 0x1F
-
-static bruce_i2c_id_t s_kb_tca_bus = BRUCE_I2C_ID_INVALID;
-static uint8_t s_kb_tca_pending;
-
-static bool input__kb_tca_write(uint8_t reg, uint8_t value) {
-    uint8_t data[] = {reg, value};
-    return i2c__write(s_kb_tca_bus, CONFIG_BRUCE_KEYBOARD_TCA8418_I2C_ADDR, data, sizeof(data), 20) == BRUCE_OK;
-}
-
-static bool input__kb_tca_read(uint8_t reg, uint8_t *value) {
-    return i2c__write_read(
-               s_kb_tca_bus, CONFIG_BRUCE_KEYBOARD_TCA8418_I2C_ADDR, &reg, 1, value, 1, 20
-           ) == BRUCE_OK;
-}
-
-static bool input__kb_tca_legacy_init(void) {
-    bruce_i2c_bus_config_t config = {
-        .port = BRUCE_I2C_PORT_AUTO,
-        .sda = CONFIG_BRUCE_BOARD_I2C_SDA_GPIO,
-        .scl = CONFIG_BRUCE_BOARD_I2C_SCL_GPIO,
-        .clock_hz = CONFIG_BRUCE_BOARD_I2C_FREQ_HZ,
-        .enable_internal_pullups = true,
-    };
-    if (i2c__open(&config, &s_kb_tca_bus) != BRUCE_OK) return false;
-
-#if CONFIG_BRUCE_KEYBOARD_LAYOUT_TDECK
-    /* 4 row pins and 10 column pins. */
-    const uint8_t rows = 0x0F, cols_low = 0xFF, cols_high = 0x03;
-#else
-    /* Lowest 7 row pins and lowest 8 column pins form the ADV matrix. */
-    const uint8_t rows = 0x7F, cols_low = 0xFF, cols_high = 0x00;
-#endif
-    if (!input__kb_tca_write(INPUT__TCA_REG_KP_GPIO1, rows) ||
-        !input__kb_tca_write(INPUT__TCA_REG_KP_GPIO2, cols_low) ||
-        !input__kb_tca_write(INPUT__TCA_REG_KP_GPIO3, cols_high)) {
-        return false;
-    }
-
-    /* Drain stale power-on events, clear status, then enable key interrupts.
-     * Polling the FIFO remains authoritative, so a missed GPIO interrupt can
-     * never leave a key stuck. */
-    uint8_t count = 0;
-    if (input__kb_tca_read(INPUT__TCA_REG_KEY_LCK_EC, &count)) {
-        count &= 0x0F;
-        while (count-- > 0) {
-            uint8_t ignored;
-            if (!input__kb_tca_read(INPUT__TCA_REG_KEY_EVENT_A, &ignored)) break;
-        }
-    }
-    return input__kb_tca_write(INPUT__TCA_REG_INT_STAT, 0x03) &&
-           input__kb_tca_write(INPUT__TCA_REG_CFG, 0x01);
-}
-
-/* The next FIFO event, as the HAL's tca8418 driver reads it. */
-static bool input__kb_tca_legacy_next(hal_keypad_event_t *out) {
-    if (s_kb_tca_pending == 0) {
-        uint8_t count = 0;
-        if (!input__kb_tca_read(INPUT__TCA_REG_KEY_LCK_EC, &count)) return false;
-        s_kb_tca_pending = count & 0x0F;
-    }
-    uint8_t event = 0;
-    if (s_kb_tca_pending == 0 || !input__kb_tca_read(INPUT__TCA_REG_KEY_EVENT_A, &event) || (event & 0x7F) == 0) {
-        s_kb_tca_pending = 0;
-        (void)input__kb_tca_write(INPUT__TCA_REG_INT_STAT, 0x01);
-        return false;
-    }
-    s_kb_tca_pending--;
-    uint8_t key = (uint8_t)((event & 0x7F) - 1);
-    *out = (hal_keypad_event_t){.row = key / 10, .col = key % 10, .pressed = (event & 0x80) != 0};
-    return true;
-}
-#endif
-
-static bool input__kb_tca_init(void) {
-    s_kb_keypad = hal_device_first(HAL_CLASS_KEYPAD);
-    if (s_kb_keypad != NULL) return true;
-#if CONFIG_BRUCE_KEYBOARD_TCA8418_HAL
-    return false;
-#else
-    return input__kb_tca_legacy_init();
-#endif
-}
-
-static bool input__kb_tca_next(hal_keypad_event_t *out) {
-    if (s_kb_keypad != NULL) return hal_keypad_next_event(s_kb_keypad, out) == BRUCE_OK;
-#if CONFIG_BRUCE_KEYBOARD_TCA8418_HAL
-    return false;
-#else
-    return input__kb_tca_legacy_next(out);
-#endif
-}
-
-#endif
-
-#if CONFIG_BRUCE_KEYBOARD_ENABLED
-static void input__kb_set_output(uint8_t scan_state) {
-    scan_state &= 0x07;
-    (void)gpio__write(s_kb_out_pins[0], (scan_state & 0x01) ? 1 : 0);
-    (void)gpio__write(s_kb_out_pins[1], (scan_state & 0x02) ? 1 : 0);
-    (void)gpio__write(s_kb_out_pins[2], (scan_state & 0x04) ? 1 : 0);
-}
-
-static uint8_t input__kb_read_inputs(const int *pins) {
-    uint8_t mask = 0;
-    for (int i = 0; i < INPUT__KB_IN_COUNT; ++i) {
-        int level = 1;
-        (void)gpio__read(pins[i], &level);
-        if (level == 0) { mask |= (1U << i); }
-    }
-    return mask;
-}
-#endif
-
-static bool input__kb_scan(bool out_pressed[INPUT__KB_ROWS][INPUT__KB_COLS]) {
-#if CONFIG_BRUCE_KEYBOARD_TCA8418_ENABLED
+static void input__kb_scan(void) {
+    const hal_device_t *keypad = hal_device_first(HAL_CLASS_KEYPAD);
     hal_keypad_event_t event;
-    while (input__kb_tca_next(&event)) {
+    while (hal_keypad_next_event(keypad, &event) == BRUCE_OK) {
 #if CONFIG_BRUCE_KEYBOARD_LAYOUT_TDECK
-        uint8_t x = (uint8_t)(INPUT__KB_COLS - 1 - event.col);
-        uint8_t y = event.row;
-        if (y < INPUT__KB_ROWS) s_kb_tca_pressed[y][x] = event.pressed;
+        int x = INPUT__KB_COLS - 1 - event.col;
+        int y = event.row;
 #else
-        uint8_t x = (uint8_t)(event.row * 2 + (event.col > 3 ? 1 : 0));
-        uint8_t y = (uint8_t)((event.col + 4) % 4);
-        if (event.row < 7 && event.col < 8 && x < INPUT__KB_COLS) s_kb_tca_pressed[y][x] = event.pressed;
+        int x = event.row * 2 + (event.col > 3 ? 1 : 0);
+        int y = event.col % 4;
+        if (event.col >= 8) continue;
 #endif
+        if (x >= 0 && x < INPUT__KB_COLS && y < INPUT__KB_ROWS) s_kb_held[y][x] = event.pressed;
     }
-    memcpy(out_pressed, s_kb_tca_pressed, sizeof(s_kb_tca_pressed));
-    for (int y = 0; y < INPUT__KB_ROWS; ++y) {
-        for (int x = 0; x < INPUT__KB_COLS; ++x) {
-            if (out_pressed[y][x]) return true;
-        }
-    }
-    return false;
-#else
-    bool any = false;
-    memset(out_pressed, 0, sizeof(bool) * INPUT__KB_ROWS * INPUT__KB_COLS);
-
-    for (int scan_state = 0; scan_state < 8; ++scan_state) {
-        input__kb_set_output(scan_state);
-        esp_rom_delay_us(INPUT__KB_SCAN_SETTLE_US);
-
-        const int *in_pins = s_kb_in_pins;
-#if INPUT__KB_AUTODETECT_ALT
-        if (s_kb_use_alt_in_pins) in_pins = s_kb_in_alt_pins;
-#endif
-        uint8_t in_mask = input__kb_read_inputs(in_pins);
-
-#if INPUT__KB_AUTODETECT_ALT
-        /* If primary pins show nothing, try the alternate IN0/IN1 pins. */
-        if (in_mask == 0 && !s_kb_use_alt_in_pins) {
-            uint8_t alt_mask = input__kb_read_inputs(s_kb_in_alt_pins);
-            if (alt_mask != 0) {
-                s_kb_use_alt_in_pins = true;
-                ESP_LOGW(TAG, "keyboard switched to alternate IN0/IN1 pins");
-                in_mask = alt_mask;
-            }
-        }
-#endif
-
-        if (in_mask == 0) { continue; }
-
-        for (int j = 0; j < INPUT__KB_IN_COUNT; ++j) {
-            if ((in_mask & (1U << j)) == 0) { continue; }
-            int x = (scan_state > 3) ? (2 * j) : (2 * j + 1);
-            int y_base = (scan_state > 3) ? (scan_state - 4) : scan_state;
-            int y = 3 - y_base;
-            if (x >= 0 && x < INPUT__KB_COLS && y >= 0 && y < INPUT__KB_ROWS) {
-                out_pressed[y][x] = true;
-                any = true;
-            }
-        }
-    }
-
-    input__kb_set_output(0);
-    return any;
-#endif
 }
 
 static int32_t input__kb_char_code(const char *label) {
@@ -448,30 +224,10 @@ static bool input__kb_match_hotkey(
 }
 
 void input_keyboard__init(void) {
-#if CONFIG_BRUCE_KEYBOARD_TCA8418_ENABLED
-    if (!input__kb_tca_init()) {
-        ESP_LOGE(TAG, "TCA8418 keyboard initialization failed");
+    if (hal_device_first(HAL_CLASS_KEYPAD) == NULL) {
+        ESP_LOGE(TAG, "no keyboard");
         return;
     }
-#else
-    /* Outputs: push-pull, initially low. */
-    for (int i = 0; i < INPUT__KB_OUT_COUNT; ++i) {
-        (void)gpio__configure(s_kb_out_pins[i], BRUCE_GPIO_MODE_OUTPUT, BRUCE_GPIO_PULL_NONE);
-        (void)gpio__write(s_kb_out_pins[i], 0);
-    }
-
-    /* Inputs: pull-up (keys are active-low).  Configure both primary and
-     * alternate sense pins so the autodetect variant can switch at runtime. */
-    for (int i = 0; i < INPUT__KB_IN_COUNT; ++i) {
-        (void)gpio__configure(s_kb_in_pins[i], BRUCE_GPIO_MODE_INPUT, BRUCE_GPIO_PULL_UP);
-    }
-#if INPUT__KB_AUTODETECT_ALT
-    for (int i = 0; i < INPUT__KB_IN_COUNT; ++i) {
-        (void)gpio__configure(s_kb_in_alt_pins[i], BRUCE_GPIO_MODE_INPUT, BRUCE_GPIO_PULL_UP);
-    }
-#endif
-#endif
-
     s_kb_initialized = true;
     memset(s_kb_hold_hotkey, INPUT__KB_HOTKEY_NONE, sizeof(s_kb_hold_hotkey));
 }
@@ -479,17 +235,16 @@ void input_keyboard__init(void) {
 void input_keyboard__poll(void) {
     if (!s_kb_initialized) { return; }
 
-    bool pressed[INPUT__KB_ROWS][INPUT__KB_COLS];
-    (void)input__kb_scan(pressed);
+    input__kb_scan();
 
     /* First pass: update modifier state. */
-    input__kb_update_modifiers(pressed);
+    input__kb_update_modifiers(s_kb_held);
 
     uint64_t now = input__now_ms();
     char hotkey_action[BRUCE_CONFIG_HOTKEY_ACTION_MAX_LEN + 1] = {0};
     for (int y = 0; y < INPUT__KB_ROWS; ++y) {
         for (int x = 0; x < INPUT__KB_COLS; ++x) {
-            bool is_pressed = pressed[y][x];
+            bool is_pressed = s_kb_held[y][x];
             bool was_pressed = s_kb_prev_pressed[y][x];
 
             if (is_pressed && !was_pressed) {

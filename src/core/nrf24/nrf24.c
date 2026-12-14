@@ -4,6 +4,8 @@
 #include "core/spi/spi.h"
 #include "core_sdk/nrf24.h"
 #include "core_sdk/permission.h"
+#include "hal/hal_gpio.h"
+#include "hal/hal_spi.h"
 
 #include <string.h>
 
@@ -35,6 +37,7 @@ static StaticSemaphore_t s_nrf24_mutex_storage;
 static SemaphoreHandle_t s_nrf24_mutex;
 static portMUX_TYPE s_nrf24_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static bruce_spi_id_t s_nrf24_device = BRUCE_SPI_ID_INVALID;
+static int s_nrf24_ce = -1;
 static uint8_t s_nrf24_channel = BRUCE_NRF24_DEFAULT_CHANNEL;
 
 static void nrf24__ensure_mutex(void) {
@@ -44,14 +47,21 @@ static void nrf24__ensure_mutex(void) {
     portEXIT_CRITICAL(&s_nrf24_init_mux);
 }
 
+static int nrf24__pin(const hal_device_t *radio, const char *role) {
+    return hal_pin_soc_gpio(hal_device_pin(radio, role));
+}
+
 void nrf24__get_pins(bruce_nrf24_pins_t *out_pins) {
     if (out_pins == NULL) return;
+    /* board.c's "nrf24": its "cs" and "ce", and the SPI bus it sits on. */
+    const hal_device_t *radio = hal_device_find("nrf24");
+    const hal_spi_master_config_t *bus = hal_spi_bus_config(radio);
     *out_pins = (bruce_nrf24_pins_t){
-        .sck = CONFIG_BRUCE_NRF24_SCK_GPIO,
-        .miso = CONFIG_BRUCE_NRF24_MISO_GPIO,
-        .mosi = CONFIG_BRUCE_NRF24_MOSI_GPIO,
-        .cs = CONFIG_BRUCE_NRF24_CS_GPIO,
-        .ce = CONFIG_BRUCE_NRF24_CE_GPIO,
+        .sck = bus != NULL ? bus->sck : -1,
+        .miso = bus != NULL ? bus->miso : -1,
+        .mosi = bus != NULL ? bus->mosi : -1,
+        .cs = nrf24__pin(radio, "cs"),
+        .ce = nrf24__pin(radio, "ce"),
     };
 }
 
@@ -63,14 +73,20 @@ bruce_result_t nrf24__init(void) {
         return BRUCE_OK;
     }
 
-    bruce_result_t result =
-        gpio__configure_internal(CONFIG_BRUCE_NRF24_CE_GPIO, BRUCE_GPIO_MODE_OUTPUT, BRUCE_GPIO_PULL_NONE);
-    if (result == BRUCE_OK) result = gpio__write_internal(CONFIG_BRUCE_NRF24_CE_GPIO, 0);
+    bruce_nrf24_pins_t pins;
+    nrf24__get_pins(&pins);
+    if (pins.cs < 0 || pins.ce < 0) {
+        xSemaphoreGive(s_nrf24_mutex);
+        return BRUCE_ERR_UNSUPPORTED;
+    }
+    s_nrf24_ce = pins.ce;
+    bruce_result_t result = gpio__configure_internal(pins.ce, BRUCE_GPIO_MODE_OUTPUT, BRUCE_GPIO_PULL_NONE);
+    if (result == BRUCE_OK) result = gpio__write_internal(pins.ce, 0);
     bruce_spi_device_config_t device_config = {
-        .sck = CONFIG_BRUCE_NRF24_SCK_GPIO,
-        .miso = CONFIG_BRUCE_NRF24_MISO_GPIO,
-        .mosi = CONFIG_BRUCE_NRF24_MOSI_GPIO,
-        .cs = CONFIG_BRUCE_NRF24_CS_GPIO,
+        .sck = pins.sck,
+        .miso = pins.miso,
+        .mosi = pins.mosi,
+        .cs = pins.cs,
         .clock_hz = NRF24_SPI_CLOCK_HZ,
         .mode = 0,
     };
@@ -201,18 +217,18 @@ nrf24__scan(uint8_t first_channel, size_t channel_count, uint8_t samples, uint8_
             uint8_t channel = (uint8_t)(first_channel + index);
             result = nrf24__write_register(NRF24_REG_RF_CH, channel);
             if (result != BRUCE_OK) break;
-            result = gpio__write_internal(CONFIG_BRUCE_NRF24_CE_GPIO, 1);
+            result = gpio__write_internal(s_nrf24_ce, 1);
             if (result != BRUCE_OK) break;
             esp_rom_delay_us(140);
             uint8_t rpd = 0;
             result = nrf24__read_register(NRF24_REG_RPD, &rpd);
-            if (gpio__write_internal(CONFIG_BRUCE_NRF24_CE_GPIO, 0) != BRUCE_OK && result == BRUCE_OK) {
+            if (gpio__write_internal(s_nrf24_ce, 0) != BRUCE_OK && result == BRUCE_OK) {
                 result = BRUCE_ERR_IO;
             }
             if (result == BRUCE_OK && (rpd & 1u) != 0) out_activity[index]++;
         }
     }
-    if (gpio__write_internal(CONFIG_BRUCE_NRF24_CE_GPIO, 0) != BRUCE_OK && result == BRUCE_OK) {
+    if (gpio__write_internal(s_nrf24_ce, 0) != BRUCE_OK && result == BRUCE_OK) {
         result = BRUCE_ERR_IO;
     }
     (void)nrf24__write_register(NRF24_REG_CONFIG, 0);

@@ -2,10 +2,10 @@
 
 #include <string.h>
 
-#include "core/device/board_i2c.h"
 #include "core/process/process.h"
 #include "core_sdk/i2c.h"
 #include "core_sdk/permission.h"
+#include "hal/hal_i2c.h"
 
 #include "driver/i2c_master.h"
 #include "esp_err.h"
@@ -21,7 +21,7 @@ typedef struct {
     int sda;
     int scl;
     bool pullups;
-    bool borrowed; /* The board bus, owned by board_i2c.c. */
+    bool borrowed; /* One of board.c's buses. */
     size_t references;
     i2c_master_bus_handle_t handle;
 } i2c__physical_bus_t;
@@ -88,6 +88,19 @@ static void i2c__cleanup(void *context) {
     i2c__unlock();
 }
 
+typedef struct {
+    const bruce_i2c_bus_config_t *want;
+    i2c_master_bus_handle_t match; /* A board bus on exactly these pins. */
+} i2c__scan_t;
+
+static void i2c__scan_bus(const hal_device_t *device, void *context) {
+    i2c__scan_t *scan = context;
+    i2c_master_bus_handle_t bus = hal_i2c_bus(device);
+    if (bus == NULL) return;
+    const hal_i2c_master_config_t *config = device->config;
+    if (config->sda == scan->want->sda && config->scl == scan->want->scl) scan->match = bus;
+}
+
 bruce_result_t i2c__open(const bruce_i2c_bus_config_t *config, bruce_i2c_id_t *out_bus) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_GPIO);
     if (permission != BRUCE_OK) return permission;
@@ -152,13 +165,11 @@ bruce_result_t i2c__open(const bruce_i2c_bus_config_t *config, bruce_i2c_id_t *o
             .glitch_ignore_cnt = 7,
             .flags.enable_internal_pullup = config->enable_internal_pullups,
         };
-        /* Two controllers can't drive the same pins: share the board bus. */
-        int board_sda = -1;
-        int board_scl = -1;
-        if (board_i2c__pins(&board_sda, &board_scl) && config->sda == board_sda && config->scl == board_scl) {
-            bus->handle = board_i2c__acquire();
-            bus->borrowed = bus->handle != NULL;
-        }
+        /* Two controllers can't drive the same pins: share the board's bus. */
+        i2c__scan_t scan = {.want = config};
+        hal__for_each(i2c__scan_bus, &scan);
+        bus->handle = scan.match;
+        bus->borrowed = bus->handle != NULL;
         esp_err_t error = bus->borrowed ? ESP_OK : i2c_new_master_bus(&bus_config, &bus->handle);
         bruce_result_t result = error == ESP_ERR_NOT_FOUND ? BRUCE_ERR_BUSY : i2c__esp_result(error);
         if (result != BRUCE_OK) {

@@ -1,3 +1,6 @@
+# How a board is wired is in boards/<id>/board.c (src/hal/README.md): pins,
+# buses, buttons, battery, radios. Here is only what must be known at build
+# time: code a board has no use for, and sizes.
 menu "Bruce hardware configuration"
 
     config BRUCE_USB_HOST_HUBS
@@ -75,48 +78,6 @@ menu "Bruce hardware configuration"
             build directory (build-board/<id> also sets it from its name).
             Empty: no HAL devices (src/hal/board_none.c).
 
-    menu "Board I2C bus"
-        config BRUCE_BOARD_I2C_ENABLED
-            bool "Shared I2C bus for PMIC/touch/GPIO-expander available"
-            default n
-            help
-                A single I2C bus used internally by HAL drivers - the
-                battery PMIC backend, the backlight GPIO-expander backend,
-                and the touch input driver - each guarded by its own enable
-                option below/elsewhere. This is separate from core/i2c.c's
-                permission-gated, app-facing I2C API: it's a bus owned
-                directly by these drivers, the same way the display driver
-                owns its own SPI bus.
-
-        config BRUCE_BOARD_I2C_HAL
-            bool "Bus from the board file (board.c)"
-            depends on BRUCE_BOARD_I2C_ENABLED
-            default n
-            select BRUCE_KEYBOARD_TCA8418_HAL if BRUCE_KEYBOARD_TCA8418_ENABLED
-            help
-                The first I2C bus in boards/<id>/board.c, with its pins and
-                clock, instead of the three options below. A TCA8418
-                keyboard then comes from board.c too.
-
-        config BRUCE_BOARD_I2C_SDA_GPIO
-            int "Board I2C SDA GPIO"
-            depends on BRUCE_BOARD_I2C_ENABLED && !BRUCE_BOARD_I2C_HAL
-            default 21
-            range 0 48
-
-        config BRUCE_BOARD_I2C_SCL_GPIO
-            int "Board I2C SCL GPIO"
-            depends on BRUCE_BOARD_I2C_ENABLED && !BRUCE_BOARD_I2C_HAL
-            default 22
-            range 0 48
-
-        config BRUCE_BOARD_I2C_FREQ_HZ
-            int "Board I2C clock (Hz)"
-            depends on BRUCE_BOARD_I2C_ENABLED && !BRUCE_BOARD_I2C_HAL
-            default 400000
-            range 100000 1000000
-    endmenu
-
     menu "Display"
         # The panel, its bus, pins and backlight are board.c's "display"
         # and "backlight" devices (src/hal/drivers/display). What stays here
@@ -161,83 +122,12 @@ menu "Bruce hardware configuration"
                 PSRAM, and the theme defaults to the E-paper preset.
     endmenu
 
-    menu "Battery"
-        config BRUCE_BATTERY_ENABLED
-            bool "Battery voltage sense available"
-            default y
-
-        choice BRUCE_BATTERY_BACKEND
-            prompt "Battery sense backend"
-            depends on BRUCE_BATTERY_ENABLED
-            default BRUCE_BATTERY_BACKEND_ADC
-            help
-                Most boards expose a raw ADC1 channel across a voltage
-                divider. Some (M5Stack CoreS3/Core2/StickC-family) instead
-                have an AXP2101 PMIC with a built-in fuel gauge, read over
-                the shared board I2C bus. Others (LilyGO T-Embed CC1101) use
-                a standalone BQ27220 fuel-gauge IC on that same bus instead
-                of a PMIC.
-
-            config BRUCE_BATTERY_BACKEND_ADC
-                bool "Raw ADC1 channel"
-
-            config BRUCE_BATTERY_BACKEND_HAL
-                bool "Board file (board.c)"
-                help
-                    The first battery device in boards/<id>/board.c, such
-                    as a BQ27220 (src/hal/drivers/battery).
-
-            config BRUCE_BATTERY_BACKEND_AXP2101
-                bool "AXP2101 PMIC (I2C)"
-                depends on BRUCE_BOARD_I2C_ENABLED
-
-            config BRUCE_BATTERY_BACKEND_AXP192
-                bool "AXP192 PMIC (I2C)"
-                depends on BRUCE_BOARD_I2C_ENABLED
-                help
-                    Older M5Stack family PMIC (Core2, and others). Unlike
-                    AXP2101 this has no direct battery-percentage register -
-                    it reports raw battery voltage (register 0x78/0x79),
-                    converted to a percentage with the same linear
-                    empty/full millivolt estimate as the ADC backend.
-
-            config BRUCE_BATTERY_BACKEND_BQ27220
-                bool "BQ27220 fuel gauge (I2C)"
-                depends on BRUCE_BOARD_I2C_ENABLED
-                help
-                    TI BQ27220 standalone fuel-gauge IC (e.g. LilyGO
-                    T-Embed CC1101). Like AXP2101 this has a direct
-                    battery-percentage command - StateOfCharge(), standard
-                    command 0x2C, a 16-bit little-endian 0-100 value - so no
-                    voltage-to-percent math is needed.
-        endchoice
-
-        config BRUCE_BATTERY_ADC_CHANNEL
-            int "Battery sense ADC1 channel"
-            depends on BRUCE_BATTERY_ENABLED && BRUCE_BATTERY_BACKEND_ADC
-            default 9
-            range 0 9
-
-        config BRUCE_BATTERY_AXP2101_I2C_ADDR
-            hex "AXP2101 I2C address"
-            depends on BRUCE_BATTERY_ENABLED && BRUCE_BATTERY_BACKEND_AXP2101
-            default 0x34
-
-        config BRUCE_BATTERY_AXP192_I2C_ADDR
-            hex "AXP192 I2C address"
-            depends on BRUCE_BATTERY_ENABLED && BRUCE_BATTERY_BACKEND_AXP192
-            default 0x34
-
-        config BRUCE_BATTERY_BQ27220_I2C_ADDR
-            hex "BQ27220 I2C address"
-            depends on BRUCE_BATTERY_ENABLED && BRUCE_BATTERY_BACKEND_BQ27220
-            default 0x55
-    endmenu
-
     menu "SD card"
         config BRUCE_SD_ENABLED
             bool "SD card slot available"
             default y
+            help
+                The card is wired as board.c's "sd" device.
 
         config BRUCE_SD_SPI_FREQ_KHZ
             int "Maximum SD card SPI clock (kHz)"
@@ -245,55 +135,13 @@ menu "Bruce hardware configuration"
             range 400 40000
             default 20000
 
-        config BRUCE_SD_HAL
-            bool "Pins from the board file (board.c)"
-            depends on BRUCE_SD_ENABLED
-            default n
-            help
-                Use the wiring of board.c's "sd" device.
-
         config BRUCE_SD_NATIVE
             bool "Native four-bit SDMMC on slot 0"
-            depends on BRUCE_SD_ENABLED && BRUCE_SD_HAL && IDF_TARGET_ESP32P4 && !ESP_HOSTED_SDIO_SLOT_0
+            depends on BRUCE_SD_ENABLED && IDF_TARGET_ESP32P4 && !ESP_HOSTED_SDIO_SLOT_0
             default n
             help
                 Use the board's SDMMC pins and leave slot 1 available for
                 the Wi-Fi coprocessor.
-
-        config BRUCE_SD_SPI_HOST
-            int "SD card SPI host"
-            depends on BRUCE_SD_ENABLED && !BRUCE_SD_HAL
-            default 2
-            range 0 2
-            help
-                Numeric spi_host_device_t value. Bruce's radio peripherals
-                (core/spi/spi.c) fix their bus to SPI3_HOST (2); boards that
-                share that bus with the SD card (as the Cardputer does over
-                its Grove port) should use the same value here.
-
-        config BRUCE_SD_PIN_MOSI
-            int "SD card MOSI GPIO"
-            depends on BRUCE_SD_ENABLED && !BRUCE_SD_HAL
-            default 14
-            range 0 48
-
-        config BRUCE_SD_PIN_MISO
-            int "SD card MISO GPIO"
-            depends on BRUCE_SD_ENABLED && !BRUCE_SD_HAL
-            default 39
-            range 0 48
-
-        config BRUCE_SD_PIN_SCK
-            int "SD card SCK GPIO"
-            depends on BRUCE_SD_ENABLED && !BRUCE_SD_HAL
-            default 40
-            range 0 48
-
-        config BRUCE_SD_PIN_CS
-            int "SD card CS GPIO"
-            depends on BRUCE_SD_ENABLED && !BRUCE_SD_HAL
-            default 12
-            range 0 48
     endmenu
 
     menu "Input"
@@ -314,95 +162,18 @@ menu "Bruce hardware configuration"
                 button or key. Increase this if you see spurious repeated
                 events.
 
-        config BRUCE_BUTTON_SELECT_ENABLED
-            bool "Select button available"
-            default y
+        choice BRUCE_KEYBOARD
+            prompt "Keyboard layout"
+            default BRUCE_KEYBOARD_NONE
             help
-                A single central/select button, reported as
-                BRUCE_INPUT_CODE_SELECT (e.g. the Cardputer's G0 button).
+                What the keys of board.c's keypad device (a TCA8418 or a
+                matrix scanned by the SoC) type.
 
-        config BRUCE_BUTTON_SELECT_GPIO
-            int "Select button GPIO"
-            depends on BRUCE_BUTTON_SELECT_ENABLED
-            default 0
-            range 0 48
-
-        config BRUCE_BUTTON_A_ENABLED
-            bool "Button A available"
-            default n
-
-        config BRUCE_BUTTON_A_GPIO
-            int "Button A GPIO"
-            depends on BRUCE_BUTTON_A_ENABLED
-            range 0 48
-
-        config BRUCE_BUTTON_ESC_ENABLED
-            bool "Esc button available"
-            default n
-            help
-                A back/escape button, reported as BRUCE_INPUT_CODE_BACK (Esc).
-
-        config BRUCE_BUTTON_ESC_GPIO
-            int "Esc button GPIO"
-            depends on BRUCE_BUTTON_ESC_ENABLED
-            range 0 48
-
-        config BRUCE_BUTTON_B_ENABLED
-            bool "Button B available"
-            default n
-
-        config BRUCE_BUTTON_B_GPIO
-            int "Button B GPIO"
-            depends on BRUCE_BUTTON_B_ENABLED
-            range 0 48
-
-        config BRUCE_BUTTON_C_ENABLED
-            bool "Button C available"
-            default n
-
-        config BRUCE_BUTTON_C_GPIO
-            int "Button C GPIO"
-            depends on BRUCE_BUTTON_C_ENABLED
-            range 0 48
-
-        config BRUCE_BUTTON_D_ENABLED
-            bool "Button D available"
-            default n
-            help
-                A fifth discrete button, for boards with more than
-                select/A/B/C (e.g. xk404's 5-button d-pad-style layout).
-                Reported as BRUCE_INPUT_CODE_BUTTON_X, since core_sdk/input.h
-                has no dedicated "D" code.
-
-        config BRUCE_BUTTON_D_GPIO
-            int "Button D GPIO"
-            depends on BRUCE_BUTTON_D_ENABLED
-            range 0 48
-
-        config BRUCE_KEYBOARD_ENABLED
-            bool "GPIO matrix keyboard available"
-            default y
-            help
-                A 3-output/7-input GPIO scan matrix keyboard, wired and
-                decoded the way the Cardputer's keyboard is. A board with a
-                different keyboard peripheral (e.g. an I2C co-processor, as
-                on the LilyGO T-Deck) needs its own driver, not this option.
-
-        config BRUCE_KEYBOARD_TCA8418_ENABLED
-            bool "TCA8418 I2C matrix keyboard available"
-            depends on BRUCE_BOARD_I2C_ENABLED
-            default n
-            help
-                A matrix keyboard connected through a TCA8418 keypad
-                controller, as used by the Cardputer ADV and T-Deck MAX.
-
-        choice BRUCE_KEYBOARD_TCA8418_LAYOUT
-            prompt "TCA8418 keyboard layout"
-            depends on BRUCE_KEYBOARD_TCA8418_ENABLED
-            default BRUCE_KEYBOARD_LAYOUT_CARDPUTER
+            config BRUCE_KEYBOARD_NONE
+                bool "No keyboard"
 
             config BRUCE_KEYBOARD_LAYOUT_CARDPUTER
-                bool "Cardputer ADV (7x8 matrix)"
+                bool "Cardputer and Cardputer ADV (7x8 matrix)"
 
             config BRUCE_KEYBOARD_LAYOUT_TDECK
                 bool "T-Deck MAX (4x10 matrix, BlackBerry style)"
@@ -410,199 +181,15 @@ menu "Bruce hardware configuration"
                     Alt types the symbol printed on a key, Sym is Fn, and
                     the microphone key is Esc/Back.
         endchoice
-
-        config BRUCE_KEYBOARD_TCA8418_HAL
-            bool "TCA8418 from the board file (board.c)"
-            depends on BRUCE_KEYBOARD_TCA8418_ENABLED
-            default n
-            help
-                The first keypad device in boards/<id>/board.c; its driver
-                (src/hal/drivers/keypad) has its address, reset pin and
-                matrix. The layout is still chosen above.
-
-        config BRUCE_KEYBOARD_TCA8418_I2C_ADDR
-            hex "TCA8418 I2C address"
-            depends on BRUCE_KEYBOARD_TCA8418_ENABLED && !BRUCE_KEYBOARD_TCA8418_HAL
-            range 0x08 0x77
-            default 0x34
-
-        config BRUCE_INPUT_SCAN_SETTLE_US
-            int "Keyboard scan settle time (us)"
-            default 30
-            range 10 200
-            depends on BRUCE_KEYBOARD_ENABLED
-            help
-                Delay after changing the keyboard scan outputs before reading
-                the sense lines. Increase this if keys are missed.
-
-        config BRUCE_KEYBOARD_AUTODETECT_ALT
-            bool "Autodetect alternate IN0/IN1 pins"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default n
-            help
-                Some Cardputer keyboard membranes use a different pair of
-                sense pins for the first column; when enabled, the scanner
-                falls back to BRUCE_KEYBOARD_IN_ALT*_GPIO if the primary pins
-                read nothing.
-
-        config BRUCE_KEYBOARD_OUT0_GPIO
-            int "Keyboard OUT0 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 8
-            range 0 48
-
-        config BRUCE_KEYBOARD_OUT1_GPIO
-            int "Keyboard OUT1 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 9
-            range 0 48
-
-        config BRUCE_KEYBOARD_OUT2_GPIO
-            int "Keyboard OUT2 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 11
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN0_GPIO
-            int "Keyboard IN0 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 13
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN1_GPIO
-            int "Keyboard IN1 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 15
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN2_GPIO
-            int "Keyboard IN2 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 3
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN3_GPIO
-            int "Keyboard IN3 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 4
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN4_GPIO
-            int "Keyboard IN4 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 5
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN5_GPIO
-            int "Keyboard IN5 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 6
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN6_GPIO
-            int "Keyboard IN6 GPIO"
-            depends on BRUCE_KEYBOARD_ENABLED
-            default 7
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN_ALT0_GPIO
-            int "Keyboard alternate IN0 GPIO"
-            depends on BRUCE_KEYBOARD_AUTODETECT_ALT
-            default 1
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN_ALT1_GPIO
-            int "Keyboard alternate IN1 GPIO"
-            depends on BRUCE_KEYBOARD_AUTODETECT_ALT
-            default 2
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN_ALT2_GPIO
-            int "Keyboard alternate IN2 GPIO"
-            depends on BRUCE_KEYBOARD_AUTODETECT_ALT
-            default 3
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN_ALT3_GPIO
-            int "Keyboard alternate IN3 GPIO"
-            depends on BRUCE_KEYBOARD_AUTODETECT_ALT
-            default 4
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN_ALT4_GPIO
-            int "Keyboard alternate IN4 GPIO"
-            depends on BRUCE_KEYBOARD_AUTODETECT_ALT
-            default 5
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN_ALT5_GPIO
-            int "Keyboard alternate IN5 GPIO"
-            depends on BRUCE_KEYBOARD_AUTODETECT_ALT
-            default 6
-            range 0 48
-
-        config BRUCE_KEYBOARD_IN_ALT6_GPIO
-            int "Keyboard alternate IN6 GPIO"
-            depends on BRUCE_KEYBOARD_AUTODETECT_ALT
-            default 7
-            range 0 48
-    endmenu
-
-    menu "Rotary encoder"
-        config BRUCE_ENCODER_ENABLED
-            bool "Quadrature rotary encoder available"
-            default n
-            help
-                A mechanical quadrature rotary encoder (e.g. M5Stack
-                DinMeter's control knob), decoded in software and
-                synthesized as BRUCE_INPUT_CODE_PREV/NEXT button presses -
-                one pair of pins per detent, direction-dependent. PREV/NEXT
-                rather than UP/DOWN because every screen that handles
-                UP/DOWN already treats PREV/NEXT as equivalent, but not
-                every screen handles UP/DOWN (e.g. the system menu's
-                horizontal carousel) - so PREV/NEXT works everywhere
-                UP/DOWN would have, plus the places it wouldn't have, with
-                no app-side changes either way. The encoder's own push
-                button (if it has one) is a normal button - wire it to
-                BRUCE_BUTTON_SELECT_GPIO or another button slot, not here.
-
-        config BRUCE_ENCODER_PIN_A
-            int "Encoder A (quadrature) GPIO"
-            depends on BRUCE_ENCODER_ENABLED
-            range 0 48
-
-        config BRUCE_ENCODER_PIN_B
-            int "Encoder B (quadrature) GPIO"
-            depends on BRUCE_ENCODER_ENABLED
-            range 0 48
-
-        config BRUCE_ENCODER_STEPS_PER_DETENT
-            int "Quadrature sub-steps per detent"
-            depends on BRUCE_ENCODER_ENABLED
-            default 4
-            range 1 8
-            help
-                How many valid quadrature transitions the decoder should
-                accumulate before it counts one detent (one UP/DOWN press).
-                A typical mechanical encoder is 4 sub-steps per detent -
-                that's the default - but some (e.g. the encoder used on
-                both LilyGO T-Embed variants) only produce 2: the legacy
-                Arduino driver's RotaryDecoder::begin() defaults to
-                stepsPerDetent=2, and both boards' interface.cpp use that
-                default rather than overriding it to 4. Set too high and
-                each detent needs several turns to register; set too low
-                and a single detent fires more than one UP/DOWN.
-
     endmenu
 
     menu "Touch"
         config BRUCE_TOUCH_ENABLED
-            bool "Touchscreen available (I2C)"
-            depends on BRUCE_BOARD_I2C_ENABLED
+            bool "Touchscreen available"
             default n
             help
-                Reports taps as BRUCE_INPUT_TOUCH events (code=x, value=y)
-                on the same queue as buttons/keyboard - see
+                Reports taps on board.c's touch device as BRUCE_INPUT_TOUCH
+                events (code=x, value=y) on the same queue as buttons/keyboard - see
                 core_sdk/input.h. Boards whose only input is a touchscreen
                 (e.g. M5Stack CoreS3, which has no physical buttons at all)
                 need this; apps that want to be usable there must listen
@@ -621,116 +208,6 @@ menu "Bruce hardware configuration"
                 from the top that opens the system menu. They are ordinary
                 hotkeys (SWIPE_LEFT, SWIPE_RIGHT, SWIPE_UP, 1s SWIPE_UP),
                 rebound in the hotkey settings.
-
-        choice BRUCE_TOUCH_CONTROLLER
-            prompt "Touch controller"
-            depends on BRUCE_TOUCH_ENABLED
-            default BRUCE_TOUCH_FT5X06
-
-            config BRUCE_TOUCH_FT5X06
-                bool "FT5x06 / FT6336"
-
-            config BRUCE_TOUCH_CST3530
-                bool "Hynitron CST3530 / CST66xx"
-
-            config BRUCE_TOUCH_HAL
-                bool "Board file (board.c)"
-                help
-                    The first touch device in boards/<id>/board.c; its
-                    driver (src/hal/drivers/touch) has its address, reset
-                    pin and orientation.
-        endchoice
-
-        config BRUCE_TOUCH_I2C_ADDR
-            hex "Touch controller I2C address"
-            depends on BRUCE_TOUCH_ENABLED && !BRUCE_TOUCH_HAL
-            default 0x1A if BRUCE_TOUCH_CST3530
-            default 0x38
-
-        config BRUCE_TOUCH_PIN_RST
-            int "Touch controller RESET GPIO"
-            depends on BRUCE_TOUCH_ENABLED && !BRUCE_TOUCH_HAL
-            default -1
-            range -1 48
-            help
-                -1 if not wired to its own GPIO (e.g. shares the panel's
-                reset line, or has none).
-
-        config BRUCE_TOUCH_PIN_INT
-            int "Touch controller INT GPIO"
-            depends on BRUCE_TOUCH_ENABLED && !BRUCE_TOUCH_HAL
-            default -1
-            range -1 48
-            help
-                -1 to poll on BRUCE_INPUT_POLL_PERIOD_MS instead of using
-                the interrupt line.
-
-        config BRUCE_TOUCH_SWAP_XY
-            bool "Swap X/Y"
-            depends on BRUCE_TOUCH_ENABLED && !BRUCE_TOUCH_HAL
-            default n
-            help
-                Set these three to match whatever
-                BRUCE_DISPLAY_DEFAULT_ROTATION applies to the panel (see the
-                swap_xy/mirror_x/mirror_y used for the same rotation in
-                display_driver__configure_rotation()) - touch coordinates
-                are not re-mapped if the app changes rotation at runtime.
-
-        config BRUCE_TOUCH_MIRROR_X
-            bool "Mirror X"
-            depends on BRUCE_TOUCH_ENABLED && !BRUCE_TOUCH_HAL
-            default n
-
-        config BRUCE_TOUCH_MIRROR_Y
-            bool "Mirror Y"
-            depends on BRUCE_TOUCH_ENABLED && !BRUCE_TOUCH_HAL
-            default n
-    endmenu
-
-    menu "Infrared"
-        config BRUCE_IR_TX_GPIO
-            int "Infrared transmit GPIO"
-            default 44
-            range 0 48
-            help
-                GPIO connected to the active-high infrared transmitter.
-
-        config BRUCE_IR_RX_GPIO
-            int "Infrared receive GPIO"
-            default 1
-            range 0 48
-            help
-                GPIO connected to the active-low infrared receiver output.
-    endmenu
-
-    menu "NRF24"
-        config BRUCE_NRF24_SCK_GPIO
-            int "NRF24 SPI clock GPIO"
-            default 40
-            range 0 48
-
-        config BRUCE_NRF24_MISO_GPIO
-            int "NRF24 SPI MISO GPIO"
-            default 39
-            range 0 48
-
-        config BRUCE_NRF24_MOSI_GPIO
-            int "NRF24 SPI MOSI GPIO"
-            default 14
-            range 0 48
-
-        config BRUCE_NRF24_CS_GPIO
-            int "NRF24 chip-select GPIO"
-            default 1
-            range 0 48
-
-        config BRUCE_NRF24_CE_GPIO
-            int "NRF24 chip-enable GPIO"
-            default 2
-            range 0 48
-            help
-                NRF24 defaults match the external SPI wiring used by Bruce
-                legacy builds. The radio uses SPI3_HOST; IRQ is not required.
     endmenu
 
     menu "GPS"
@@ -738,34 +215,8 @@ menu "Bruce hardware configuration"
             bool "Built-in GPS receiver"
             default n
             help
-                An NMEA receiver on a UART, read by core/gps. It is powered
-                on while apps read it.
-
-        config BRUCE_GPS_UART_PORT
-            int "GPS UART port"
-            depends on BRUCE_GPS_ENABLED
-            range 1 2
-            default 1
-
-        config BRUCE_GPS_RX_GPIO
-            int "GPS RX GPIO (the receiver's TX)"
-            depends on BRUCE_GPS_ENABLED
-            range 0 48
-            default 2
-
-        config BRUCE_GPS_TX_GPIO
-            int "GPS TX GPIO (the receiver's RX)"
-            depends on BRUCE_GPS_ENABLED
-            range 0 48
-            default 16
-
-        config BRUCE_GPS_BAUD
-            int "GPS baud rate"
-            depends on BRUCE_GPS_ENABLED
-            default 9600
-            help
-                Tried first; with no data Core alternates with 9600 (or
-                38400 when this is 9600).
+                An NMEA receiver on a UART, board.c's "gps" device, read by
+                core/gps. It is powered on while apps read it.
     endmenu
 
     menu "Cellular"
@@ -774,60 +225,9 @@ menu "Bruce hardware configuration"
             default n
             select LWIP_PPP_SUPPORT
             help
-                A SIMCom A76xx modem on a UART, driven by core/cellular for
-                voice calls, texts, USSD and mobile data (PPP over CMUX).
-
-        config BRUCE_CELLULAR_UART_PORT
-            int "Modem UART port"
-            depends on BRUCE_CELLULAR_ENABLED
-            range 1 2
-            default 2
-
-        config BRUCE_CELLULAR_RX_GPIO
-            int "Modem RX GPIO (the modem's TXD)"
-            depends on BRUCE_CELLULAR_ENABLED
-            range 0 48
-            default 11
-
-        config BRUCE_CELLULAR_TX_GPIO
-            int "Modem TX GPIO (the modem's RXD)"
-            depends on BRUCE_CELLULAR_ENABLED
-            range 0 48
-            default 10
-
-        config BRUCE_CELLULAR_BAUD
-            int "Modem baud rate"
-            depends on BRUCE_CELLULAR_ENABLED
-            default 115200
-
-        config BRUCE_CELLULAR_FAST_BAUD
-            int "Fastest modem baud rate to try after start (0 = keep the one above)"
-            depends on BRUCE_CELLULAR_ENABLED
-            default 0
-            help
-                Once the modem answers, Core tries 921600, 460800 and 230400
-                (those up to this value) with AT+IPR and keeps the first that
-                works. At 115200 the UART carries about 11 KB/s, less than a
-                128 kbps audio stream needs over mobile data.
-
-        config BRUCE_CELLULAR_RI_GPIO
-            int "GPIO wired to the modem's RI pin (-1 = none)"
-            depends on BRUCE_CELLULAR_ENABLED
-            range -1 48
-            default -1
-            help
-                The modem pulls RI low on an incoming call or text, which wakes
-                the device from sleep.
-
-        config BRUCE_CELLULAR_DTR_GPIO
-            int "GPIO wired to the modem's DTR pin (-1 = none)"
-            depends on BRUCE_CELLULAR_ENABLED
-            range -1 48
-            default -1
-            help
-                Low keeps the modem awake. While the device is suspended it is
-                high, so the modem sleeps too (AT+CSCLK=1) and still wakes for
-                calls and texts, which it reports on RI.
+                A SIMCom A76xx modem on a UART, board.c's "modem" device,
+                driven by core/cellular for voice calls, texts, USSD and
+                mobile data (PPP over CMUX).
     endmenu
 
     menu "Memory"

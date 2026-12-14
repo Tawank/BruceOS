@@ -32,7 +32,7 @@ static int nrf24_app__status(bool gui) {
     snprintf(
         message,
         sizeof(message),
-        "Radio: %s\nSPI3 SCK:%d MISO:%d MOSI:%d\nCS:%d CE:%d",
+        "Radio: %s\nSCK:%d MISO:%d MOSI:%d\nCS:%d CE:%d",
         result == BRUCE_OK && connected ? "connected" : "not found",
         pins.sck,
         pins.miso,
@@ -158,6 +158,15 @@ int nrf24_app_main(int argc, char **argv) {
 
     ArgParser *command = ap_get_cmd_parser(root);
     bool gui = runtime__is_gui_requested();
+    bruce_nrf24_pins_t pins;
+    nrf24__get_pins(&pins);
+    if (pins.cs < 0 && command != info) {
+        static const char message[] = "This board has no NRF24 radio.";
+        if (gui) (void)dialog__message(BRUCE_DIALOG_WARNING, "NRF24", message);
+        else stdio__printf("%s\n", message);
+        ap_free(root);
+        return BRUCE_ERR_UNSUPPORTED;
+    }
     if (command == NULL && gui) {
         ap_free(root);
         return nrf24_app__gui();

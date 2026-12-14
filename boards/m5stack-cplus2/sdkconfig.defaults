@@ -1,46 +1,7 @@
 # M5StickC Plus2 (ESP32-PICO-V3-02, ST7789V2 135x240).
-#
-# Selected via `python tools/board.py m5stack-cplus2 build` (see
-# tools/board.py), which passes this file through SDKCONFIG_DEFAULTS after
-# the shared sdkconfig.defaults. The build system automatically also loads
-# sdkconfig.defaults.esp32 (classic-BT / IRAM tuning) since this target is
-# plain esp32, per ESP-IDF's target-dependent sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32"
 CONFIG_BRUCE_BOARD_ID="m5stack-cplus2"
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
-
-# Display: board.c's "display", an ST7789V2 135x240 on SPI2, and
-# "backlight". Portrait, rotation 3.
-CONFIG_BRUCE_DISPLAY_WIDTH=135
-CONFIG_BRUCE_DISPLAY_HEIGHT=240
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-
-# Battery.
-CONFIG_BRUCE_BATTERY_ENABLED=y
-CONFIG_BRUCE_BATTERY_ADC_CHANNEL=2
-
-# No SD card slot on this board.
+# No SD card slot.
 # CONFIG_BRUCE_SD_ENABLED is not set
-
-# Buttons: A/B/C discrete buttons; no select button.
-# CONFIG_BRUCE_BUTTON_SELECT_ENABLED is not set
-CONFIG_BRUCE_BUTTON_A_ENABLED=y
-CONFIG_BRUCE_BUTTON_A_GPIO=35
-CONFIG_BRUCE_BUTTON_B_ENABLED=y
-CONFIG_BRUCE_BUTTON_B_GPIO=37
-CONFIG_BRUCE_BUTTON_C_ENABLED=y
-CONFIG_BRUCE_BUTTON_C_GPIO=39
-
-# No GPIO matrix keyboard on this board.
-# CONFIG_BRUCE_KEYBOARD_ENABLED is not set
-
-# Infrared.
-CONFIG_BRUCE_IR_TX_GPIO=19
-CONFIG_BRUCE_IR_RX_GPIO=33
-
-# NRF24.
-CONFIG_BRUCE_NRF24_SCK_GPIO=0
-CONFIG_BRUCE_NRF24_MISO_GPIO=33
-CONFIG_BRUCE_NRF24_MOSI_GPIO=32
-CONFIG_BRUCE_NRF24_CS_GPIO=26
-CONFIG_BRUCE_NRF24_CE_GPIO=25

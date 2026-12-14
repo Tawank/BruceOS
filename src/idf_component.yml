@@ -37,9 +37,6 @@ dependencies:
   # ILI9341 isn't built into esp_lcd's core (unlike ST7789); needed by
   # src/hal/drivers/display/lcd.c's ili9341_driver (e.g. m5stack-cores3).
   espressif/esp_lcd_ili9341: ^2.0.2
-  # Touch controller driver for boards with BRUCE_TOUCH_ENABLED (e.g.
-  # m5stack-cores3's FT6336U, which is FT5x06-register-compatible).
-  espressif/esp_lcd_touch_ft5x06: ^1.0.7
   # USB device modes (core/usb/usb_device.c): USB Drive, MTP, keyboard/mouse.
   # Vendored with an MTP patch for LittleFS, see components/esp_tinyusb/BRUCEOS.md.
   espressif/esp_tinyusb:

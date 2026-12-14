@@ -3,6 +3,7 @@
 #include "core_sdk/ir.h"
 #include "core_sdk/permission.h"
 #include "core_sdk/storage.h"
+#include "hal/hal_gpio.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -29,9 +30,12 @@ static StaticSemaphore_t s_ir_mutex_storage;
 static SemaphoreHandle_t s_ir_mutex;
 static portMUX_TYPE s_ir_init_mux = portMUX_INITIALIZER_UNLOCKED;
 
-int ir__tx_pin(void) { return CONFIG_BRUCE_IR_TX_GPIO; }
+/* board.c's "ir" device. */
+static int ir__pin(const char *role) { return hal_pin_soc_gpio(hal_device_pin(hal_device_find("ir"), role)); }
 
-int ir__rx_pin(void) { return CONFIG_BRUCE_IR_RX_GPIO; }
+int ir__tx_pin(void) { return ir__pin("tx"); }
+
+int ir__rx_pin(void) { return ir__pin("rx"); }
 
 static bruce_result_t ir__esp_result(esp_err_t error) {
     if (error == ESP_OK) return BRUCE_OK;
@@ -62,10 +66,12 @@ static bruce_result_t ir__send_symbols(
     const rmt_symbol_word_t *symbols, size_t symbol_count, uint32_t frequency_hz, float duty_cycle,
     uint8_t repeats
 ) {
+    int pin = ir__tx_pin();
+    if (pin < 0) return BRUCE_ERR_UNSUPPORTED;
     rmt_channel_handle_t channel = NULL;
     rmt_encoder_handle_t encoder = NULL;
     rmt_tx_channel_config_t channel_config = {
-        .gpio_num = CONFIG_BRUCE_IR_TX_GPIO,
+        .gpio_num = pin,
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = IR_RESOLUTION_HZ,
         .mem_block_symbols = 64,
@@ -96,7 +102,7 @@ static bruce_result_t ir__send_symbols(
         (void)rmt_del_channel(channel);
     }
     if (encoder != NULL) (void)rmt_del_encoder(encoder);
-    gpio_set_level(CONFIG_BRUCE_IR_TX_GPIO, 0);
+    gpio_set_level(pin, 0);
     return ir__esp_result(error);
 }
 
@@ -318,6 +324,8 @@ bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_
     if (permission != BRUCE_OK) return permission;
     if (timeout_ms == 0 || out == NULL || out_size == 0) return BRUCE_ERR_INVALID_ARGUMENT;
     out[0] = '\0';
+    int pin = ir__rx_pin();
+    if (pin < 0) return BRUCE_ERR_UNSUPPORTED;
     if (!ir__lock()) return BRUCE_ERR_BUSY;
 
     rmt_symbol_word_t *symbols = calloc(IR_RX_SYMBOLS, sizeof(*symbols));
@@ -327,7 +335,7 @@ bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_
     if (symbols == NULL || queue == NULL) goto cleanup;
 
     rmt_rx_channel_config_t channel_config = {
-        .gpio_num = CONFIG_BRUCE_IR_RX_GPIO,
+        .gpio_num = pin,
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = IR_RESOLUTION_HZ,
         .mem_block_symbols = 64,

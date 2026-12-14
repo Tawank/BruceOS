@@ -1,105 +1,11 @@
 # LilyGO T-Display-P4 V1.0, 4.1" AMOLED (ESP32-P4, 16MB flash, 32MB hex
 # PSRAM, an ESP32-C6 for Wi-Fi and Bluetooth). RM69A10 AMOLED on MIPI-DSI, GT9895 touch.
-#
-# Pins from LilyGO's lilygo_device_driver (src/device/t_display_p4/v1/
-# config.h). The devices are boards/lilygo-t-display-p4-amoled/board.c and
-# boards/lilygo-t-display-p4-common/t_display_p4.h; settings shared by
-# every ESP32-P4 board (ESP-Hosted, console) are sdkconfig.defaults.esp32p4.
-CONFIG_IDF_TARGET="esp32p4"
-# HAL devices from boards/lilygo-t-display-p4-amoled/board.c, whatever the build dir.
 CONFIG_BRUCE_BOARD_ID="lilygo-t-display-p4-amoled"
 
-# ---- Chip, flash and memory ----
-
-# The V1.0 board's ESP32-P4 is chip revision v1.0. IDF 6.1 builds for v3.x
-# by default, and one image can't run on both: v1.x needs this, as
-# LilyGO's firmware (built on IDF 5.x, which defaulted to v0.1) had.
-CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
-CONFIG_ESP32P4_REV_MIN_100=y
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
-# A 4 MB app partition: the build is over partitions.csv's 3 MB.
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_esp32p4.csv"
-
-# As LilyGO's lilygobox-espidf: 16-line PSRAM at 200 MHz, code run from a
-# PSRAM copy so flash writes don't stall it, and a 256 KB L2 cache with
-# 128-byte lines. With PSRAM, sdkconfig.defaults.psram applies.
-CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_HEX=y
-CONFIG_SPIRAM_SPEED_200M=y
-CONFIG_SPIRAM_XIP_FROM_PSRAM=y
-CONFIG_CACHE_L2_CACHE_256KB=y
-CONFIG_CACHE_L2_CACHE_LINE_128B=y
-# Internal DMA memory kept for ESP-Hosted's SDIO buffers (LilyGO's value),
-# and its tasks' stacks in PSRAM.
-CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=131072
-CONFIG_ESP_HOSTED_DFLT_TASK_FROM_SPIRAM=y
-
-# ---- Board buses ----
-
-# XL9535, BQ27220, touch on board.c's i2c0; the ES8311 on i2c1 ("speaker").
-CONFIG_BRUCE_BOARD_I2C_ENABLED=y
-CONFIG_BRUCE_BOARD_I2C_HAL=y
-
-# ---- Display ----
-
-# RM69A10, 568x1232 portrait, on MIPI-DSI: board.c's "display", dimmed through
-# "backlight". The screen is drawn inside board.c's AMOLED_MARGIN (24) on
-# every side, clear of the rounded corners: 568 - 48 by 1232 - 48.
+# The 568x1232 panel less board.c's AMOLED_MARGIN (24) on every side, clear
+# of the rounded corners.
 CONFIG_BRUCE_DISPLAY_WIDTH=520
 CONFIG_BRUCE_DISPLAY_HEIGHT=1184
-CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=0
-# 520 px across: text at the size of a 260 px screen.
-CONFIG_BRUCE_DISPLAY_UI_SCALE=2
-
-# ---- Battery ----
-
-# BQ27220 fuel gauge, board.c's "battery"; the LGS4056H charger has no bus.
-CONFIG_BRUCE_BATTERY_ENABLED=y
-CONFIG_BRUCE_BATTERY_BACKEND_HAL=y
-
-# ---- Storage ----
-
-# SD card on native SDMMC slot 0. Hosted Wi-Fi uses slot 1.
-CONFIG_BRUCE_SD_ENABLED=y
-CONFIG_BRUCE_SD_HAL=y
-CONFIG_BRUCE_SD_SPI_FREQ_KHZ=10000
-CONFIG_BRUCE_SD_NATIVE=y
-
-# ---- Input ----
-
-# BOOT is Select; the touch screen does the rest.
-CONFIG_BRUCE_BUTTON_SELECT_ENABLED=y
-CONFIG_BRUCE_BUTTON_SELECT_GPIO=35
-# CONFIG_BRUCE_BUTTON_A_ENABLED is not set
-# CONFIG_BRUCE_BUTTON_B_ENABLED is not set
-# CONFIG_BRUCE_BUTTON_C_ENABLED is not set
-# CONFIG_BRUCE_KEYBOARD_ENABLED is not set
-
-# GT9895, board.c's "touch".
-CONFIG_BRUCE_TOUCH_ENABLED=y
-CONFIG_BRUCE_TOUCH_HAL=y
-# No Esc or launcher key: swipes in from the sides are Esc, up from the
-# bottom the launcher (down from the top is the system menu).
-CONFIG_BRUCE_TOUCH_EDGE_GESTURES=y
-
-# ---- Radios ----
-
-# GPS: Quectel L76K on UART1 at its default 9600 baud. LilyGO names the
-# pins from the module's side: its TX (22) is the ESP's RX.
-CONFIG_BRUCE_GPS_ENABLED=y
-CONFIG_BRUCE_GPS_UART_PORT=1
-CONFIG_BRUCE_GPS_RX_GPIO=22
-CONFIG_BRUCE_GPS_TX_GPIO=23
-CONFIG_BRUCE_GPS_BAUD=9600
-
-# LoRa: board.c's "lora". No infrared or NRF24 on the board itself; left
-# at the Kconfig defaults.
-
-# The DSI DMA is restarted from an interrupt after every frame. With the
-# cache off during a flash write it would wait for the write to end, the frame
-# comes late and the AMOLED flashes cyan; this keeps it running in IRAM.
-CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
 
 # DEBUG (hosted hunt): ESP-Hosted's connect sequence logs at INFO, which
 # the WARN maximum compiles out; main.c sets every tag to INFO after boot.

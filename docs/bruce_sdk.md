@@ -14537,6 +14537,21 @@ True if the device has a keyboard (letter and arrow keys), not just a few button
 
 ---
 
+## input__has_encoder()
+
+```c
+bool input__has_encoder(void);
+```
+
+True if the device has a rotary encoder (a PREV or NEXT press per detent).
+
+### Returns
+
+`bool`
+
+
+---
+
 ## bruce_input_gesture_t()
 
 ```c
@@ -14930,7 +14945,7 @@ requires only `ir`.
 int ir__tx_pin(void);
 ```
 
-Returns the infrared transmitter pin.
+Returns the infrared transmitter pin, or -1 if the board has none.
 
 ### Returns
 
@@ -14945,7 +14960,7 @@ Returns the infrared transmitter pin.
 int ir__rx_pin(void);
 ```
 
-Returns the infrared receiver pin.
+Returns the infrared receiver pin, or -1 if the board has none.
 
 ### Returns
 
@@ -16889,8 +16904,10 @@ bruce_result_t nrf24__probe(bool *out_connected);
 
 Probes for a connected nRF24 radio.
 
-The radio attaches to the shared external SPI3_HOST bus and does not use
-display-owned SPI2_HOST.
+Wired as board.c's "nrf24" device, on an SPI bus it may share with the SD
+card or the display.
+
+@return BRUCE_ERR_UNSUPPORTED on boards without one wired.
 
 ### Parameters
 
@@ -18176,7 +18193,7 @@ zero polls. On failure, *out_status is unchanged.
 sensor readings - that any number of other processes, including ELF/JS
 apps, can subscribe to without ever touching the underlying hardware or
 bus themselves. It exists so that when a physical resource can only
-safely have one owner (see core/device/board_i2c.h), that owner is the
+safely have one owner (such as a touch controller), that owner is the
 only thing that ever opens it; everyone else reads its output as
 messages.
 

@@ -22,7 +22,7 @@ typedef struct {
  * sensor readings - that any number of other processes, including ELF/JS
  * apps, can subscribe to without ever touching the underlying hardware or
  * bus themselves. It exists so that when a physical resource can only
- * safely have one owner (see core/device/board_i2c.h), that owner is the
+ * safely have one owner (such as a touch controller), that owner is the
  * only thing that ever opens it; everyone else reads its output as
  * messages.
  *

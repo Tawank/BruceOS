@@ -27,6 +27,10 @@ typedef struct {
 
 extern const hal_driver_t hal_spi_master_driver;
 
+#define HAL_SPI_MASTER(id, ...)                                                                   \
+    static const hal_spi_master_config_t id##__spi = {__VA_ARGS__};                               \
+    HAL_DEVICE(id, .driver = &hal_spi_master_driver, .config = &id##__spi)
+
 /* The settings of `device`'s parent SPI bus (host and pins), for code that
  * still sets up its own chip on it; NULL when the parent isn't one. */
 const hal_spi_master_config_t *hal_spi_bus_config(const hal_device_t *device);

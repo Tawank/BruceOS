@@ -121,9 +121,9 @@ static bool disk__mount_point_valid(const char *mount_point) {
 }
 
 #if CONFIG_BRUCE_SD_ENABLED
-/* Board-configured SD pins (Kconfig, set per-board in sdkconfig.defaults),
- * shared by disk__mount()'s "sd0" case and disk__mount_sd_boot() below so
- * the two entry points can never disagree on which pins to use. */
+/* Mounts the card on board.c's "sd" device. Shared by disk__mount()'s "sd0"
+ * case and disk__mount_sd_boot() below so the two entry points can never
+ * disagree on which pins to use. */
 static bool disk__sd_mount_default(void) {
 #if CONFIG_BRUCE_QEMU_TEST_MODE
     /* QEMU has no SD card device on the emulated SPI bus, so there is
@@ -133,7 +133,6 @@ static bool disk__sd_mount_default(void) {
      * firmware tests ever get a chance to run. */
     return false;
 #else
-#if CONFIG_BRUCE_SD_HAL
     const hal_device_t *sd = hal_device_find("sd");
 #if CONFIG_BRUCE_SD_NATIVE
     /* The card uses SDMMC slot 0. The Wi-Fi coprocessor uses slot 1. */
@@ -165,16 +164,6 @@ static bool disk__sd_mount_default(void) {
         return false;
     }
     return true;
-#else
-    const storage__sd_config_t config = {
-        .host = (spi_host_device_t)CONFIG_BRUCE_SD_SPI_HOST,
-        .cmd_gpio = CONFIG_BRUCE_SD_PIN_MOSI,
-        .d0_gpio = CONFIG_BRUCE_SD_PIN_MISO,
-        .clk_gpio = CONFIG_BRUCE_SD_PIN_SCK,
-        .d3_gpio = CONFIG_BRUCE_SD_PIN_CS,
-    };
-    return storage__sd_mount(&config);
-#endif
 #endif
 }
 #endif
@@ -228,9 +217,7 @@ bruce_result_t disk__unmount(const char *name_or_mount_point) {
     if (!disk__caller_is_built_in()) return BRUCE_ERR_PERMISSION;
     if (strcmp(name_or_mount_point, "sd0") == 0 || strcmp(name_or_mount_point, "/sdcard") == 0) {
         bruce_result_t result = storage__sd_unmount();
-#if CONFIG_BRUCE_SD_HAL
         if (result == BRUCE_OK) (void)hal_device_power(hal_device_find("sd"), false);
-#endif
         return result;
     }
     int usb = disk__usb_slot(name_or_mount_point);

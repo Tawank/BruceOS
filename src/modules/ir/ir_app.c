@@ -525,6 +525,15 @@ static bruce_result_t ir_app__read_signal_pick(void) {
     return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
 }
 
+/* Not every board has both an IR transmitter and a receiver. */
+static bool ir_app__has_hardware(bool receive, bool gui) {
+    if ((receive ? ir__rx_pin() : ir__tx_pin()) >= 0) return true;
+    const char *message = receive ? "This board has no IR receiver." : "This board has no IR transmitter.";
+    if (gui) (void)dialog__message(BRUCE_DIALOG_WARNING, "Infrared", message);
+    else stdio__printf("%s\n", message);
+    return false;
+}
+
 static int ir_app__gui(void) {
     char message[80];
     snprintf(message, sizeof(message), "TX GPIO %d, RX GPIO %d", ir__tx_pin(), ir__rx_pin());
@@ -543,6 +552,9 @@ static int ir_app__gui(void) {
         const char *action = choices[selected].value;
         if (result == BRUCE_ERR_CANCELLED || strcmp(action, "exit") == 0) return 0;
         if (result != BRUCE_OK) return result;
+        bool receive =
+            strcmp(action, "learn") == 0 || strcmp(action, "quick") == 0 || strcmp(action, "read") == 0;
+        if (!ir_app__has_hardware(receive, true)) continue;
         if (strcmp(action, "tvbgone") == 0) (void)ir_app__tvbgone_pick();
         else if (strcmp(action, "jammer") == 0) (void)ir_app__jammer_pick();
         else if (strcmp(action, "learn") == 0) (void)ir_app__custom_learn();
@@ -725,6 +737,12 @@ int ir_app_main(int argc, char **argv) {
     if (command == NULL && gui) {
         ap_free(root);
         return ir_app__gui();
+    }
+
+    bool receive = command == rx || command == learn || command == learn_custom || command == quick_setup;
+    if (command != NULL && !ir_app__has_hardware(receive, gui)) {
+        ap_free(root);
+        return BRUCE_ERR_UNSUPPORTED;
     }
 
     bruce_result_t result = BRUCE_ERR_INVALID_ARGUMENT;

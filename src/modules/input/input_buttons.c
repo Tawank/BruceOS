@@ -3,59 +3,35 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "input_common.h"
 #include "input_hotkey.h"
 
 #include "core_sdk/gpio.h"
+#include "hal/hal_gpio.h"
 #include "sdkconfig.h"
 
-#define INPUT__HAS_BUTTON_0 CONFIG_BRUCE_BUTTON_SELECT_ENABLED
-#if CONFIG_BRUCE_BUTTON_SELECT_ENABLED
-#define INPUT__PIN_BUTTON_0 CONFIG_BRUCE_BUTTON_SELECT_GPIO
-#define INPUT__BUTTON_0_CODE BRUCE_INPUT_CODE_SELECT
-#endif
-
-#define INPUT__HAS_BUTTON_A CONFIG_BRUCE_BUTTON_A_ENABLED
-#if CONFIG_BRUCE_BUTTON_A_ENABLED
-#define INPUT__PIN_BUTTON_A CONFIG_BRUCE_BUTTON_A_GPIO
-#define INPUT__BUTTON_A_CODE BRUCE_INPUT_CODE_BUTTON_A
-#endif
-
-#define INPUT__HAS_BUTTON_B CONFIG_BRUCE_BUTTON_B_ENABLED
-#if CONFIG_BRUCE_BUTTON_B_ENABLED
-#define INPUT__PIN_BUTTON_B CONFIG_BRUCE_BUTTON_B_GPIO
-#define INPUT__BUTTON_B_CODE BRUCE_INPUT_CODE_BUTTON_B
-#endif
-
-#define INPUT__HAS_BUTTON_C CONFIG_BRUCE_BUTTON_C_ENABLED
-#if CONFIG_BRUCE_BUTTON_C_ENABLED
-#define INPUT__PIN_BUTTON_C CONFIG_BRUCE_BUTTON_C_GPIO
-#define INPUT__BUTTON_C_CODE BRUCE_INPUT_CODE_BUTTON_C
-#endif
-
-#define INPUT__HAS_BUTTON_D CONFIG_BRUCE_BUTTON_D_ENABLED
-#if CONFIG_BRUCE_BUTTON_D_ENABLED
-#define INPUT__PIN_BUTTON_D CONFIG_BRUCE_BUTTON_D_GPIO
-#define INPUT__BUTTON_D_CODE BRUCE_INPUT_CODE_BUTTON_X
-#endif
-
-#define INPUT__HAS_BUTTON_ESC CONFIG_BRUCE_BUTTON_ESC_ENABLED
-#if CONFIG_BRUCE_BUTTON_ESC_ENABLED
-#define INPUT__PIN_BUTTON_ESC CONFIG_BRUCE_BUTTON_ESC_GPIO
-#define INPUT__BUTTON_ESC_CODE BRUCE_INPUT_CODE_BACK
-#endif
+/* The pins of board.c's "buttons" device, by role. */
+static const struct {
+    const char *role;
+    int32_t code;
+} s_roles[] = {
+    {"a",      BRUCE_INPUT_CODE_BUTTON_A},
+    {"b",      BRUCE_INPUT_CODE_BUTTON_B},
+    {"c",      BRUCE_INPUT_CODE_BUTTON_C},
+    {"d",      BRUCE_INPUT_CODE_BUTTON_X}, /* core_sdk/input.h has no "D". */
+    {"select", BRUCE_INPUT_CODE_SELECT  },
+    {"esc",    BRUCE_INPUT_CODE_BACK    },
+};
+#define INPUT__BUTTONS_MAX (sizeof(s_roles) / sizeof(s_roles[0]))
 
 #define INPUT__MAX_TIERS 3
 
-#if INPUT__HAS_BUTTON_A || INPUT__HAS_BUTTON_B || INPUT__HAS_BUTTON_C || INPUT__HAS_BUTTON_D ||              \
-    INPUT__HAS_BUTTON_0 || INPUT__HAS_BUTTON_ESC
-
 typedef struct {
-    int pin;
+    const hal_pin_t *pin;
     int32_t code;
-    bool active_low;
     bool last_stable;
     bool pending;
     bool pending_level;
@@ -68,26 +44,8 @@ typedef struct {
     int32_t held_code;
 } input__button_t;
 
-static input__button_t s_buttons[] = {
-#if INPUT__HAS_BUTTON_A
-    {.pin = INPUT__PIN_BUTTON_A, .code = INPUT__BUTTON_A_CODE, .active_low = true},
-#endif
-#if INPUT__HAS_BUTTON_B
-    {.pin = INPUT__PIN_BUTTON_B, .code = INPUT__BUTTON_B_CODE, .active_low = true},
-#endif
-#if INPUT__HAS_BUTTON_C
-    {.pin = INPUT__PIN_BUTTON_C, .code = INPUT__BUTTON_C_CODE, .active_low = true},
-#endif
-#if INPUT__HAS_BUTTON_D
-    {.pin = INPUT__PIN_BUTTON_D, .code = INPUT__BUTTON_D_CODE, .active_low = true},
-#endif
-#if INPUT__HAS_BUTTON_0
-    {.pin = INPUT__PIN_BUTTON_0, .code = INPUT__BUTTON_0_CODE, .active_low = true},
-#endif
-#if INPUT__HAS_BUTTON_ESC
-    {.pin = INPUT__PIN_BUTTON_ESC, .code = INPUT__BUTTON_ESC_CODE, .active_low = true},
-#endif
-};
+static input__button_t *s_buttons; /* One for each the board has. */
+static size_t s_button_count;
 
 static void input_buttons__fire(input__button_t *btn, size_t tier) {
     const char *action = btn->tiers[tier].action;
@@ -138,24 +96,32 @@ static void input_buttons__on_release(input__button_t *btn, uint64_t now) {
 }
 
 void input_buttons__init(void) {
-    for (size_t i = 0; i < sizeof(s_buttons) / sizeof(s_buttons[0]); ++i) {
-        bruce_gpio_pull_t pull = s_buttons[i].active_low ? BRUCE_GPIO_PULL_UP : BRUCE_GPIO_PULL_DOWN;
+    const hal_device_t *buttons = hal_device_find("buttons");
+    if (buttons == NULL || buttons->pin_count == 0 || s_buttons != NULL) return;
+    s_buttons = calloc(buttons->pin_count, sizeof(*s_buttons));
+    if (s_buttons == NULL) return;
+    for (size_t i = 0; i < INPUT__BUTTONS_MAX; ++i) {
+        const hal_pin_t *pin = hal_device_pin(buttons, s_roles[i].role);
+        if (pin == NULL || s_button_count == buttons->pin_count) continue;
+        s_buttons[s_button_count++] = (input__button_t){.pin = pin, .code = s_roles[i].code};
+        int gpio = hal_pin_soc_gpio(pin);
+        if (gpio < 0) continue; /* The expander's driver set it up. */
+        bruce_gpio_pull_t pull =
+            (pin->flags & HAL_PIN_ACTIVE_LOW) != 0 ? BRUCE_GPIO_PULL_UP : BRUCE_GPIO_PULL_DOWN;
 #if CONFIG_IDF_TARGET_ESP32
         /* GPIO34-39 are input-only pads with no internal pull resistors. */
-        if (s_buttons[i].pin >= 34) pull = BRUCE_GPIO_PULL_NONE;
+        if (gpio >= 34) pull = BRUCE_GPIO_PULL_NONE;
 #endif
-        (void)gpio__configure(s_buttons[i].pin, BRUCE_GPIO_MODE_INPUT, pull);
+        (void)gpio__configure(gpio, BRUCE_GPIO_MODE_INPUT, pull);
     }
 }
 
 void input_buttons__poll(void) {
     uint64_t now = input__now_ms();
-    for (size_t i = 0; i < sizeof(s_buttons) / sizeof(s_buttons[0]); ++i) {
+    for (size_t i = 0; i < s_button_count; ++i) {
         input__button_t *btn = &s_buttons[i];
-        int level = btn->active_low ? 1 : 0;
-        (void)gpio__read(btn->pin, &level);
-        bool raw = level == 0;
-        bool pressed = btn->active_low ? raw : !raw;
+        bool pressed = false;
+        (void)hal_pin_get(btn->pin, &pressed);
 
         if (pressed != btn->last_stable) {
             if (!btn->pending || btn->pending_level != pressed) {
@@ -180,16 +146,8 @@ void input_buttons__poll(void) {
 }
 
 bool input_buttons__busy(void) {
-    for (size_t i = 0; i < sizeof(s_buttons) / sizeof(s_buttons[0]); ++i) {
+    for (size_t i = 0; i < s_button_count; ++i) {
         if (s_buttons[i].pending || s_buttons[i].last_stable) return true;
     }
     return false;
 }
-
-#else
-
-void input_buttons__init(void) {}
-void input_buttons__poll(void) {}
-bool input_buttons__busy(void) { return false; }
-
-#endif

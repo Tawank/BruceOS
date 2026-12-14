@@ -5,6 +5,7 @@
 #include "core_sdk/input.h"
 #include "core_sdk/permission.h"
 #include "core_sdk/runtime.h"
+#include "hal/hal.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -218,12 +219,14 @@ bool input__wait_long_press(const bruce_input_event_t *press, uint32_t long_ms) 
 }
 
 bool input__has_keyboard(void) {
-#if CONFIG_BRUCE_KEYBOARD_ENABLED || CONFIG_BRUCE_KEYBOARD_TCA8418_ENABLED
-    return true;
-#else
+#if CONFIG_BRUCE_KEYBOARD_NONE
     return false;
+#else
+    return true;
 #endif
 }
+
+bool input__has_encoder(void) { return hal_device_first(HAL_CLASS_ENCODER) != NULL; }
 
 /* A mouse counts: its left button touches where it points (core/pointer). */
 bool input__has_touch(void) {

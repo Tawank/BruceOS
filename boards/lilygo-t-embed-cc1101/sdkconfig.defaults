@@ -1,93 +1,11 @@
 # LilyGO T-Embed CC1101 (ESP32-S3, ST7789 170x320 round-corner bar display).
-#
-# Translated from the legacy PlatformIO env (boards/lilygo-t-embed-cc1101/
-# lilygo-t-embed-cc1101.ini + pins_arduino.h's T_EMBED_1101 branch in
-# BrucePIO_legacy). Peripherals with no equivalent in this HAL yet (W5500
-# ethernet, PN532, mic, RGB LED, BadUSB) are not ported.
-#
-# Selected via `python tools/board.py lilygo-t-embed-cc1101 build` (see
-# tools/board.py), which passes this file through SDKCONFIG_DEFAULTS after
-# the shared sdkconfig.defaults. The build system automatically also loads
-# sdkconfig.defaults.esp32s3 if present, per ESP-IDF's target-dependent
-# sdkconfig defaults rule.
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_BRUCE_BOARD_ID="lilygo-t-embed-cc1101"
-
-# PSRAM: 8MB in-package Octal PSRAM (legacy board_build.arduino.memory_type =
-# qio_opi, BOARD_HAS_PSRAM), as on the plain T-Embed. With it,
-# sdkconfig.defaults.psram applies: ELF apps load into PSRAM and the
-# flash-backed swap partition goes.
+# 8 MB of PSRAM in the chip package, octal (the legacy qio_opi).
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
-
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
-
-# Power: board.c's power_hold drives GPIO15 high at boot.
-
-# Board I2C: board.c's i2c0 (Grove port, BQ27220).
-CONFIG_BRUCE_BOARD_I2C_ENABLED=y
-CONFIG_BRUCE_BOARD_I2C_HAL=y
-
-# Display: board.c's "display", an ST7789 170x320 on the SPI2 bus it shares
-# with the SD card, and "backlight" (capped at 254 for its boost converter).
-# Portrait wiring, rotation 3.
 CONFIG_BRUCE_DISPLAY_WIDTH=170
 CONFIG_BRUCE_DISPLAY_HEIGHT=320
 CONFIG_BRUCE_DISPLAY_DEFAULT_ROTATION=3
-
-# Battery: BQ27220 fuel gauge, board.c's "battery".
-CONFIG_BRUCE_BATTERY_ENABLED=y
-CONFIG_BRUCE_BATTERY_BACKEND_HAL=y
-
-# SD card: board.c's "sd", on the display's SPI2 bus (the same wires).
-CONFIG_BRUCE_SD_ENABLED=y
-CONFIG_BRUCE_SD_HAL=y
-
-# Buttons: this board's primary input is a rotary encoder (turn + press,
-# legacy ENCODER_INA/INB/KEY) plus a back button (legacy BK_BTN). The
-# encoder's center press (legacy ENCODER_KEY/SEL_BTN) becomes SELECT
-# (OK/confirm); the back button is the Esc button (a tap opens the system
-# menu, a hold is Esc, by the default hotkeys). Turn motion is handled by
-# the Rotary encoder section below.
-CONFIG_BRUCE_BUTTON_SELECT_ENABLED=y
-CONFIG_BRUCE_BUTTON_SELECT_GPIO=0
-CONFIG_BRUCE_BUTTON_ESC_ENABLED=y
-CONFIG_BRUCE_BUTTON_ESC_GPIO=6
-# CONFIG_BRUCE_BUTTON_A_ENABLED is not set
-# CONFIG_BRUCE_BUTTON_B_ENABLED is not set
-# CONFIG_BRUCE_BUTTON_C_ENABLED is not set
-
-# No GPIO matrix keyboard on this board.
-# CONFIG_BRUCE_KEYBOARD_ENABLED is not set
-
-# Rotary encoder: quadrature turn (legacy ENCODER_INA/INB), synthesized as
-# PREV/NEXT presses (see BRUCE_ENCODER_ENABLED's help text) - works with
-# every existing menu, including horizontal carousels (e.g. the system
-# menu) that only handle PREV/NEXT/LEFT/RIGHT, not just the up/down ones.
-# The center-press part is the SELECT button above, not here.
-CONFIG_BRUCE_ENCODER_ENABLED=y
-CONFIG_BRUCE_ENCODER_PIN_A=4
-CONFIG_BRUCE_ENCODER_PIN_B=5
-# This encoder is 2 quadrature sub-steps per detent, not the usual 4 - the
-# legacy Arduino driver used RotaryDecoder's stepsPerDetent=2 default here
-# (see BRUCE_ENCODER_STEPS_PER_DETENT's help text).
-CONFIG_BRUCE_ENCODER_STEPS_PER_DETENT=2
-# Poll the encoder (and every other input) at 5ms instead of the default
-# 20ms - see the matching comment in boards/lilygo-t-embed/sdkconfig.defaults
-# for why: with only 2 sub-steps per detent, a fast spin can produce both
-# quadrature transitions of a detent within one poll window, and
-# input_encoder.c has no way to recover a transition it never sampled.
-CONFIG_BRUCE_INPUT_POLL_PERIOD_MS=5
-
-# Infrared.
-CONFIG_BRUCE_IR_TX_GPIO=2
-CONFIG_BRUCE_IR_RX_GPIO=1
-
-# NRF24: on the SPI3_HOST radio bus, over the same wires as the display and
-# SD card's SPI2 bus (core/spi/spi.c fixes the radios to SPI3).
-CONFIG_BRUCE_NRF24_SCK_GPIO=11
-CONFIG_BRUCE_NRF24_MISO_GPIO=10
-CONFIG_BRUCE_NRF24_MOSI_GPIO=9
-CONFIG_BRUCE_NRF24_CS_GPIO=44
-CONFIG_BRUCE_NRF24_CE_GPIO=43

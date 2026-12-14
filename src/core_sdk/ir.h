@@ -127,7 +127,7 @@ bruce_result_t ir__transmit_file(const char *path, uint8_t repeats);
  */
 bruce_result_t ir__transmit_record(const char *contents, uint8_t repeats);
 
-/** @brief Returns the infrared transmitter pin. */
+/** @brief Returns the infrared transmitter pin, or -1 if the board has none. */
 int ir__tx_pin(void);
-/** @brief Returns the infrared receiver pin. */
+/** @brief Returns the infrared receiver pin, or -1 if the board has none. */
 int ir__rx_pin(void);
