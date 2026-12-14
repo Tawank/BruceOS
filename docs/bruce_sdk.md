@@ -14676,6 +14676,35 @@ queuing.
 
 ---
 
+## input__forward()
+
+```c
+bruce_result_t input__forward(bruce_process_id_t process_id, const bruce_input_event_t *event);
+```
+
+Sends an input event to an app shown in a process preview tile. Built-in only, not exported to external runtimes.
+
+The app reads it as if it were in front, without coming there. Its input
+ends with its tile. A touch is given in screen pixels, as it was read;
+the app gets it relative to its tile, whose top left corner is 0, 0.
+
+Returns BRUCE_ERR_NOT_FOUND if the app isn't in a tile of the caller, or
+BRUCE_ERR_BUSY if it has too many events waiting.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `process_id` | `bruce_process_id_t` | App to send it to. |
+| `event` | `const bruce_input_event_t *` | Event to send. |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
 # `ir.h`
 
 **Infrared sending and receiving.**

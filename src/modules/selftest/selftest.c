@@ -314,6 +314,7 @@ static const selftest__case_t selftest__cases[] = {
     SELFTEST_CASE(selftest__run_input_peek_case),
     SELFTEST_CASE(selftest__run_input_wait_case),
     SELFTEST_CASE(selftest__run_input_check_case),
+    SELFTEST_CASE(selftest__run_input_forward_case),
     SELFTEST_CASE(selftest__run_input_hotkey_duration_case),
     SELFTEST_CASE(selftest__run_input_hotkey_code_name_case),
     SELFTEST_CASE(selftest__run_input_hotkey_find_case),

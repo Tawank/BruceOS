@@ -1,5 +1,6 @@
 #include "event_loop.h"
 
+#include "core/display/display.h"
 #include "core/pointer/pointer.h"
 #include "core/process/process.h"
 #include "core_sdk/input.h"
@@ -14,8 +15,10 @@
 #include "sdkconfig.h"
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define EVENT_LOOP__QUEUE_LENGTH 16
+#define EVENT_LOOP__FORWARD_LENGTH 8
 
 static StaticSemaphore_t s_mutex_storage;
 static SemaphoreHandle_t s_mutex;
@@ -26,6 +29,23 @@ static bool s_initialized;
 static bruce_process_id_t s_foreground_process_id; /* Gets the input. */
 static bruce_process_id_t s_shown_process_id;      /* Its screen shows; see event_loop__foreground_changed(). */
 static uint32_t s_foreground_epoch;                /* Counts changes of the shown process. */
+
+/* Background apps that got an input__forward() since their tile was set. */
+typedef struct {
+    bruce_process_id_t process_id;
+    bool reading; /* It has read since then. */
+} event_loop__forward_target_t;
+
+typedef struct {
+    bruce_process_id_t process_id;
+    bruce_input_event_t event;
+} event_loop__forward_event_t;
+
+static event_loop__forward_target_t s_forward_targets[BRUCE_DISPLAY_MAX_TILES];
+static size_t s_forward_target_count;
+static uint32_t s_forward_epoch; /* Counts ends of forwarding. */
+static event_loop__forward_event_t s_forward_events[EVENT_LOOP__FORWARD_LENGTH]; /* Oldest first. */
+static size_t s_forward_event_count;
 
 static void event_loop__lock(void) { xSemaphoreTakeRecursive(s_mutex, portMAX_DELAY); }
 
@@ -42,6 +62,47 @@ static bool event_loop__caller_is_foreground_locked(bruce_process_id_t caller) {
 static bool event_loop__caller_is_shown_locked(bruce_process_id_t caller) {
     return event_loop__caller_is_foreground_locked(caller) ||
            (caller != BRUCE_PROCESS_ID_INVALID && caller == s_shown_process_id);
+}
+
+static event_loop__forward_target_t *event_loop__forward_target_locked(bruce_process_id_t process_id) {
+    for (size_t i = 0; i < s_forward_target_count; ++i) {
+        if (s_forward_targets[i].process_id == process_id) return &s_forward_targets[i];
+    }
+    return NULL;
+}
+
+static void event_loop__forward_stop_locked(void) {
+    s_forward_target_count = 0;
+    s_forward_event_count = 0;
+    s_forward_epoch++;
+}
+
+static void event_loop__forward_remove_locked(size_t index) {
+    s_forward_event_count--;
+    memmove(
+        &s_forward_events[index],
+        &s_forward_events[index + 1],
+        (s_forward_event_count - index) * sizeof(s_forward_events[0])
+    );
+}
+
+/* May the caller use input__read() and the like? */
+static bool event_loop__caller_can_read_locked(bruce_process_id_t caller) {
+    return event_loop__caller_is_shown_locked(caller) || event_loop__forward_target_locked(caller) != NULL;
+}
+
+/* The caller's next event. An app under an overlay gets none until the overlay closes. */
+static bool event_loop__next_locked(bruce_process_id_t caller, bruce_input_event_t *out_event, bool remove) {
+    if (event_loop__caller_is_foreground_locked(caller)) {
+        return (remove ? xQueueReceive(s_queue, out_event, 0) : xQueuePeek(s_queue, out_event, 0)) == pdPASS;
+    }
+    for (size_t i = 0; i < s_forward_event_count; ++i) {
+        if (s_forward_events[i].process_id != caller) continue;
+        *out_event = s_forward_events[i].event;
+        if (remove) event_loop__forward_remove_locked(i);
+        return true;
+    }
+    return false;
 }
 
 bruce_result_t event_loop__init(void) {
@@ -80,6 +141,7 @@ void event_loop__deinit(void) {
     s_foreground_process_id = BRUCE_PROCESS_ID_INVALID;
     s_shown_process_id = BRUCE_PROCESS_ID_INVALID;
     s_foreground_epoch++;
+    event_loop__forward_stop_locked();
     event_loop__unlock();
     process_registry__event_wake(owner);
 }
@@ -98,6 +160,7 @@ void event_loop__foreground_changed(bruce_process_id_t process_id, bruce_process
     if (s_shown_process_id != shown_id) {
         s_shown_process_id = shown_id;
         s_foreground_epoch++;
+        event_loop__forward_stop_locked();
     }
     event_loop__unlock();
 }
@@ -111,11 +174,14 @@ bruce_result_t input__read(bruce_input_event_t *out_event, uint32_t timeout_ms) 
         event_loop__unlock();
         return BRUCE_ERR_NOT_INITIALIZED;
     }
-    if (!event_loop__caller_is_shown_locked(caller)) {
+    if (!event_loop__caller_can_read_locked(caller)) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_FOREGROUND;
     }
     uint32_t epoch = s_foreground_epoch;
+    uint32_t forward_epoch = s_forward_epoch;
+    event_loop__forward_target_t *target = event_loop__forward_target_locked(caller);
+    if (target != NULL) target->reading = true;
     event_loop__unlock();
 
     for (;;) {
@@ -125,15 +191,14 @@ bruce_result_t input__read(bruce_input_event_t *out_event, uint32_t timeout_ms) 
             event_loop__unlock();
             return BRUCE_ERR_NOT_INITIALIZED;
         }
-        if (!event_loop__caller_is_shown_locked(caller) || s_foreground_epoch != epoch) {
+        if (!event_loop__caller_can_read_locked(caller) || s_foreground_epoch != epoch ||
+            (target != NULL && s_forward_epoch != forward_epoch)) {
             event_loop__unlock();
             return BRUCE_ERR_NOT_FOREGROUND;
         }
-        /* Under an overlay: no events until it closes. */
-        BaseType_t received =
-            event_loop__caller_is_foreground_locked(caller) ? xQueueReceive(s_queue, out_event, 0) : pdFAIL;
+        bool received = event_loop__next_locked(caller, out_event, true);
         event_loop__unlock();
-        if (received == pdPASS) { return BRUCE_OK; }
+        if (received) { return BRUCE_OK; }
         if (timeout_ms == 0) { return BRUCE_ERR_TIMEOUT; }
         uint32_t remaining = portMAX_DELAY;
         if (timeout_ms != portMAX_DELAY) {
@@ -152,13 +217,15 @@ bruce_result_t input__flush(void) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_INITIALIZED;
     }
-    if (!event_loop__caller_is_shown_locked(caller)) {
+    if (!event_loop__caller_can_read_locked(caller)) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_FOREGROUND;
     }
-    /* The overlay's events aren't the app's to drop. */
+    /* An app that only now notices its forwarded input keeps the event that
+     * woke it: dialogs flush when they open. */
+    event_loop__forward_target_t *target = event_loop__forward_target_locked(caller);
     bruce_input_event_t event;
-    while (event_loop__caller_is_foreground_locked(caller) && xQueueReceive(s_queue, &event, 0) == pdPASS) {}
+    while ((target == NULL || target->reading) && event_loop__next_locked(caller, &event, true)) {}
     event_loop__unlock();
     return BRUCE_OK;
 }
@@ -171,14 +238,13 @@ bruce_result_t input__peek(bruce_input_event_t *out_event) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_INITIALIZED;
     }
-    if (!event_loop__caller_is_shown_locked(caller)) {
+    if (!event_loop__caller_can_read_locked(caller)) {
         event_loop__unlock();
         return BRUCE_ERR_NOT_FOREGROUND;
     }
-    BaseType_t received =
-        event_loop__caller_is_foreground_locked(caller) ? xQueuePeek(s_queue, out_event, 0) : pdFAIL;
+    bool received = event_loop__next_locked(caller, out_event, false);
     event_loop__unlock();
-    return received == pdPASS ? BRUCE_OK : BRUCE_ERR_TIMEOUT;
+    return received ? BRUCE_OK : BRUCE_ERR_TIMEOUT;
 }
 
 bruce_result_t input__wait(uint32_t timeout_ms, int32_t *out_code) {
@@ -265,6 +331,19 @@ bruce_input_gesture_t input__touch_gesture(bruce_input_touch_t *touch, const bru
 bool input__check(int32_t code, bool consume) {
     bruce_process_id_t caller = process__current_id();
     event_loop__lock();
+    event_loop__forward_target_t *target = event_loop__forward_target_locked(caller);
+    if (target != NULL) {
+        target->reading = true;
+        bool found = false;
+        for (size_t i = 0; i < s_forward_event_count && !found; ++i) {
+            const event_loop__forward_event_t *entry = &s_forward_events[i];
+            found = entry->process_id == caller && entry->event.action == BRUCE_INPUT_PRESS &&
+                    entry->event.code == code;
+            if (found && consume) event_loop__forward_remove_locked(i);
+        }
+        event_loop__unlock();
+        return found;
+    }
     if (!s_initialized || !event_loop__caller_is_foreground_locked(caller)) {
         event_loop__unlock();
         return false;
@@ -338,6 +417,62 @@ bruce_result_t input__inject(const bruce_input_event_t *event) {
     event_loop__unlock();
     process_registry__event_wake(owner);
     return sent == pdPASS ? BRUCE_OK : BRUCE_ERR_BUSY;
+}
+
+void event_loop__forward_stop(void) {
+    bruce_process_id_t wake[BRUCE_DISPLAY_MAX_TILES];
+    event_loop__lock();
+    size_t count = s_forward_target_count;
+    for (size_t i = 0; i < count; ++i) wake[i] = s_forward_targets[i].process_id;
+    event_loop__forward_stop_locked();
+    event_loop__unlock();
+    for (size_t i = 0; i < count; ++i) process_registry__event_wake(wake[i]);
+}
+
+bruce_result_t input__forward(bruce_process_id_t process_id, const bruce_input_event_t *event) {
+    if (event == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_input_event_t local = *event;
+    if (!display__screen_to_tile(
+            process_id, event->type == BRUCE_INPUT_TOUCH ? &local.x : NULL,
+            event->type == BRUCE_INPUT_TOUCH ? &local.y : NULL
+        )) {
+        return BRUCE_ERR_NOT_FOUND;
+    }
+
+    bruce_result_t result = BRUCE_OK;
+    event_loop__lock();
+    if (event_loop__forward_target_locked(process_id) == NULL) {
+        if (s_forward_target_count == BRUCE_DISPLAY_MAX_TILES) {
+            event_loop__unlock();
+            return BRUCE_ERR_BUSY;
+        }
+        s_forward_targets[s_forward_target_count++] =
+            (event_loop__forward_target_t){.process_id = process_id};
+    }
+    bool moved = local.type == BRUCE_INPUT_TOUCH && local.action == BRUCE_INPUT_CHANGE;
+    event_loop__forward_event_t *last =
+        s_forward_event_count > 0 ? &s_forward_events[s_forward_event_count - 1] : NULL;
+    if (moved && last != NULL && last->process_id == process_id && last->event.type == BRUCE_INPUT_TOUCH &&
+        last->event.action == BRUCE_INPUT_CHANGE) {
+        /* A busy app needs only where the finger is now, and a drag must not push out its release. */
+        last->event = local;
+    } else if (s_forward_event_count == EVENT_LOOP__FORWARD_LENGTH) {
+        result = BRUCE_ERR_BUSY;
+    } else {
+        s_forward_events[s_forward_event_count++] = (event_loop__forward_event_t){process_id, local};
+    }
+    event_loop__unlock();
+    process_registry__event_wake(process_id);
+    return result;
+}
+
+bool event_loop__forwarded(bruce_process_id_t process_id, bool *out_reading) {
+    event_loop__lock();
+    const event_loop__forward_target_t *target = event_loop__forward_target_locked(process_id);
+    bool forwarded = target != NULL;
+    *out_reading = forwarded && target->reading;
+    event_loop__unlock();
+    return forwarded;
 }
 
 /* The process that captured the mouse; it has it while in the foreground. */

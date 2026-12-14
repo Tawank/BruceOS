@@ -17,10 +17,12 @@
 #include "core_sdk/result.h"
 #include "core_sdk/runtime.h"
 
-#define PROCESS_APP__PREVIEW_HEADER_H 25
-#define PROCESS_APP__PREVIEW_LABEL_H 12
+#define PROCESS_APP__PREVIEW_HEADER_H (25 * display__ui_scale())
+#define PROCESS_APP__PREVIEW_LABEL_H (12 * display__ui_scale())
 #define PROCESS_APP__PREVIEW_BORDER 3
 #define PROCESS_APP__PREVIEW_LONG_PRESS_MS 500u
+#define PROCESS_APP__PREVIEW_BUTTON_LABEL "forward input"
+#define PROCESS_APP__PREVIEW_CHAR_W 6
 
 static int process_app__parse_id(const char *value, bruce_process_id_t *out_id) {
     if (value == NULL || value[0] == '\0') return BRUCE_ERR_INVALID_ARGUMENT;
@@ -157,9 +159,48 @@ process_app__preview_draw_borders(const bruce_display_rect_t *frames, size_t cou
     }
 }
 
-/* Repaints the whole page and hands out fresh tiles; only needed when the page's apps change. */
-static bruce_result_t
-process_app__preview_draw_page(const bruce_process_snapshot_t *processes, size_t count, int selected) {
+/* The "forward input" button, in the header's right corner. */
+static bruce_display_rect_t process_app__preview_button_rect(void) {
+    int scale = display__ui_scale();
+    int w = ((int)strlen(PROCESS_APP__PREVIEW_BUTTON_LABEL) * PROCESS_APP__PREVIEW_CHAR_W + 8) * scale;
+    return (bruce_display_rect_t){display__width() - w - 2 * scale, 3 * scale, w, 18 * scale};
+}
+
+static void process_app__preview_draw_header(bool button, bool forward) {
+    uint16_t pri = config__get_color_primary();
+    uint16_t bg = config__get_color_background();
+    int scale = display__ui_scale();
+    bruce_display_rect_t rect = process_app__preview_button_rect();
+    int right = button ? rect.x : display__width();
+
+    const char *title = "Task Manager";
+    const char *hint = input__has_touch() ? "Task Manager  tap: open  hold: options"
+                                          : "Task Manager  select: open  hold: options  back: exit";
+    int hint_w = (int)strlen(hint) * PROCESS_APP__PREVIEW_CHAR_W * scale;
+    /* Next to the button only a hint that fits; touches don't open anything while forwarding. */
+    if (!forward && (!button || 4 * scale + hint_w <= right)) title = hint;
+    display__set_cursor(4 * scale, 7 * scale);
+    display__print(title);
+
+    if (button) {
+        if (forward) display__fill_rect(rect.x, rect.y, rect.width, rect.height, pri);
+        else display__draw_rect(rect.x, rect.y, rect.width, rect.height, pri);
+        display__set_text_color(forward ? bg : pri);
+        display__set_text_bg_color(forward ? pri : bg);
+        display__set_cursor(rect.x + 4 * scale, rect.y + 5 * scale);
+        display__print(PROCESS_APP__PREVIEW_BUTTON_LABEL);
+        display__set_text_color(pri);
+        display__set_text_bg_color(bg);
+    }
+    int header_y = PROCESS_APP__PREVIEW_HEADER_H;
+    display__draw_line(0, header_y, display__width() - 1, header_y, pri);
+}
+
+/* Repaints the whole page and hands out fresh tiles; only needed when the page's apps or the button
+ * change. It also ends the input forwarded to the apps. */
+static bruce_result_t process_app__preview_draw_page(
+    const bruce_process_snapshot_t *processes, size_t count, int selected, bool button, bool forward
+) {
     bruce_result_t result = display__set_tiles(NULL, 0);
     if (result != BRUCE_OK) { return result; }
     result = display__begin_frame();
@@ -168,16 +209,10 @@ process_app__preview_draw_page(const bruce_process_snapshot_t *processes, size_t
     uint16_t pri = config__get_color_primary();
     uint16_t bg = config__get_color_background();
     display__fill_screen(bg);
-    display__set_text_size(1);
+    display__set_text_size(display__ui_scale());
     display__set_text_color(pri);
     display__set_text_bg_color(bg);
-    display__set_cursor(4, 7);
-    display__print(
-        input__has_touch() ? "Task Manager  tap: open  hold: options"
-                           : "Task Manager  select: open  hold: options  back: exit"
-    );
-    int header_y = PROCESS_APP__PREVIEW_HEADER_H;
-    display__draw_line(0, header_y, display__width() - 1, header_y, pri);
+    process_app__preview_draw_header(button, forward);
     if (count == 0) {
         display__set_cursor(4, PROCESS_APP__PREVIEW_HEADER_H + 6);
         display__print("No background GUI apps");
@@ -246,8 +281,16 @@ static int process_app__preview_hit(size_t count, int x, int y) {
     return -1;
 }
 
+static bool process_app__preview_on_button(int x, int y) {
+    /* A finger is less exact than the outline: the header's whole corner counts. */
+    return x >= process_app__preview_button_rect().x && y < PROCESS_APP__PREVIEW_HEADER_H;
+}
+
 static int process_app__preview_run(bruce_process_snapshot_t *candidates) {
     bruce_input_touch_t touch = {0};
+    bool forward = false;       /* Input goes to the selected app instead of the preview. */
+    bool forward_touch = false; /* The touch going on does, as it started on a tile. */
+    bool button = false;        /* The button for that is on the screen. */
     size_t index = 0;
     bool layout_dirty = true;
     int drawn_selected = -1;
@@ -262,6 +305,14 @@ static int process_app__preview_run(bruce_process_snapshot_t *candidates) {
         if (page_count > BRUCE_DISPLAY_MAX_TILES) page_count = BRUCE_DISPLAY_MAX_TILES;
         int selected = (int)(index - start);
 
+        /* A mouse may come and go meanwhile. */
+        bool want_button = input__has_touch() && page_count > 0;
+        if (want_button != button) {
+            button = want_button;
+            layout_dirty = true;
+        }
+        if (!button) forward = forward_touch = false;
+
         if (page_count != drawn_count) layout_dirty = true;
         for (size_t i = 0; !layout_dirty && i < page_count; ++i) {
             if (candidates[start + i].id != drawn_ids[i]) layout_dirty = true;
@@ -269,8 +320,9 @@ static int process_app__preview_run(bruce_process_snapshot_t *candidates) {
 
         if (layout_dirty || selected != drawn_selected) {
             bruce_result_t draw =
-                layout_dirty ? process_app__preview_draw_page(&candidates[start], page_count, selected)
-                             : process_app__preview_draw_selection(page_count, selected);
+                layout_dirty
+                    ? process_app__preview_draw_page(&candidates[start], page_count, selected, button, forward)
+                    : process_app__preview_draw_selection(page_count, selected);
             if (draw == BRUCE_ERR_BUSY) {
                 (void)runtime__delay(20);
                 continue;
@@ -291,20 +343,46 @@ static int process_app__preview_run(bruce_process_snapshot_t *candidates) {
         if (input_result == BRUCE_ERR_NOT_FOREGROUND) { return 0; }
         if (input_result != BRUCE_OK) { continue; }
         if (event.type == BRUCE_INPUT_TOUCH) {
+            if (forward && event.action == BRUCE_INPUT_PRESS) {
+                bruce_display_rect_t frames[BRUCE_DISPLAY_MAX_TILES];
+                process_app__preview_frames(page_count, frames);
+                int hit = process_app__preview_hit(page_count, event.x, event.y);
+                forward_touch = hit >= 0 && event.y >= frames[hit].y; /* Not on the name above. */
+                if (forward_touch) index = start + (size_t)hit;
+            }
+            if (forward_touch && total > 0) {
+                (void)input__forward(candidates[index].id, &event);
+                if (event.action == BRUCE_INPUT_RELEASE) forward_touch = false;
+                continue;
+            }
             bruce_input_gesture_t gesture = input__touch_gesture(&touch, &event);
             if (gesture == BRUCE_INPUT_GESTURE_SWIPE_LEFT && start + BRUCE_DISPLAY_MAX_TILES < total) {
                 index = start + BRUCE_DISPLAY_MAX_TILES;
             } else if (gesture == BRUCE_INPUT_GESTURE_SWIPE_RIGHT && start > 0) {
                 index = start - BRUCE_DISPLAY_MAX_TILES;
             } else if (gesture == BRUCE_INPUT_GESTURE_TAP || gesture == BRUCE_INPUT_GESTURE_HOLD) {
+                if (button && process_app__preview_on_button(touch.x, touch.y)) {
+                    forward = !forward;
+                    layout_dirty = true;
+                    continue;
+                }
                 int hit = process_app__preview_hit(page_count, touch.x, touch.y);
                 if (hit < 0) continue;
+                if (forward) {
+                    index = start + (size_t)hit;
+                    continue;
+                }
                 if (process_app__preview_open(&candidates[start + (size_t)hit], gesture == BRUCE_INPUT_GESTURE_HOLD)) {
                     return 0;
                 }
                 index = start + (size_t)hit;
                 layout_dirty = true;
             }
+            continue;
+        }
+        /* Keys, buttons and the wheel, even Back: the button turns it off again. */
+        if (forward && total > 0) {
+            (void)input__forward(candidates[index].id, &event);
             continue;
         }
         if (event.action != BRUCE_INPUT_PRESS) { continue; }

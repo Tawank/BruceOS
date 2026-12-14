@@ -397,16 +397,21 @@ static void process__event_wake_locked(bruce_process_id_t id) {
 /* Wakes every process whose input__read() the change ends: the old and new
  * input owners, and the old and new shown ones -- an app shown under an
  * overlay (the system menu) is not the input owner, and must still see that
- * it went to the background, or it never draws its process preview tile. */
+ * it went to the background, or it never draws its process preview tile. A
+ * new shown process also ends input__forward() to background apps; waking the others too is harmless, they just wait again. */
 static void process__foreground_notify_locked(
     bruce_process_id_t previous, bruce_process_id_t previous_shown, bruce_process_id_t current,
     bruce_process_id_t shown
 ) {
     event_loop__foreground_changed(current, shown);
+    if (previous_shown != shown) {
+        for (process__record_t *record = s_processes; record != NULL; record = record->next) {
+            if (record->in_use) xEventGroupSetBits(record->events, PROCESS__EVT_EVENT_WAKE);
+        }
+        return;
+    }
     process__event_wake_locked(previous);
-    if (previous_shown != previous) process__event_wake_locked(previous_shown);
     process__event_wake_locked(current);
-    if (shown != current) process__event_wake_locked(shown);
 }
 
 static bool process__fg_eligible(const process__record_t *record) {

@@ -17,6 +17,13 @@ void event_loop__deinit(void);
  * BRUCE_ERR_NOT_FOREGROUND, so it needn't redraw when the overlay goes. */
 void event_loop__foreground_changed(bruce_process_id_t process_id, bruce_process_id_t shown_id);
 
+/* True while `process_id` gets input__forward() events. `*out_reading` tells
+ * whether it has read since the first one, i.e. noticed that it has input. */
+bool event_loop__forwarded(bruce_process_id_t process_id, bool *out_reading);
+/* The preview tiles changed: their apps have no input until the next
+ * input__forward(), and their input__read() returns. */
+void event_loop__forward_stop(void);
+
 /* While true, injected input is dropped: the press that wakes the device from
  * sleep must not reach the app. */
 void event_loop__set_input_blocked(bool blocked);

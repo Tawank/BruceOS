@@ -38,7 +38,9 @@ static int32_t hid_keyboard__code(uint8_t usage, bool shift) {
         case 0x2e: return shift ? '+' : '=';
         case 0x2f: return shift ? '{' : '[';
         case 0x30: return shift ? '}' : ']';
-        case 0x31: return shift ? '|' : '\\';
+        case 0x31: /* The \| key: many keyboards send one of the non-US codes for it. */
+        case 0x32:
+        case 0x64: return shift ? '|' : '\\';
         case 0x33: return shift ? ':' : ';';
         case 0x34: return shift ? '"' : '\'';
         case 0x35: return shift ? '~' : '`';

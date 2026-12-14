@@ -619,10 +619,11 @@ bruce_result_t dialog__gui_choice(
     bool grid = o->layout == BRUCE_DIALOG_LAYOUT_GRID && !compact;
     bool has_title = title != NULL && title[0] != '\0';
     /* Touchscreens get finger-sized rows, a tap picks a choice, a drag
-     * scrolls, and the selection only shows once a navigation key is used. */
-    bool touch = input__has_touch() && !compact;
+     * scrolls, and the selection only shows once a navigation key is used.
+     * A preview tile takes touches too, but keeps its small rows. */
+    bool touch = input__has_touch();
     int list_row_h = DIALOG__CHAR_H * text_size + 2 * scale;
-    if (touch && list_row_h < DIALOG__TOUCH_ROW_H * scale) list_row_h = DIALOG__TOUCH_ROW_H * scale;
+    if (touch && !compact && list_row_h < DIALOG__TOUCH_ROW_H * scale) list_row_h = DIALOG__TOUCH_ROW_H * scale;
     int title_h = bars || has_title ? char_h + 4 * scale : 0;
     int footer_h = bars && !compact ? char_h + 4 * scale : 0;
     int message_h = search                                                  ? char_h + 4 * scale
@@ -659,7 +660,7 @@ bruce_result_t dialog__gui_choice(
         dialog__choice_rows(grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h, scale);
     int first_row = 0;
 
-    bool show_selection = !touch;
+    bool show_selection = !touch || compact;
     int touch_y = -1, touch_first_row = 0, touch_index = -1;
     uint64_t touch_at = 0;
     bool touch_dragged = false;

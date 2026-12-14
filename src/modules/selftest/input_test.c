@@ -4,11 +4,15 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/process/process.h"
 #include "modules/input/input_hotkey.h"
 
 #include "core_sdk/config.h"
+#include "core_sdk/display.h"
 #include "core_sdk/input.h"
+#include "core_sdk/process.h"
 #include "core_sdk/result.h"
+#include "core_sdk/runtime.h"
 
 bool selftest__run_input_poll_case(void) {
     bruce_input_event_t ev;
@@ -408,4 +412,71 @@ bool selftest__run_input_hotkey_bind_case(void) {
 
     printf("[selftest] input/hotkey-bind: OK\n");
     return true;
+}
+
+static volatile int s_forward_x, s_forward_y;
+static volatile bool s_forward_refused, s_forward_resumed, s_forward_key, s_forward_stays;
+
+/* Reads like an app: parked in the background until its input is back, then until it goes again. */
+static int selftest__forward_reader(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    bruce_input_event_t event;
+    s_forward_refused = input__read(&event, UINT32_MAX) == BRUCE_ERR_NOT_FOREGROUND;
+    s_forward_resumed = display__await_redraw();
+    if (display__begin_frame() == BRUCE_OK) (void)display__present(); /* It drew its tile. */
+    (void)input__flush(); /* As a dialog does when it opens; the touch stays. */
+    if (input__read(&event, 2000) == BRUCE_OK) {
+        s_forward_x = event.x;
+        s_forward_y = event.y;
+    }
+    s_forward_key = input__read(&event, 2000) == BRUCE_OK && event.type == BRUCE_INPUT_KEY && event.code == 'a';
+    /* Back pressed here isn't a lost screen: no waiting for a redraw. */
+    s_forward_stays = !display__await_redraw();
+    s_forward_refused = s_forward_refused && input__read(&event, UINT32_MAX) == BRUCE_ERR_NOT_FOREGROUND;
+    return 0;
+}
+
+bool selftest__run_input_forward_case(void) {
+    s_forward_x = s_forward_y = -1;
+    s_forward_refused = s_forward_resumed = s_forward_key = s_forward_stays = false;
+    process_create_params_t params = {
+        .name = "selftest_forward",
+        .entry = selftest__forward_reader,
+        .built_in = true,
+        .gui_requested = true,
+        .start_in_background = true,
+        .stack_bytes = 4096,
+    };
+    bruce_process_id_t reader = BRUCE_PROCESS_ID_INVALID;
+    if (process_registry__create(&params, &reader) != BRUCE_OK) {
+        printf("[selftest] input/forward: FAIL, process create\n");
+        return false;
+    }
+    (void)runtime__delay(50);
+    /* The tile's top left corner, 0, 0 to the app. */
+    const bruce_input_event_t touch = {
+        .type = BRUCE_INPUT_TOUCH, .action = BRUCE_INPUT_PRESS, .code = BRUCE_INPUT_CODE_TOUCH, .x = 10, .y = 20
+    };
+    const bruce_input_event_t key = {.type = BRUCE_INPUT_KEY, .action = BRUCE_INPUT_PRESS, .code = 'a'};
+    const bruce_display_tile_t tile = {reader, {10, 20, 50, 40}};
+    bool off = input__forward(reader, &touch) == BRUCE_ERR_NOT_FOUND;
+    bool tiled = display__set_tiles(&tile, 1) == BRUCE_OK;
+    bool sent = input__forward(reader, &touch) == BRUCE_OK && input__forward(reader, &key) == BRUCE_OK;
+    (void)runtime__delay(100);
+    bruce_input_event_t event;
+    bool not_ours = input__read(&event, 0) == BRUCE_ERR_TIMEOUT;
+    bool stopped = display__set_tiles(NULL, 0) == BRUCE_OK;
+    bruce_process_status_t status;
+    bool ended = process__wait_status(reader, 2000, &status) == BRUCE_OK;
+    if (!ended) (void)process__kill(reader);
+    bool ok = off && tiled && sent && not_ours && stopped && ended && s_forward_x == 0 && s_forward_y == 0 &&
+              s_forward_key && s_forward_refused && s_forward_resumed && s_forward_stays;
+    printf(
+        "[selftest] input/forward: %s (off=%d tiled=%d sent=%d not_ours=%d ended=%d at=%d,%d key=%d refused=%d "
+        "resumed=%d stays=%d)\n",
+        ok ? "OK" : "FAIL", off, tiled, sent, not_ours, ended, s_forward_x, s_forward_y, s_forward_key,
+        s_forward_refused, s_forward_resumed, s_forward_stays
+    );
+    return ok;
 }

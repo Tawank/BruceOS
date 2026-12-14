@@ -1029,6 +1029,22 @@ static bruce_launcher_launch_t bruce_launcher__take_launch_args(void) {
     return launch;
 }
 
+/* After a cancelled dialog: true to show it again, false if Back cancelled it.
+ * In a preview tile without input it returns every second, so the header
+ * clock keeps ticking, or as soon as there is input. */
+static bool bruce_launcher__await_redraw(void) {
+    const uint32_t step_ms = 20;
+    bruce_input_event_t event;
+    for (uint32_t waited = 0; waited < BRUCE_LAUNCHER_STATUS_REFRESH_MS; waited += step_ms) {
+        if (!process__is_background() || display__width() <= 0 ||
+            input__peek(&event) != BRUCE_ERR_NOT_FOREGROUND) {
+            return display__await_redraw();
+        }
+        if (runtime__delay(step_ms) != BRUCE_OK) return false;
+    }
+    return true;
+}
+
 /* The root menu in the grid layout: Core's grid dialog inside the system
  * window, so it draws, scrolls and takes taps exactly like every other
  * grid. Returns false to leave the launcher (Back), true when the layout
@@ -1078,11 +1094,7 @@ static bool bruce_launcher__run_root_grid(
             continue;
         }
         if (result == BRUCE_ERR_CANCELLED) {
-            /* Shown in a preview tile: redraw every second so the header clock keeps ticking. */
-            bool tiled = process__is_background() && display__width() > 0;
-            bool redraw = tiled ? runtime__delay(BRUCE_LAUNCHER_STATUS_REFRESH_MS) == BRUCE_OK
-                                : display__await_redraw();
-            if (redraw) {
+            if (bruce_launcher__await_redraw()) {
                 keep_input = true; /* See the submenus' same branch. */
                 continue;
             }
@@ -1173,11 +1185,7 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             if (launch == BRUCE_LAUNCHER_LAUNCH_HOME) break;
             if (launch == BRUCE_LAUNCHER_LAUNCH_CONFIG) continue;
             if (result == BRUCE_ERR_CANCELLED) {
-                /* Shown in a preview tile: redraw every second so the header clock keeps ticking. */
-                bool tiled = process__is_background() && display__width() > 0;
-                bool redraw = tiled ? runtime__delay(BRUCE_LAUNCHER_STATUS_REFRESH_MS) == BRUCE_OK
-                                    : display__await_redraw();
-                if (redraw) {
+                if (bruce_launcher__await_redraw()) {
                     /* Foreground was lost (alt-tab, system_menu, ...) and has
                      * now returned: redraw the same menu with the same row
                      * still highlighted (dialog__choice_ex() reports
@@ -1349,8 +1357,10 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
                 selected = bruce_launcher__wrap_index(selected + direction, menu->entry_count);
 
                 /* Only the horizontal carousel has icons worth sliding; the
-                 * vertical list just scrolls its window and redraws. */
-                if (menu->entry_count > 1 && render.layout == BRUCE_LAUNCHER_LAYOUT_CAROUSEL_H) {
+                 * vertical list just scrolls its window and redraws, and a
+                 * preview tile its compact view. */
+                if (menu->entry_count > 1 && render.layout == BRUCE_LAUNCHER_LAYOUT_CAROUSEL_H &&
+                    !bruce_launcher__compact()) {
                     result = bruce_launcher__animate_root_menu(
                         menu, previous, direction, &selected, &theme, &render, &icon_revision
                     );

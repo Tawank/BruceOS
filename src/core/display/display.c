@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core/config/config.h"
+#include "core/event_loop/event_loop.h"
 #include "core/process/process.h"
 #include "core_sdk/config.h"
 #include "core_sdk/memory.h"
@@ -1536,9 +1537,17 @@ bool display__await_redraw(void) {
      * redraw -- callers exit on false. */
     if (snapshot.state == BRUCE_PROCESS_FOREGROUND) return display__viewport_changed();
     if (snapshot.state != BRUCE_PROCESS_BACKGROUND) return false;
+    /* A preview tile with input__forward() works as in front. If it hasn't
+     * read since the first event, it is here for having no input before: it
+     * goes back to reading. */
+    bool reading = false;
+    if (event_loop__forwarded(self, &reading) && reading) return display__viewport_changed();
     do {
         if (runtime__delay(20) != BRUCE_OK || process__snapshot(self, &snapshot) != BRUCE_OK) return false;
-        if (snapshot.state == BRUCE_PROCESS_BACKGROUND && display__viewport_changed()) return true;
+        if (snapshot.state == BRUCE_PROCESS_BACKGROUND &&
+            (display__viewport_changed() || event_loop__forwarded(self, &reading))) {
+            return true;
+        }
     } while (snapshot.state == BRUCE_PROCESS_BACKGROUND);
     return snapshot.state == BRUCE_PROCESS_FOREGROUND;
 }
@@ -1616,7 +1625,25 @@ bruce_result_t display__set_tiles(const bruce_display_tile_t *tiles, size_t coun
     s_dashboard_layout = count > 0;
     if (count > 0) s_tile_owner = caller;
     display__unlock();
+    event_loop__forward_stop();
     return BRUCE_OK;
+}
+
+static int16_t display__clamp_offset(int value, int size) {
+    return (int16_t)(value < 0 ? 0 : value >= size ? size - 1 : value);
+}
+
+bool display__screen_to_tile(bruce_process_id_t process_id, int16_t *x, int16_t *y) {
+    bruce_process_id_t caller = process__current_id();
+    display__lock();
+    display__process_context_t *context = display__find_context_locked(process_id);
+    bool tiled = context != NULL && context->tiled && caller == s_tile_owner;
+    if (tiled && x != NULL && y != NULL) {
+        *x = display__clamp_offset(*x - context->viewport.x, context->viewport.width);
+        *y = display__clamp_offset(*y - context->viewport.y, context->viewport.height);
+    }
+    display__unlock();
+    return tiled;
 }
 
 void display__process_created(bruce_process_id_t process_id, bool gui_requested) {

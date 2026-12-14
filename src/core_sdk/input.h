@@ -279,6 +279,22 @@ bruce_input_gesture_t input__touch_gesture(bruce_input_touch_t *touch, const bru
  */
 bruce_result_t input__inject(const bruce_input_event_t *event);
 
+/**
+ * @brief Sends an input event to an app shown in a process preview tile. Built-in only, not exported to
+ * external runtimes.
+ *
+ * The app reads it as if it were in front, without coming there. Its input
+ * ends with its tile. A touch is given in screen pixels, as it was read;
+ * the app gets it relative to its tile, whose top left corner is 0, 0.
+ *
+ * Returns BRUCE_ERR_NOT_FOUND if the app isn't in a tile of the caller, or
+ * BRUCE_ERR_BUSY if it has too many events waiting.
+ *
+ * @param process_id App to send it to.
+ * @param event Event to send.
+ */
+bruce_result_t input__forward(bruce_process_id_t process_id, const bruce_input_event_t *event);
+
 #ifdef __cplusplus
 }
 #endif
