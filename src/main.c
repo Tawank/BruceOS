@@ -50,6 +50,7 @@
 #include "modules/nrf24/nrf24_app.h"
 #include "modules/rf/rf_app.h"
 #include "modules/player/player_app.h"
+#include "modules/recorder/recorder_app.h"
 #include "modules/privileged/app_settings/app_settings_app.h"
 #if CONFIG_BRUCE_QEMU_TEST_MODE
 #include "modules/selftest/selftest.h"
@@ -181,6 +182,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"less",                 "Page through text",                                         "Content", bnu_less_app_main,            0,     false},
     {"md5sum",               "Print MD5 checksums",                                       "Content", bnu_md5sum_app_main,          0,     false},
     {"player",               "Play audio files",                                          "Content", player_app_main,              0,     false},
+    {"recorder",             "Record sound from the microphone",                          "Content", recorder_app_main,            6144,  true },
     {"rev",                  "Reverse the characters of each line",                       "Content", bnu_rev_app_main,             0,     false},
     {"sed",                  "Edit text with a stream editor script",                     "Content", bnu_sed_app_main,             0,     false},
     {"seq",                  "Print a sequence of numbers",                               "Content", bnu_seq_app_main,             0,     false},

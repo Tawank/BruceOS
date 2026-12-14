@@ -849,38 +849,6 @@ static int config_app__audio_device_gui(bool input) {
     }
 }
 
-#define CONFIG_APP__MIC_TEST_MS 3000
-
-/* Records for a moment and returns the loudest sample in percent, or an error. */
-static int config_app__mic_test(void) {
-    bruce_result_t result = audio__capture_open();
-    if (result != BRUCE_OK) return result;
-    int16_t samples[256];
-    int peak = 0, count = 0;
-    uint64_t started = runtime__now();
-    while (count >= 0 && runtime__now() - started < CONFIG_APP__MIC_TEST_MS) {
-        count = audio__capture_read(samples, sizeof(samples) / sizeof(samples[0]), 500);
-        if (count == 0) count = BRUCE_ERR_TIMEOUT;
-        /* The first moment holds the microphone's power-on click. */
-        if (runtime__now() - started < 500) continue;
-        for (int i = 0; i < count; ++i) {
-            int level = abs(samples[i]);
-            if (level > peak) peak = level;
-        }
-    }
-    (void)audio__capture_close();
-    return count < 0 ? count : (peak * 100 + INT16_MAX / 2) / INT16_MAX;
-}
-
-static void config_app__mic_test_gui(void) {
-    (void)dialog__message_show(BRUCE_DIALOG_INFO, "Microphone", "Speak now...");
-    int peak = config_app__mic_test();
-    char message[64];
-    if (peak < 0) snprintf(message, sizeof(message), "%s", result__to_string(peak));
-    else snprintf(message, sizeof(message), "Loudest sound: %d%%", peak);
-    (void)dialog__message(peak < 0 ? BRUCE_DIALOG_ERROR : BRUCE_DIALOG_INFO, "Microphone", message);
-}
-
 /* Lists the devices, or selects one by its place in that list. */
 static int config_app__audio_device_cli(bool input, const char *number) {
     config_audio_devices_t list;
@@ -913,12 +881,11 @@ static int config_app__audio_gui(void) {
             {.label = volume_label,  .value = "volume" },
             {.label = "Output device", .value = "output"},
             {.label = "Microphone", .value = "microphone"},
-            {.label = "Test microphone", .value = "test"},
             {.label = "Back",        .value = "back"   },
         };
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_ex("Audio", NULL, choices, 6, &selected, BRUCE_DIALOG_WINDOW);
-        const char *action = result == BRUCE_OK && selected < 6 ? choices[selected].value : "back";
+        bruce_result_t result = dialog__choice_ex("Audio", NULL, choices, 5, &selected, BRUCE_DIALOG_WINDOW);
+        const char *action = result == BRUCE_OK && selected < 5 ? choices[selected].value : "back";
         bool back = result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && strcmp(action, "back") == 0);
         if (!back && result == BRUCE_OK) {
             if (strcmp(action, "enabled") == 0) {
@@ -927,8 +894,6 @@ static int config_app__audio_gui(void) {
                 result = config_app__audio_device_gui(false);
             } else if (strcmp(action, "microphone") == 0) {
                 result = config_app__audio_device_gui(true);
-            } else if (strcmp(action, "test") == 0) {
-                config_app__mic_test_gui();
             } else if (strcmp(action, "volume") == 0) {
                 bruce_dialog_choice_t volume_choices[6];
                 for (size_t i = 0; i < 6; ++i)
@@ -947,8 +912,7 @@ static int config_app__audio_gui(void) {
 }
 
 static int config_app__audio_cli(
-    ArgParser *audio_parser, ArgParser *enabled, ArgParser *volume, ArgParser *output, ArgParser *microphone,
-    ArgParser *mic_test
+    ArgParser *audio_parser, ArgParser *enabled, ArgParser *volume, ArgParser *output, ArgParser *microphone
 ) {
     ArgParser *action = ap_get_cmd_parser(audio_parser);
     if (action == NULL) {
@@ -980,12 +944,6 @@ static int config_app__audio_cli(
     }
     if (action == output) return config_app__audio_device_cli(false, ap_get_arg(output, "number"));
     if (action == microphone) return config_app__audio_device_cli(true, ap_get_arg(microphone, "number"));
-    if (action == mic_test) {
-        int peak = config_app__mic_test();
-        if (peak < 0) return peak;
-        stdio__printf("Loudest sound: %d%%\n", peak);
-        return BRUCE_OK;
-    }
     return BRUCE_ERR_INVALID_ARGUMENT;
 }
 
@@ -1849,7 +1807,6 @@ int config_app_main(int argc, char **argv) {
     ArgParser *audio_volume = audio != NULL ? ap_new_cmd(audio, "volume") : NULL;
     ArgParser *audio_output = audio != NULL ? ap_new_cmd(audio, "output") : NULL;
     ArgParser *audio_microphone = audio != NULL ? ap_new_cmd(audio, "microphone") : NULL;
-    ArgParser *audio_mic_test = audio != NULL ? ap_new_cmd(audio, "mic-test") : NULL;
     ArgParser *mobile = ap_new_cmd(root, "mobile");
     ArgParser *led = ap_new_cmd(root, "led");
     ArgParser *usb = ap_new_cmd(root, "usb");
@@ -1895,7 +1852,6 @@ int config_app_main(int argc, char **argv) {
         audio_volume,
         audio_output,
         audio_microphone,
-        audio_mic_test,
         mobile,
         led,
         usb,
@@ -1981,7 +1937,6 @@ int config_app_main(int argc, char **argv) {
     ap_add_optional_arg(audio_output, "number", "Number in the list");
     ap_set_helptext(audio_microphone, "List the microphones or select one.");
     ap_add_optional_arg(audio_microphone, "number", "Number in the list");
-    ap_set_helptext(audio_mic_test, "Record for 3 seconds and show the loudest sound.");
     ap_set_helptext(mobile, "Mobile data: data on|off, apn <name> (none: automatic).");
     ap_add_optional_arg(mobile, "setting", "data or apn");
     ap_add_optional_arg(mobile, "value", "on/off, or the APN");
@@ -2039,7 +1994,7 @@ int config_app_main(int argc, char **argv) {
         result = gui ? config_app__mobile_gui() : config_app__mobile_cli(mobile);
     } else if (audio_hierarchy) {
         result = gui ? config_app__audio_gui() : config_app__audio_cli(
-                           audio, audio_enabled, audio_volume, audio_output, audio_microphone, audio_mic_test
+                           audio, audio_enabled, audio_volume, audio_output, audio_microphone
                        );
     } else if (display_hierarchy) {
         result = gui ? config_app__display_gui()

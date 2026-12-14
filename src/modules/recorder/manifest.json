@@ -1,0 +1,26 @@
+{
+  "appName": "Recorder",
+  "entryPoint": "recorder_app_main",
+  "appIcon": "icon:microphone",
+  "coreAbiVersion": 4,
+  "permissions": [
+    "microphone",
+    "storage",
+    "config"
+  ],
+  "stackSize": 6144,
+  "singleInstance": true,
+  "build": {
+    "sources": [
+      "recorder_app.c",
+      "recorder_spectrum.c",
+      "recorder_take.c"
+    ],
+    "includeDirs": [
+      "."
+    ],
+    "targets": [
+      "elf"
+    ]
+  }
+}
