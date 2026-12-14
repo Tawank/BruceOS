@@ -3,6 +3,7 @@
 #include "dialog_gui_common.h"
 
 #include "core/config/config.h"
+#include "core/display/display.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@
 #include "core_sdk/display.h"
 #include "core_sdk/icon.h"
 #include "core_sdk/input.h"
+#include "core_sdk/process.h"
 #include "core_sdk/runtime.h"
 
 /* Mirrors the active font's cell size (display__get_font_metrics()) as
@@ -509,12 +511,15 @@ static bool dialog__gui_compact(int w, int h) {
     return w * h * 4 < display__screen_width() * display__screen_height();
 }
 
+/* A desktop's window has a frame, and the desktop a clock: the system window's would be a second one. */
+static bool dialog__framed(void) { return s_window_renderer_set && !display__shows_windows(process__current_id()); }
+
 bruce_result_t dialog__draw_window(bruce_dialog_window_area_t *out_area) {
     if (out_area == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
     int w = display__width();
     int h = display__height();
     *out_area = (bruce_dialog_window_area_t){.width = w, .height = h};
-    if (!s_window_renderer_set) {
+    if (!dialog__framed()) {
         uint16_t pri, sec, bg, surface, text, muted, border, success, warning, error;
         dialog__get_colors(&pri, &sec, &bg, &surface, &text, &muted, &border, &success, &warning, &error);
         return display__fill_screen(bg);
@@ -573,6 +578,7 @@ bruce_result_t dialog__gui_choice(
     int h = display__height();
     bool compact = dialog__gui_compact(w, h);
     bool window = o->style == BRUCE_DIALOG_STYLE_WINDOW && s_window_renderer_set;
+    bool framed = window && dialog__framed(); /* Otherwise only its content, up to the edges. */
     /* A quarter-screen preview tile stays at 1x: it shows the layout, not readable text. */
     int scale = compact ? 1 : dialog__ui_scale();
     int margin = DIALOG__MARGIN * scale;
@@ -585,9 +591,9 @@ bruce_result_t dialog__gui_choice(
     bool bars = false; /* A title bar on top and a footer bar below. */
     int text_size;
     if (window) {
-        if (compact) {
+        if (framed && compact) {
             pad_top = wr->compact_padding_top;
-        } else {
+        } else if (framed) {
             pad_left = wr->padding_left * scale;
             pad_top = wr->padding_top * scale;
             pad_right = wr->padding_right * scale;
@@ -644,7 +650,7 @@ bruce_result_t dialog__gui_choice(
     (void)error;
     /* What body text sits on: the panel's surface, or the background. */
     bruce_display_color_t fill = panel ? surface : bg;
-    uint32_t refresh_interval_ms = window && wr->draw_status != NULL ? wr->status_refresh_interval_ms : 0;
+    uint32_t refresh_interval_ms = framed && wr->draw_status != NULL ? wr->status_refresh_interval_ms : 0;
 
     size_t query_len = 0;
     int *order = NULL;
@@ -729,7 +735,7 @@ bruce_result_t dialog__gui_choice(
                 first_row = selected_row - rows.rows + 1;
             }
 
-            if (window && !border_drawn) {
+            if (framed && !border_drawn) {
                 if (wr->draw_border != NULL) wr->draw_border(s_window_renderer_context);
                 border_drawn = true;
             }
@@ -806,7 +812,7 @@ bruce_result_t dialog__gui_choice(
                     display__draw_right_string(o->footer, left + viewport_w - margin, bottom - footer_h + margin);
                 }
             }
-            if (window && wr->draw_status != NULL) wr->draw_status(s_window_renderer_context);
+            if (framed && wr->draw_status != NULL) wr->draw_status(s_window_renderer_context);
             frame_result = display__present();
             if (frame_result != BRUCE_OK) {
                 result = frame_result == BRUCE_ERR_NOT_FOREGROUND ? BRUCE_ERR_CANCELLED : frame_result;

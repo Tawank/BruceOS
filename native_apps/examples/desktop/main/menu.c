@@ -55,8 +55,7 @@ static void menu__add_row(desktop_t *desktop, const char *icon, const char *labe
     if (submenu) (void)lvgl__icon_create(row, "arrow-right", 10 * scale);
 }
 
-/* Rows: "Back" in a submenu, the entries, and "Leave desktop" in the main menu. */
-static void menu__fill(desktop_t *desktop) {
+static void menu__create(desktop_t *desktop) {
     int scale = desktop->scale;
     if (desktop->menu != NULL) lv_obj_delete(desktop->menu);
     desktop->menu = desktop__box(lv_screen_active());
@@ -67,7 +66,28 @@ static void menu__fill(desktop_t *desktop) {
     lv_obj_set_flex_flow(desktop->menu, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(desktop->menu, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(desktop->menu, LV_DIR_VER);
+}
 
+/* Sizes it for its rows, above the taskbar, and gives it the keys. */
+static void menu__show(desktop_t *desktop, int x, int width) {
+    int scale = desktop->scale;
+    int rows = (int)lv_obj_get_child_count(desktop->menu);
+    int height = rows * (desktop->title_height + 2 * scale) + 2 * scale;
+    int most = desktop->work_height - 4 * scale;
+    if (height > most) height = most;
+    if (width > desktop->width) width = desktop->width;
+    if (x > desktop->width - width) x = desktop->width - width;
+    lv_obj_set_size(desktop->menu, width, height);
+    lv_obj_set_pos(desktop->menu, x, desktop->work_height - height);
+    lv_obj_update_layout(desktop->menu);
+    desktop->layout_dirty = true;
+    desktop__set_keys(desktop, KEYS_MENU);
+}
+
+/* Rows: "Back" in a submenu, the entries, and "Leave desktop" in the main menu. */
+static void menu__fill(desktop_t *desktop) {
+    menu__create(desktop);
+    desktop->menu_window = NULL;
     desktop->entry_count = menu__load(desktop, desktop->path_depth, desktop->entries);
     if (desktop->path_depth > 0) {
         menu__add_row(desktop, "arrow-left", desktop->path[desktop->path_depth - 1], false);
@@ -77,18 +97,43 @@ static void menu__fill(desktop_t *desktop) {
         menu__add_row(desktop, entry->icon_name, menu__label(entry), entry->is_submenu);
     }
     if (desktop->path_depth == 0) menu__add_row(desktop, "power", "Leave desktop", false);
+    menu__show(desktop, 0, 170 * desktop->scale);
+}
 
-    int rows = (int)lv_obj_get_child_count(desktop->menu);
-    int height = rows * (desktop->title_height + 2 * scale) + 2 * scale;
-    int most = desktop->work_height - 4 * scale;
-    if (height > most) height = most;
-    int width = 170 * scale;
-    if (width > desktop->width) width = desktop->width;
-    lv_obj_set_size(desktop->menu, width, height);
-    lv_obj_set_pos(desktop->menu, 0, desktop->work_height - height);
-    lv_obj_update_layout(desktop->menu);
-    desktop->layout_dirty = true;
-    desktop__set_keys(desktop, KEYS_MENU);
+/* What the title bar's buttons do, for those without a pointer. */
+enum { WINDOW_ROW_MINIMISE, WINDOW_ROW_MAXIMISE, WINDOW_ROW_CLOSE };
+
+void menu__open_window(desktop_t *desktop, window_t *window) {
+    menu__create(desktop);
+    desktop->menu_window = window;
+    menu__add_row(
+        desktop, window->minimised ? "arrow-up" : "minus", window->minimised ? "Show" : "Minimise", false
+    );
+    menu__add_row(
+        desktop, window->maximised ? "arrow-down-bold" : "arrow-up-bold",
+        window->maximised ? "Restore size" : "Maximise", false
+    );
+    menu__add_row(desktop, "close", "Close", false);
+    lv_area_t area;
+    lv_obj_get_coords(window->task, &area);
+    menu__show(desktop, (int)area.x1, 110 * desktop->scale);
+}
+
+static void menu__pick_window(desktop_t *desktop, size_t row) {
+    window_t *window = desktop->menu_window;
+    menu__close(desktop);
+    switch (row) {
+        case WINDOW_ROW_MINIMISE:
+            if (window->minimised) windows__focus(desktop, window);
+            else windows__minimise(desktop, window);
+            break;
+        case WINDOW_ROW_MAXIMISE:
+            windows__toggle_maximised(desktop, window);
+            windows__focus(desktop, window);
+            break;
+        case WINDOW_ROW_CLOSE: windows__close(desktop, window); break;
+        default: break;
+    }
 }
 
 void menu__open(desktop_t *desktop) {
@@ -100,11 +145,19 @@ void menu__close(desktop_t *desktop) {
     if (desktop->menu == NULL) return;
     lv_obj_delete(desktop->menu);
     desktop->menu = NULL;
+    desktop->menu_window = NULL;
     desktop->layout_dirty = true;
     desktop__set_keys(desktop, KEYS_APP);
 }
 
 void menu__back(desktop_t *desktop) {
+    if (desktop->menu_window != NULL) { /* Opened from the taskbar: back to its button. */
+        lv_obj_t *task = desktop->menu_window->task;
+        menu__close(desktop);
+        desktop__set_keys(desktop, KEYS_PANEL);
+        lv_group_focus_obj(task);
+        return;
+    }
     if (desktop->path_depth == 0) {
         menu__close(desktop);
         return;
@@ -115,6 +168,10 @@ void menu__back(desktop_t *desktop) {
 
 void menu__pick(desktop_t *desktop, size_t row) {
     if (desktop->menu == NULL) return;
+    if (desktop->menu_window != NULL) {
+        menu__pick_window(desktop, row);
+        return;
+    }
     if (desktop->path_depth > 0) {
         if (row == 0) {
             menu__back(desktop);

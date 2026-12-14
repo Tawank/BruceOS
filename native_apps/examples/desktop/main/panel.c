@@ -13,6 +13,11 @@ static void panel__on_task(lv_event_t *event) {
     desktop__act(lv_obj_get_user_data(window->frame), ACTION_TASK, window, 0);
 }
 
+static void panel__on_task_held(lv_event_t *event) {
+    window_t *window = lv_event_get_user_data(event);
+    desktop__act(lv_obj_get_user_data(window->frame), ACTION_TASK_MENU, window, 0);
+}
+
 static void panel__focus_style(const desktop_t *desktop, lv_obj_t *button) {
     lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_outline_width(button, 2 * desktop->scale, LV_STATE_FOCUSED);
@@ -52,10 +57,13 @@ void panel__create(desktop_t *desktop) {
     lv_obj_set_flex_flow(desktop->tasks, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(desktop->tasks, 2 * scale, 0);
 
+    tray__create(desktop);
+
     desktop->clock = lv_label_create(desktop->panel);
     lv_obj_set_style_pad_hor(desktop->clock, 4 * scale, 0);
     lv_label_set_text(desktop->clock, "--:--");
     panel__update_clock(desktop);
+    tray__update(desktop);
 }
 
 void panel__add_task(desktop_t *desktop, window_t *window) {
@@ -66,7 +74,8 @@ void panel__add_task(desktop_t *desktop, window_t *window) {
     lv_obj_set_style_pad_hor(window->task, 3 * desktop->scale, 0);
     lv_obj_set_style_border_width(window->task, 2 * desktop->scale, 0);
     panel__focus_style(desktop, window->task);
-    lv_obj_add_event_cb(window->task, panel__on_task, LV_EVENT_CLICKED, window);
+    lv_obj_add_event_cb(window->task, panel__on_task, LV_EVENT_SHORT_CLICKED, window);
+    lv_obj_add_event_cb(window->task, panel__on_task_held, LV_EVENT_LONG_PRESSED, window);
     lv_obj_set_flex_flow(window->task, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(window->task, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(window->task, 3 * desktop->scale, 0);
@@ -86,7 +95,9 @@ void panel__add_task(desktop_t *desktop, window_t *window) {
 /* Open windows have a line on top, in the primary color for the focused one. */
 void panel__update(desktop_t *desktop) {
     int scale = desktop->scale;
-    int room = desktop->width - lv_obj_get_style_width(desktop->start, 0) - 42 * scale; /* The clock. */
+    lv_obj_update_layout(desktop->panel);
+    int room = desktop->width - lv_obj_get_width(desktop->start) - lv_obj_get_width(desktop->tray) -
+               lv_obj_get_width(desktop->clock);
     if (desktop->window_count > 0) room = room / (int)desktop->window_count - 2 * scale;
     bool labels = room >= (PANEL_ICON + 9 + PANEL_MIN_LABEL) * scale;
     for (size_t i = 0; i < desktop->window_count; ++i) {

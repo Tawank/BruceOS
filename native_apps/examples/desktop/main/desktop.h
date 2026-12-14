@@ -43,6 +43,7 @@ typedef enum {
     ACTION_MAXIMISE,
     ACTION_CLOSE,
     ACTION_TASK,
+    ACTION_TASK_MENU,
     ACTION_START,
     ACTION_MENU_ROW,
     ACTION_ICON,
@@ -75,10 +76,14 @@ typedef struct {
     lv_obj_t *icons, *frames;
 
     /* Taskbar. */
-    lv_obj_t *panel, *start, *tasks, *clock;
+    lv_obj_t *panel, *start, *tasks, *tray, *clock;
+    uint32_t tray_revision; /* What the tray shows. */
+    int tray_battery;       /* Percent; -1: no battery. */
+    bool tray_charging;
 
-    /* Start menu. */
-    lv_obj_t *menu; /* NULL while closed. */
+    /* Start menu, or a window's menu. */
+    lv_obj_t *menu;        /* NULL while closed. */
+    window_t *menu_window; /* Whose menu it is; NULL: the start menu. */
     bruce_launcher_tree_entry_t *entries;
     size_t entry_count;
     char path[BRUCE_LAUNCHER_TREE_MAX_DEPTH][BRUCE_LAUNCHER_ENTRY_LABEL_MAX];
@@ -118,6 +123,10 @@ void panel__add_task(desktop_t *desktop, window_t *window);
 void panel__update(desktop_t *desktop);
 void panel__update_clock(desktop_t *desktop);
 
+/* tray.c */
+void tray__create(desktop_t *desktop);
+void tray__update(desktop_t *desktop);
+
 /* apps.c */
 void apps__load_icons(desktop_t *desktop); /* Before the menu opens: it uses its path. */
 void apps__describe(const desktop_t *desktop, const char *process_name, window_t *window);
@@ -125,6 +134,7 @@ void apps__describe(const desktop_t *desktop, const char *process_name, window_t
 /* menu.c */
 size_t menu__load(desktop_t *desktop, size_t depth, bruce_launcher_tree_entry_t *entries);
 void menu__open(desktop_t *desktop);
+void menu__open_window(desktop_t *desktop, window_t *window);
 void menu__close(desktop_t *desktop);
 void menu__pick(desktop_t *desktop, size_t row);
 void menu__back(desktop_t *desktop);

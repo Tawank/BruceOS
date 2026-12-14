@@ -51,7 +51,8 @@ typedef enum {
     /* Inside the system window: the border and status bar (clock, battery,
      * status icons) the shell registers with dialog__set_window_renderer(),
      * so an app's menus look like the home screen's. Without a registered
-     * window, FULLSCREEN. */
+     * window, FULLSCREEN. In a desktop's window (display__set_tiles()), which
+     * has a frame already, only the content. */
     BRUCE_DIALOG_STYLE_WINDOW,
 } bruce_dialog_style_t;
 
@@ -312,8 +313,8 @@ typedef struct {
  *
  * The same border and status bar (clock, battery, status icons) that a
  * BRUCE_DIALOG_STYLE_WINDOW dialog shows; a preview tile gets its compact
- * form. Without a registered window it clears the viewport and the area is
- * all of it. Call it between display__begin_frame() and display__present(),
+ * form. Without a registered window, or in a desktop's window, it clears
+ * the viewport and the area is all of it. Call it between display__begin_frame() and display__present(),
  * then draw inside the area.
  *
  * @param out_area Receives the area inside the frame and the refresh interval.

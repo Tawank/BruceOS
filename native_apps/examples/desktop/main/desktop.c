@@ -9,6 +9,7 @@
 #define POLL_MS 500
 #define INPUT_MS 100
 #define HOLD_MS 600       /* Holding Back this long takes the keys from the app to the taskbar. */
+#define MENU_HOLD_MS 1000 /* Holding Select on an app in the taskbar opens its menu. */
 #define DOUBLE_TAP_MS 400 /* On a title bar: maximises. */
 #define RESIZE_MS 150     /* The app draws anew on each size, so not on every movement. */
 #define NEW_APP_MS 3000
@@ -185,13 +186,15 @@ static void desktop__run_action(desktop_t *desktop) {
         case ACTION_MINIMISE: windows__minimise(desktop, window); break;
         case ACTION_MAXIMISE: windows__toggle_maximised(desktop, window); break;
         case ACTION_CLOSE: windows__close(desktop, window); break;
+        case ACTION_TASK_MENU: menu__open_window(desktop, window); break;
         case ACTION_TASK:
+            menu__close(desktop);
             if (window == desktop->focused) windows__minimise(desktop, window);
             else windows__focus(desktop, window);
             if (desktop->keys == KEYS_PANEL) desktop__set_keys(desktop, KEYS_APP);
             break;
         case ACTION_START:
-            if (desktop->menu != NULL) menu__close(desktop);
+            if (desktop->menu != NULL && desktop->menu_window == NULL) menu__close(desktop);
             else menu__open(desktop);
             break;
         case ACTION_MENU_ROW: menu__pick(desktop, desktop->action_index); break;
@@ -307,6 +310,19 @@ static void desktop__navigate(desktop_t *desktop, bruce_input_event_t event) {
         else desktop__set_keys(desktop, KEYS_APP);
         return;
     }
+    bool select = event.code == BRUCE_INPUT_CODE_SELECT || event.code == BRUCE_INPUT_CODE_BUTTON_A;
+    if (select && desktop->keys == KEYS_PANEL) {
+        const lv_obj_t *button = lv_group_get_focused(desktop->group);
+        for (size_t i = 0; i < desktop->window_count; ++i) {
+            window_t *window = desktop->windows[i];
+            if (window->task != button) continue;
+            if (input__wait_long_press(&event, MENU_HOLD_MS)) {
+                menu__open_window(desktop, window);
+                return;
+            }
+            break;
+        }
+    }
     switch (event.code) {
         case BRUCE_INPUT_CODE_UP:
         case BRUCE_INPUT_CODE_LEFT: event.code = BRUCE_INPUT_CODE_PREV; break;
@@ -391,6 +407,7 @@ static void desktop__run(desktop_t *desktop, bruce_process_snapshot_t *processes
             desktop->refresh = false;
             desktop__refresh(desktop, processes);
             panel__update_clock(desktop);
+            tray__update(desktop);
         }
         if (!away && desktop->layout_dirty) windows__apply(desktop);
         uint32_t wait = lvgl__step();

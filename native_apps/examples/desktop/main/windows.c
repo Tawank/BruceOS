@@ -158,6 +158,7 @@ bool windows__add(desktop_t *desktop, const bruce_process_snapshot_t *process, b
 }
 
 void windows__remove(desktop_t *desktop, window_t *window) {
+    if (desktop->menu_window == window) menu__close(desktop);
     size_t kept = 0;
     for (size_t i = 0; i < desktop->window_count; ++i) {
         if (desktop->windows[i] != window) desktop->windows[kept++] = desktop->windows[i];

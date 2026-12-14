@@ -19,10 +19,13 @@ needs firmware from the same source tree: older ones lack the functions it calls
 - Drag the title bar to move a window, its bottom right corner to resize it.
   Tap the title bar twice to maximise, or drag a maximised window to free it.
 - The taskbar has a button for every app, with its icon (from its manifest, or
-  the launcher's menu for built-in ones) and, if there is room, its name: it shows the window, or minimises the
-  one in front. Minimised apps go on running.
+  the launcher's menu for built-in ones) and, if there is room, its name. It
+  shows the window, or minimises the one in front; minimised apps go on running.
+  Hold it for a menu: minimise, maximise, close.
+- The right side of the taskbar has the status icons, the battery and the clock.
 - Keys go to the window in front. Hold Back to move through the taskbar with
-  the keys instead; Back returns to the window.
+  the keys instead; Back returns to the window. Select on an app's button shows
+  it, held for a second it opens that app's menu.
 - Switching to another app (e.g. `alt + tab`) shows that app full screen; the
   windows are back once the desktop is in front again.
 
@@ -37,5 +40,6 @@ memory of its own (PSRAM, 2 bytes per pixel), so it needs buffered rendering
 terminal, then a restart, turns it back on).
 
 `desktop.c` has the main loop and the input, `windows.c` the windows, `panel.c`
-the taskbar, `menu.c` the start menu and the desktop's icons, and `apps.c` finds
+the taskbar, `tray.c` its status icons and battery, `menu.c` the start menu,
+the windows' menus and the desktop's icons, and `apps.c` finds
 the names and icons of running apps.
