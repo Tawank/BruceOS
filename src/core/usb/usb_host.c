@@ -128,7 +128,7 @@ bruce_result_t usb__host_devices(bruce_usb_host_devices_t *out) {
 bool usb__host_devices_changed(const bruce_usb_host_devices_t *snapshot) {
     portENTER_CRITICAL(&s_inventory_lock);
     ++s_requested;
-    bool changed = memcmp(snapshot, &s_inventory, sizeof(s_inventory)) != 0;
+    bool changed = snapshot != NULL && memcmp(snapshot, &s_inventory, sizeof(s_inventory)) != 0;
     portEXIT_CRITICAL(&s_inventory_lock);
     return changed || s_state == BRUCE_USB_HOST_OFF || s_stop;
 }
@@ -453,6 +453,7 @@ static void usb_host__open(usb_host__device_t *session, uint8_t address) {
     const usb_config_desc_t *config = NULL;
     if (usb_host_get_active_config_descriptor(session->device, &config) == ESP_OK) {
         usb_host__find_inputs(session, config);
+        hal_audio_usb_discover(address, config);
     }
     const usb_device_desc_t *descriptor = NULL;
     if (usb_host_get_device_descriptor(session->device, &descriptor) != ESP_OK) descriptor = NULL;
@@ -601,11 +602,13 @@ static void usb_host__serve(void) {
 
         bool keep = s_stays_on || connected || usb_serial__holds_host() || usb_drive__holds_host();
         TickType_t now = xTaskGetTickCount();
-        if (keep || removed || ejected) {
-            /* A hub can briefly disappear and enumerate again on insertion. */
+        if (keep || refresh || removed || ejected) {
+            /* An open discovery screen keeps polling. A hub can also briefly
+             * disappear and enumerate again during insertion. */
             deadline = now + wait;
         } else if ((int32_t)(now - deadline) >= 0) {
             if (!usb_host__waiting_device_present()) {
+                s_stop = true;
                 usb_host__notify("USB host off", "Nothing usable was plugged in");
                 break;
             }
@@ -618,7 +621,7 @@ static void usb_host__serve(void) {
  * the session and takes them down. */
 static void usb_host__task(void *context) {
     const usb_host__power_t *power = context;
-    (void)hal_audio_usb_start();
+    hal_audio_usb_start();
     usb_drive__host_started();
     usb_host__serve();
     while (!hal_audio_usb_stop()) usb_host__step();
@@ -663,9 +666,11 @@ bruce_result_t device__usb_host_start(void) {
     const usb_host_config_t host_config = {
         .intr_flags = ESP_INTR_FLAG_LOWMED,
 #if (CONFIG_IDF_TARGET_ESP32S2 || CONFIG_IDF_TARGET_ESP32S3) && !CONFIG_BRUCE_QEMU_TEST_MODE
-        /* The full-speed controller has 256 FIFO words. Keep the default
-         * 160 RX words and make room for a 192-byte stereo packet on OUT. */
-        .fifo_settings_custom = {.rx_fifo_lines = 160, .nptx_fifo_lines = 32, .ptx_fifo_lines = 64},
+        /* Only 200 of the full-speed controller's 256 FIFO words are usable;
+         * a larger total fails every port reset. The default split caps
+         * periodic OUT packets at 128 bytes, and 48 kHz 16-bit stereo needs
+         * 192. This allows 384 there, 128 on bulk OUT and 280 on IN. */
+        .fifo_settings_custom = {.nptx_fifo_lines = 32, .ptx_fifo_lines = 96, .rx_fifo_lines = 72},
 #endif
 #if CONFIG_BRUCE_USB_HOST_FULL_SPEED_ONLY
         .fsls_only = true,

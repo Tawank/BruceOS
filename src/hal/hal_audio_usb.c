@@ -12,6 +12,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "usb/uac_host.h"
+#include "usb/usb_helpers.h"
 
 static portMUX_TYPE s_devices_lock = portMUX_INITIALIZER_UNLOCKED;
 static StaticSemaphore_t s_mutex_storage;
@@ -26,9 +27,7 @@ static uac_host_device_handle_t s_device;
 static hal_audio_render_t s_render;
 static uint8_t s_channels;
 
-static void hal_audio_usb_attached(uint8_t address, uint8_t interface, uac_host_driver_event_t event, void *arg) {
-    (void)arg;
-    if (event != UAC_HOST_DRIVER_EVENT_TX_CONNECTED) return;
+static void hal_audio_usb_add(uint8_t address, uint8_t interface) {
     portENTER_CRITICAL(&s_devices_lock);
     bruce_audio_output_t *slot = NULL;
     for (size_t i = 0; i < BRUCE_AUDIO_USB_OUTPUT_LIMIT; ++i) {
@@ -44,6 +43,34 @@ static void hal_audio_usb_attached(uint8_t address, uint8_t interface, uac_host_
         *slot = (bruce_audio_output_t){.id = s_next_id, .address = address, .interface = interface};
     }
     portEXIT_CRITICAL(&s_devices_lock);
+}
+
+void hal_audio_usb_discover(uint8_t address, const usb_config_desc_t *config) {
+    int offset = 0;
+    const usb_standard_desc_t *descriptor = (const usb_standard_desc_t *)config;
+    while ((descriptor = usb_parse_next_descriptor_of_type(descriptor, config->wTotalLength,
+                                                           USB_B_DESCRIPTOR_TYPE_INTERFACE, &offset)) != NULL) {
+        const usb_intf_desc_t *interface = (const usb_intf_desc_t *)descriptor;
+        if (interface->bInterfaceClass != 1 || interface->bInterfaceSubClass != 2 ||
+            interface->bAlternateSetting == 0) continue;
+        for (int i = 0; i < interface->bNumEndpoints; ++i) {
+            int endpoint_offset = offset;
+            const usb_ep_desc_t *endpoint = usb_parse_endpoint_descriptor_by_index(
+                interface, i, config->wTotalLength, &endpoint_offset);
+            if (endpoint != NULL && (endpoint->bEndpointAddress & 0x80) == 0 &&
+                (endpoint->bmAttributes & 3) == 1) {
+                hal_audio_usb_add(address, interface->bInterfaceNumber);
+                break;
+            }
+        }
+    }
+}
+
+static void hal_audio_usb_driver_event(uint8_t address, uint8_t interface, uac_host_driver_event_t event, void *arg) {
+    (void)address;
+    (void)interface;
+    (void)event;
+    (void)arg;
 }
 
 void hal_audio_usb_removed(uint8_t address) {
@@ -107,15 +134,19 @@ static void hal_audio_usb_worker(void *arg) {
     }
 }
 
-bool hal_audio_usb_start(void) {
+void hal_audio_usb_start(void) {
     if (s_mutex == NULL) s_mutex = xSemaphoreCreateMutexStatic(&s_mutex_storage);
     atomic_store(&s_stopping, false);
+}
+
+static bool hal_audio_usb_install(void) {
+    if (atomic_load(&s_running)) return true;
     const uac_host_driver_config_t config = {
         .create_background_task = true,
         .task_priority = 6,
         .stack_size = 4096,
         .core_id = tskNO_AFFINITY,
-        .callback = hal_audio_usb_attached,
+        .callback = hal_audio_usb_driver_event,
     };
     if (uac_host_install(&config) != ESP_OK) return false;
     atomic_store(&s_running, true);
@@ -127,7 +158,15 @@ bool hal_audio_usb_start(void) {
 
 bool hal_audio_usb_stop(void) {
     atomic_store(&s_stopping, true);
-    return !atomic_load(&s_running);
+    if (atomic_load(&s_running) || xSemaphoreTake(s_mutex, 0) != pdTRUE) return false;
+    bool stopped = !atomic_load(&s_running);
+    if (stopped) {
+        portENTER_CRITICAL(&s_devices_lock);
+        memset(s_outputs, 0, sizeof(s_outputs));
+        portEXIT_CRITICAL(&s_devices_lock);
+    }
+    xSemaphoreGive(s_mutex);
+    return stopped;
 }
 
 size_t hal_audio_usb_outputs(bruce_audio_output_t *outputs, size_t capacity) {
@@ -178,7 +217,7 @@ static bool hal_audio_usb_format(uac_host_device_handle_t device, uac_host_strea
 }
 
 bruce_result_t hal_audio_usb_select(uint32_t id, hal_audio_render_t render) {
-    if (!atomic_load(&s_running)) return id == 0 ? BRUCE_OK : BRUCE_ERR_NOT_INITIALIZED;
+    if (s_mutex == NULL) return id == 0 ? BRUCE_OK : BRUCE_ERR_NOT_INITIALIZED;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     bruce_result_t result = BRUCE_OK;
     bruce_audio_output_t output = hal_audio_usb_find(id);
@@ -186,6 +225,8 @@ bruce_result_t hal_audio_usb_select(uint32_t id, hal_audio_render_t render) {
         result = id == 0 ? BRUCE_OK : BRUCE_ERR_BUSY;
     } else if (id != 0 && output.id == 0) {
         result = BRUCE_ERR_NOT_FOUND;
+    } else if (id != 0 && !hal_audio_usb_install()) {
+        result = BRUCE_ERR_IO;
     } else if (id != hal_audio_usb_selected() || (id == 0 && s_device != NULL)) {
         if (hal_audio_usb_close() != ESP_OK) {
             result = BRUCE_ERR_IO;
@@ -197,8 +238,9 @@ bruce_result_t hal_audio_usb_select(uint32_t id, hal_audio_render_t render) {
                 .callback = hal_audio_usb_event,
             };
             uac_host_stream_config_t stream = {.bit_resolution = 16, .sample_freq = HAL_AUDIO_SAMPLE_RATE};
-            if (uac_host_device_open(&config, &s_device) != ESP_OK) {
-                result = BRUCE_ERR_IO;
+            esp_err_t open_result = uac_host_device_open(&config, &s_device);
+            if (open_result != ESP_OK) {
+                result = open_result == ESP_ERR_NOT_SUPPORTED ? BRUCE_ERR_UNSUPPORTED : BRUCE_ERR_IO;
             } else if (!hal_audio_usb_format(s_device, &stream)) {
                 result = BRUCE_ERR_UNSUPPORTED;
             } else if (uac_host_device_start(s_device, &stream) != ESP_OK) {
@@ -216,7 +258,13 @@ bruce_result_t hal_audio_usb_select(uint32_t id, hal_audio_render_t render) {
 }
 
 #else
-bool hal_audio_usb_start(void) { return false; }
+void hal_audio_usb_start(void) {}
+#if CONFIG_SOC_USB_OTG_SUPPORTED
+void hal_audio_usb_discover(uint8_t address, const usb_config_desc_t *config) {
+    (void)address;
+    (void)config;
+}
+#endif
 bool hal_audio_usb_stop(void) { return true; }
 void hal_audio_usb_removed(uint8_t address) { (void)address; }
 size_t hal_audio_usb_outputs(bruce_audio_output_t *outputs, size_t capacity) {

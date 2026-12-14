@@ -34,6 +34,10 @@ elseif(BRUCE_BUILD_DIR_PARENT_NAME STREQUAL "build-board")
     endif()
 endif()
 
+# Optimization comes from sdkconfig. IDEs (VS Code's CMake Tools) configure
+# build/ as Debug, which makes mbedTLS add -O0 and overflows the app partition.
+set(CMAKE_BUILD_TYPE "" CACHE STRING "Unused: sdkconfig sets the optimization" FORCE)
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 # ESP32-P4 chips before v3.0 (CONFIG_ESP32P4_SELECTS_REV_LESS_V3, e.g. the

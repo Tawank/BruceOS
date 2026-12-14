@@ -783,6 +783,7 @@ typedef struct {
 
 static bruce_result_t config_app__audio_outputs_poll(void *context, bool *complete) {
     const config_audio_outputs_t *previous = context;
+    if (previous->host_active) (void)usb__host_devices_changed(NULL);
     bruce_audio_output_t outputs[BRUCE_AUDIO_USB_OUTPUT_LIMIT];
     size_t count = audio__usb_outputs(outputs, BRUCE_AUDIO_USB_OUTPUT_LIMIT);
     *complete = count != previous->count || audio__selected_output() != previous->selected ||
@@ -826,7 +827,8 @@ static int config_app__audio_output_gui(void) {
             .poll_interval_ms = 250,
             .out_poll_complete = &changed,
         };
-        bruce_result_t result = dialog__choice_ex("Audio output", NULL, choices, back + 1, &selected, &options);
+        const char *hint = list.host_active && list.count == 0 ? "Waiting for a compatible USB audio output" : NULL;
+        bruce_result_t result = dialog__choice_ex("Audio output", hint, choices, back + 1, &selected, &options);
         if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         if (changed) continue;
@@ -835,7 +837,7 @@ static int config_app__audio_output_gui(void) {
         else result = audio__select_output(selected == 0 ? 0 : list.outputs[selected - 1].id);
         if (result != BRUCE_OK) {
             const char *message = selected > 0 && selected <= list.count && result == BRUCE_ERR_UNSUPPORTED
-                                      ? "USB output requires 48 kHz, 16-bit PCM."
+                                      ? "USB output requires UAC 1.0 and 48 kHz, 16-bit PCM."
                                       : result__to_string(result);
             (void)dialog__message(BRUCE_DIALOG_ERROR, "Audio output", message);
         }
@@ -1070,6 +1072,7 @@ static int config_app__usb_devices_gui(void) {
     for (;;) {
         bruce_usb_host_devices_t list;
         result = usb__host_devices(&list);
+        if (result == BRUCE_ERR_INVALID_STATE) return BRUCE_OK;
         if (result != BRUCE_OK) {
             return dialog__message(BRUCE_DIALOG_INFO, "USB Host devices", result__to_string(result));
         }
@@ -1097,7 +1100,8 @@ static int config_app__usb_devices_gui(void) {
             .poll_interval_ms = 250,
             .out_poll_complete = &changed,
         };
-        result = dialog__choice_ex(title, NULL, choices, list.count + 1, &selected, &options);
+        const char *hint = list.count == 0 ? "Waiting for a USB device" : NULL;
+        result = dialog__choice_ex(title, hint, choices, list.count + 1, &selected, &options);
         if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         if (changed) continue;

@@ -87,7 +87,9 @@ typedef struct {
 /** Snapshot enumerated devices, including hubs, and controller channel usage in Host mode. */
 bruce_result_t usb__host_devices(bruce_usb_host_devices_t *out);
 
-/** Request an updated inventory without waiting and report whether it has changed since snapshot. */
+/** Request an updated inventory and extend the Host discovery timeout.
+ * Returns whether the inventory changed or Host is stopping. Pass NULL
+ * to keep discovery running without comparing a snapshot. */
 bool usb__host_devices_changed(const bruce_usb_host_devices_t *snapshot);
 
 /** Queue release of Bruce's interfaces or safe ejection of the selected drive. Replug to use it again.
