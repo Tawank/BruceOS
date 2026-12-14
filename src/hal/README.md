@@ -23,8 +23,8 @@ device class at a time.
   `HAL_CLASS_KEYPAD` (`hal_keypad.h`), `HAL_CLASS_IMU` (`hal_imu.h`),
   `HAL_CLASS_HAPTIC` (`hal_haptic.h`), `HAL_CLASS_CHARGER` (`hal_charger.h`),
   `HAL_CLASS_GPIO` (`hal_gpio.h`), `HAL_CLASS_RF` (`hal_rf.h`),
-  `HAL_CLASS_DISPLAY` (`hal_display.h`), `HAL_CLASS_RAIL` (`hal_rail.h`).
-  More come with the drivers that need them (audio codec...).
+  `HAL_CLASS_DISPLAY` (`hal_display.h`), `HAL_CLASS_RAIL` (`hal_rail.h`),
+  `HAL_CLASS_AUDIO` (`hal_audio.h`). More come with the drivers that need them.
 - **Pins** (`hal_pin_t`): a controller and a pin number. The controller is
   NULL for the SoC's GPIO, or any GPIO-class device: an I2C expander pin
   works exactly like an ESP pin. Levels are logical; `HAL_PIN_ACTIVE_LOW`
@@ -93,6 +93,24 @@ adds its chip to it. A display on the same bus shares it the same way.
 With `CONFIG_BRUCE_SD_NATIVE`, both T-Display P4 variants use the six pins
 of board.c's `sd` device on SDMMC slot 0. Mount, unmount and USB Drive
 operate on that slot, while the Wi-Fi coprocessor uses slot 1.
+
+## Audio
+
+An audio device plays, records or both, by the operations its driver has:
+`i2s_audio_driver` (an I2S amplifier) and `pwm_buzzer_driver` play,
+`pdm_mic_driver` records, and `es8311_audio_driver` also records when the
+board gives it a `data_in` pin. A board lists as many as it has; one output
+and one input are used at a time, the first of each unless the user picks
+another in **Config → Audio**, which is remembered by device name. Devices
+wired to a common pin, such as the Cardputer's microphone clock and speaker
+`lrclk`, take turns: `hal_audio.c` sees it from their pins.
+
+```c
+HAL_DEVICE(mic, .driver = &pdm_mic_driver, HAL_PINS({"clock", HAL_SOC_PIN(39)}, {"data", HAL_SOC_PIN(42)}));
+```
+
+USB headsets (`hal_audio_usb.c`) are not board devices: they come and go
+and are listed after the board's.
 
 ## Display
 

@@ -2055,6 +2055,9 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(audio__stream_writable_frames),
     ESP_ELFSYM_EXPORT(audio__stream_write),
     ESP_ELFSYM_EXPORT(audio__stream_close),
+    ESP_ELFSYM_EXPORT(audio__capture_open),
+    ESP_ELFSYM_EXPORT(audio__capture_read),
+    ESP_ELFSYM_EXPORT(audio__capture_close),
     /* Playback control for audio__url_play(); audio__file_play() itself stays
      * built-in, since its player opens files outside the app's permissions. */
     ESP_ELFSYM_EXPORT(audio__url_play),

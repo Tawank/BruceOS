@@ -7,29 +7,39 @@
 #include "core_sdk/result.h"
 
 /**
- * @brief Tone and PCM audio playback.
+ * @brief Tone and PCM audio playback, and recording.
  */
 
 #define BRUCE_AUDIO_MIN_FREQUENCY_HZ 20u
 #define BRUCE_AUDIO_MAX_FREQUENCY_HZ 20000u
 #define BRUCE_AUDIO_MAX_TONE_DURATION_MS 60000u
 
-#define BRUCE_AUDIO_USB_OUTPUT_LIMIT 8u
+#define BRUCE_AUDIO_DEVICE_LIMIT 12u
 
+/** An audio output or input, on the board or plugged into USB. */
 typedef struct {
-    uint32_t id;
-    uint8_t address;
-    uint8_t interface;
-} bruce_audio_output_t;
+    uint32_t id; /* Never 0. A USB device gets a new one each time it is plugged in. */
+    bool usb;
+    char name[32];
+} bruce_audio_device_t;
 
-/** Lists USB playback interfaces discovered during the current USB Host session. */
-size_t audio__usb_outputs(bruce_audio_output_t *outputs, size_t capacity);
+/** Lists what can play: the board's outputs first, then USB ones (USB Host mode). */
+size_t audio__outputs(bruce_audio_device_t *devices, size_t capacity);
 
-/** Returns the selected USB output ID, or zero for the board output. */
+/** Lists what can record, like audio__outputs(). */
+size_t audio__inputs(bruce_audio_device_t *devices, size_t capacity);
+
+/** Returns the ID of the output in use, or zero without any. */
 uint32_t audio__selected_output(void);
 
-/** Selects a USB playback interface by ID, or zero for the board output. */
+/** Returns the ID of the input in use: the selected one, else the first. Zero without any. */
+uint32_t audio__selected_input(void);
+
+/** Plays through this output. A board output is remembered, a USB one is used until it is unplugged. */
 bruce_result_t audio__select_output(uint32_t id);
+
+/** Records from this input; BRUCE_ERR_BUSY during a recording. Remembered like an output. */
+bruce_result_t audio__select_input(uint32_t id);
 
 /**
  * @brief Plays a square-wave tone using the board speaker or buzzer.
@@ -102,6 +112,43 @@ size_t audio__stream_write(const int16_t *samples, size_t frame_count);
  * @permission none
  */
 bruce_result_t audio__stream_close(void);
+
+/**
+ * @brief Starts recording from the selected microphone.
+ *
+ * Samples are signed 16-bit mono at 48000 Hz, whatever the microphone.
+ * One process records at a time; another gets BRUCE_ERR_BUSY. On boards
+ * where the microphone and speaker share a pin (Cardputer, Core2) it also
+ * fails with BRUCE_ERR_BUSY while something plays, and sounds fail with it
+ * while recording. BRUCE_ERR_NOT_FOUND: no microphone. Recording stops by
+ * itself when the process ends.
+ *
+ * @permission microphone
+ */
+bruce_result_t audio__capture_open(void);
+
+/**
+ * @brief Reads recorded samples, waiting for them up to a timeout.
+ *
+ * Read often: about 80 ms are kept without PSRAM, 340 ms with it, and
+ * what does not fit is lost.
+ *
+ * @param samples Receives up to frame_count mono samples.
+ * @param frame_count Samples to wait for.
+ * @param timeout_ms How long to wait; 0 takes what is there.
+ * @return Samples read, fewer after a timeout, or a negative BRUCE_ERR_*:
+ * BRUCE_ERR_IO once the microphone was unplugged, BRUCE_ERR_INVALID_STATE
+ * when this process is not recording.
+ * @permission none
+ */
+int audio__capture_read(int16_t *samples, size_t frame_count, uint32_t timeout_ms);
+
+/**
+ * @brief Stops the recording started by audio__capture_open().
+ *
+ * @permission none
+ */
+bruce_result_t audio__capture_close(void);
 
 /**
  * @brief Whether audio__file_play() can decode this file type, judged by its

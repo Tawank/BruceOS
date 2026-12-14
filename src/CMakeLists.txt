@@ -87,6 +87,7 @@ idf_component_register(SRCS
                      "core/audio/audio.c"
                      "hal/hal_audio.c"
                      "hal/drivers/audio/i2s.c"
+                     "hal/drivers/audio/pdm_mic.c"
                      "hal/drivers/audio/pwm_buzzer.c"
                      "hal/hal_audio_usb.c"
                     "core/autostart/autostart.c"

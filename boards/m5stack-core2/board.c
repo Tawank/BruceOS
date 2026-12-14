@@ -1,6 +1,7 @@
 /* M5Stack Core2: what the HAL drives so far. More devices move here as their drivers join the HAL. */
 
 #include "hal/drivers/audio/i2s.h"
+#include "hal/drivers/audio/pdm_mic.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/pmic/axp192.h"
 #include "hal/hal.h"
@@ -50,4 +51,7 @@ HAL_DEVICE(
     HAL_PINS({"bclk", HAL_SOC_PIN(12)}, {"lrclk", HAL_SOC_PIN(0)}, {"data", HAL_SOC_PIN(2)})
 );
 
-HAL_BOARD("M5Stack Core2", &i2c0, &pmic, &display_power, &spi2, &sd, &display, &speaker);
+/* Clocked by the speaker's lrclk pin: only one of them runs at a time. */
+HAL_DEVICE(mic, .driver = &pdm_mic_driver, HAL_PINS({"clock", HAL_SOC_PIN(0)}, {"data", HAL_SOC_PIN(34)}));
+
+HAL_BOARD("M5Stack Core2", &i2c0, &pmic, &display_power, &spi2, &sd, &display, &speaker, &mic);

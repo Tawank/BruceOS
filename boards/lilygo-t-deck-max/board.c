@@ -139,10 +139,11 @@ HAL_DEVICE(
     HAL_RAILS(&modem_power)
 );
 
-/* ES8311 playback. GPIO 40 is ESP data out; the mic on GPIO 17 is unused. */
+/* ES8311 speaker and microphone. GPIO 40 is ESP data out, 17 data in. */
 HAL_DEVICE(
     speaker, .driver = &es8311_audio_driver, .bus = &i2c0, .address = 0x18,
-    HAL_PINS({"bclk", HAL_SOC_PIN(39)}, {"lrclk", HAL_SOC_PIN(18)}, {"data", HAL_SOC_PIN(40)}, {"mclk", HAL_SOC_PIN(38)})
+    HAL_PINS({"bclk", HAL_SOC_PIN(39)}, {"lrclk", HAL_SOC_PIN(18)}, {"data", HAL_SOC_PIN(40)},
+             {"data_in", HAL_SOC_PIN(17)}, {"mclk", HAL_SOC_PIN(38)})
 );
 
 HAL_BOARD(

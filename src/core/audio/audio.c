@@ -31,6 +31,7 @@
 #define TAG "bruce_audio"
 
 #include "hal/hal_audio.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 
 #define AUDIO__I2S_SAMPLE_RATE HAL_AUDIO_SAMPLE_RATE
@@ -80,14 +81,37 @@ typedef struct {
 
 static audio__slot_t s_slots[AUDIO__STREAM_SLOTS];
 
+#define AUDIO__DEVICE_NAME_MAX 24
+
+/* The board device the user chose, if the board still has it. */
+static const hal_device_t *audio__configured_device(bool input) {
+    char name[AUDIO__DEVICE_NAME_MAX];
+    config__get_audio_device(input, name, sizeof(name));
+    if (name[0] == '\0') return NULL;
+    const hal_device_t *devices[BRUCE_AUDIO_DEVICE_LIMIT];
+    size_t count = hal_audio_board_devices(input, devices, BRUCE_AUDIO_DEVICE_LIMIT);
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(devices[i]->name, name) == 0) return devices[i];
+    }
+    return NULL;
+}
+
 static void audio__ensure_mutex(void) {
-    if (s_audio_mutex != NULL) return;
+    static atomic_bool configured;
+    if (atomic_load(&configured)) return;
     portENTER_CRITICAL(&s_audio_init_mux);
     if (s_audio_mutex == NULL) {
         s_tone_mutex = xSemaphoreCreateMutexStatic(&s_tone_mutex_storage);
         s_audio_mutex = xSemaphoreCreateMutexStatic(&s_audio_mutex_storage);
     }
     portEXIT_CRITICAL(&s_audio_init_mux);
+    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    if (!atomic_load(&configured)) {
+        hal_audio_board_select(false, audio__configured_device(false));
+        hal_audio_board_select(true, audio__configured_device(true));
+        atomic_store(&configured, true);
+    }
+    xSemaphoreGive(s_audio_mutex);
 }
 
 #if AUDIO__PCM
@@ -271,19 +295,252 @@ static void audio__slot_teardown_locked(audio__slot_t *slot) {
 }
 #endif
 
-size_t audio__usb_outputs(bruce_audio_output_t *outputs, size_t capacity) {
-    return outputs == NULL ? 0 : hal_audio_usb_outputs(outputs, capacity);
+static uint32_t s_usb_input; /* Selected USB microphone; 0: the board's. */
+
+static size_t audio__devices(bool input, bruce_audio_device_t *devices, size_t capacity) {
+    if (devices == NULL) return 0;
+    const hal_device_t *board[BRUCE_AUDIO_DEVICE_LIMIT];
+    size_t count = hal_audio_board_devices(input, board, BRUCE_AUDIO_DEVICE_LIMIT);
+    if (count > capacity) count = capacity;
+    for (size_t i = 0; i < count; ++i) {
+        devices[i] = (bruce_audio_device_t){.id = i + 1u};
+        if (count > 1) snprintf(devices[i].name, sizeof(devices[i].name), "Board %s", board[i]->name);
+        else snprintf(devices[i].name, sizeof(devices[i].name), input ? "Board microphone" : "Board speaker");
+    }
+    hal_audio_usb_info_t usb[HAL_AUDIO_USB_LIMIT];
+    size_t usb_count = hal_audio_usb_devices(input, usb, HAL_AUDIO_USB_LIMIT);
+    for (size_t i = 0; i < usb_count && count < capacity; ++i) {
+        bruce_audio_device_t *device = &devices[count++];
+        *device = (bruce_audio_device_t){.id = usb[i].id, .usb = true};
+        snprintf(device->name, sizeof(device->name), "USB %s %u (interface %u)", input ? "mic" : "audio",
+                 (unsigned)usb[i].address, (unsigned)usb[i].interface);
+    }
+    return count;
 }
 
-uint32_t audio__selected_output(void) { return hal_audio_usb_selected(); }
+size_t audio__outputs(bruce_audio_device_t *devices, size_t capacity) {
+    return audio__devices(false, devices, capacity);
+}
+
+size_t audio__inputs(bruce_audio_device_t *devices, size_t capacity) {
+    return audio__devices(true, devices, capacity);
+}
+
+static uint32_t audio__board_id(bool input) {
+    const hal_device_t *devices[BRUCE_AUDIO_DEVICE_LIMIT], *used = hal_audio_board_device(input);
+    size_t count = hal_audio_board_devices(input, devices, BRUCE_AUDIO_DEVICE_LIMIT);
+    for (size_t i = 0; i < count; ++i) {
+        if (devices[i] == used) return i + 1u;
+    }
+    return 0;
+}
+
+uint32_t audio__selected_output(void) {
+    audio__ensure_mutex();
+    uint32_t usb = hal_audio_usb_selected();
+    return usb != 0 ? usb : audio__board_id(false);
+}
+
+uint32_t audio__selected_input(void) {
+    audio__ensure_mutex();
+    hal_audio_usb_info_t usb[HAL_AUDIO_USB_LIMIT];
+    size_t count = hal_audio_usb_devices(true, usb, HAL_AUDIO_USB_LIMIT);
+    for (size_t i = 0; i < count; ++i) {
+        if (usb[i].id == s_usb_input) return s_usb_input;
+    }
+    uint32_t board = audio__board_id(true);
+    return board != 0 || count == 0 ? board : usb[0].id;
+}
+
+/* The caller holds s_audio_mutex. */
+static bruce_result_t audio__select_board_locked(bool input, uint32_t id) {
+    const hal_device_t *devices[BRUCE_AUDIO_DEVICE_LIMIT];
+    if (id == 0 || id > hal_audio_board_devices(input, devices, BRUCE_AUDIO_DEVICE_LIMIT)) return BRUCE_ERR_NOT_FOUND;
+    if (hal_audio_board_device(input) == devices[id - 1u]) return BRUCE_OK;
+    hal_audio_board_select(input, devices[id - 1u]);
+    return config__set_audio_device(input, devices[id - 1u]->name);
+}
+
+#if AUDIO__PCM
+/* Something plays, or will as soon as the output runs. */
+static bool audio__playing(void) {
+    if (atomic_load(&s_tone_frames) != 0) return true;
+    for (uint32_t i = 0; i < AUDIO__STREAM_SLOTS; ++i) {
+        if (atomic_load(&s_slots[i].active)) return true;
+    }
+    return false;
+}
+
+#if CONFIG_SPIRAM
+#define AUDIO__CAPTURE_RING_FRAMES 16384u /* Powers of two, like the stream rings. */
+#else
+#define AUDIO__CAPTURE_RING_FRAMES 4096u
+#endif
+
+/* The one recording. The input fills the ring, its owner empties it. */
+static struct {
+    atomic_bool active;
+    atomic_bool storing;
+    atomic_uint_fast32_t write_cursor;
+    atomic_uint_fast32_t read_cursor;
+    int16_t *ring;
+    bruce_process_id_t owner;
+    bruce_resource_id_t resource;
+    bool usb;
+} s_capture;
+
+static void IRAM_ATTR audio__captured(const int16_t *samples, size_t frames, uint8_t channels) {
+    atomic_store(&s_capture.storing, true);
+    if (atomic_load(&s_capture.active)) {
+        uint32_t write_cursor = atomic_load_explicit(&s_capture.write_cursor, memory_order_relaxed);
+        uint32_t queued = write_cursor - atomic_load_explicit(&s_capture.read_cursor, memory_order_acquire);
+        if (frames > AUDIO__CAPTURE_RING_FRAMES - queued) frames = AUDIO__CAPTURE_RING_FRAMES - queued;
+        for (size_t i = 0; i < frames; ++i) {
+            int16_t sample = channels == 1 ? samples[i] : (int16_t)((samples[i * 2u] + samples[i * 2u + 1u]) / 2);
+            s_capture.ring[(write_cursor + i) & (AUDIO__CAPTURE_RING_FRAMES - 1u)] = sample;
+        }
+        atomic_store_explicit(&s_capture.write_cursor, write_cursor + frames, memory_order_release);
+    }
+    atomic_store(&s_capture.storing, false);
+}
+
+static void audio__capture_stop_locked(void) {
+    if (s_capture.usb) hal_audio_usb_capture_stop();
+    else hal_audio_board_capture_stop();
+    atomic_store(&s_capture.active, false);
+    while (atomic_load(&s_capture.storing)) vTaskDelay(1);
+    heap_caps_free(s_capture.ring);
+    s_capture.ring = NULL;
+    s_capture.owner = BRUCE_PROCESS_ID_INVALID;
+    s_capture.resource = BRUCE_RESOURCE_ID_INVALID;
+    /* A stream may have moved to the speaker while the microphone had its pins. */
+    if (audio__playing()) (void)audio__ensure_output_locked();
+}
+
+static void audio__capture_cleanup(void *context) {
+    (void)context;
+    audio__ensure_mutex();
+    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    audio__capture_stop_locked();
+    xSemaphoreGive(s_audio_mutex);
+}
+
+static bruce_result_t audio__capture_start_locked(uint32_t id) {
+    if (atomic_load(&s_capture.active)) return BRUCE_ERR_BUSY;
+    if (id == 0) return BRUCE_ERR_NOT_FOUND;
+    s_capture.usb = id >= HAL_AUDIO_USB_ID_FIRST;
+    if (!s_capture.usb && hal_audio_board_shares_pins() && hal_audio_usb_selected() == 0 && audio__playing())
+        return BRUCE_ERR_BUSY;
+    s_capture.ring =
+        heap_caps_malloc(AUDIO__CAPTURE_RING_FRAMES * sizeof(*s_capture.ring), AUDIO__STREAM_RING_CAPS);
+    if (s_capture.ring == NULL) return BRUCE_ERR_NO_MEMORY;
+    atomic_store(&s_capture.read_cursor, 0);
+    atomic_store(&s_capture.write_cursor, 0);
+    atomic_store(&s_capture.active, true);
+    bruce_result_t result = s_capture.usb ? hal_audio_usb_capture_start(id, audio__captured)
+                                          : hal_audio_board_capture_start(audio__captured);
+    if (result != BRUCE_OK) {
+        audio__capture_stop_locked();
+        return result;
+    }
+    s_capture.owner = process__current_id();
+    s_capture.resource = process_registry__resource_register(audio__capture_cleanup, NULL);
+    return BRUCE_OK;
+}
+
+bruce_result_t audio__capture_open(void) {
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_MICROPHONE);
+    if (result != BRUCE_OK) return result;
+    if (!process_registry__operation_begin()) return BRUCE_ERR_CANCELLED;
+    uint32_t id = audio__selected_input();
+    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    result = audio__capture_start_locked(id);
+    xSemaphoreGive(s_audio_mutex);
+    process_registry__operation_end();
+    return result;
+}
+
+static bool audio__capture_owned(void) {
+    return atomic_load(&s_capture.active) && s_capture.owner == process__current_id();
+}
+
+int audio__capture_read(int16_t *samples, size_t frame_count, uint32_t timeout_ms) {
+    if (samples == NULL || frame_count == 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (!audio__capture_owned()) return BRUCE_ERR_INVALID_STATE;
+    if (frame_count > AUDIO__CAPTURE_RING_FRAMES / 2u) frame_count = AUDIO__CAPTURE_RING_FRAMES / 2u;
+    uint32_t read_cursor = atomic_load_explicit(&s_capture.read_cursor, memory_order_relaxed);
+    uint64_t started = runtime__now();
+    uint32_t available;
+    for (;;) {
+        available = atomic_load_explicit(&s_capture.write_cursor, memory_order_acquire) - read_cursor;
+        bool unplugged = s_capture.usb && !hal_audio_usb_capturing();
+        if (unplugged && available == 0) return BRUCE_ERR_IO;
+        if (unplugged || available >= frame_count || runtime__now() - started >= timeout_ms) break;
+        vTaskDelay(1);
+    }
+    if (available > frame_count) available = frame_count;
+    size_t index = read_cursor & (AUDIO__CAPTURE_RING_FRAMES - 1u);
+    size_t first = AUDIO__CAPTURE_RING_FRAMES - index;
+    if (first > available) first = available;
+    memcpy(samples, s_capture.ring + index, first * sizeof(*samples));
+    memcpy(samples + first, s_capture.ring, (available - first) * sizeof(*samples));
+    atomic_store_explicit(&s_capture.read_cursor, read_cursor + available, memory_order_release);
+    return (int)available;
+}
+
+bruce_result_t audio__capture_close(void) {
+    if (!process_registry__operation_begin()) return BRUCE_ERR_CANCELLED;
+    audio__ensure_mutex();
+    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    bool owned = audio__capture_owned();
+    bruce_resource_id_t resource = s_capture.resource;
+    if (owned) audio__capture_stop_locked();
+    xSemaphoreGive(s_audio_mutex);
+    if (owned && resource != BRUCE_RESOURCE_ID_INVALID) (void)process_registry__resource_release(resource);
+    process_registry__operation_end();
+    return owned ? BRUCE_OK : BRUCE_ERR_INVALID_STATE;
+}
+#else
+bruce_result_t audio__capture_open(void) { return BRUCE_ERR_NOT_FOUND; }
+
+int audio__capture_read(int16_t *samples, size_t frame_count, uint32_t timeout_ms) {
+    (void)samples;
+    (void)frame_count;
+    (void)timeout_ms;
+    return BRUCE_ERR_INVALID_STATE;
+}
+
+bruce_result_t audio__capture_close(void) { return BRUCE_ERR_INVALID_STATE; }
+#endif
 
 bruce_result_t audio__select_output(uint32_t id) {
     if (!process_registry__operation_begin()) return BRUCE_ERR_CANCELLED;
+    audio__ensure_mutex();
+    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    bool usb = id >= HAL_AUDIO_USB_ID_FIRST;
+    bruce_result_t result = usb ? BRUCE_OK : audio__select_board_locked(false, id);
 #if AUDIO__PCM
-    bruce_result_t result = hal_audio_usb_select(id, audio__render);
+    if (result == BRUCE_OK) result = hal_audio_usb_select(usb ? id : 0, audio__render);
+    if (result == BRUCE_OK && !usb && audio__playing()) result = audio__ensure_output_locked();
 #else
-    bruce_result_t result = hal_audio_usb_select(id, NULL);
+    if (result == BRUCE_OK) result = hal_audio_usb_select(usb ? id : 0, NULL);
 #endif
+    xSemaphoreGive(s_audio_mutex);
+    process_registry__operation_end();
+    return result;
+}
+
+bruce_result_t audio__select_input(uint32_t id) {
+    if (!process_registry__operation_begin()) return BRUCE_ERR_CANCELLED;
+    audio__ensure_mutex();
+    xSemaphoreTake(s_audio_mutex, portMAX_DELAY);
+    bruce_result_t result = BRUCE_OK;
+#if AUDIO__PCM
+    if (atomic_load(&s_capture.active)) result = BRUCE_ERR_BUSY;
+#endif
+    if (result == BRUCE_OK && id < HAL_AUDIO_USB_ID_FIRST) result = audio__select_board_locked(true, id);
+    if (result == BRUCE_OK) s_usb_input = id >= HAL_AUDIO_USB_ID_FIRST ? id : 0;
+    xSemaphoreGive(s_audio_mutex);
     process_registry__operation_end();
     return result;
 }
@@ -1970,9 +2227,7 @@ void audio__power_idle(void) {
         xSemaphoreGive(s_audio_mutex);
         return;
     }
-    bool busy = atomic_load(&s_tone_frames) != 0;
-    for (uint32_t i = 0; i < AUDIO__STREAM_SLOTS && !busy; ++i) busy = atomic_load(&s_slots[i].active);
-    if (busy) {
+    if (audio__playing()) {
         s_board_audio_used_at = runtime__now();
     } else {
         hal_audio_board_idle();

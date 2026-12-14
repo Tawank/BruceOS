@@ -3,6 +3,7 @@
  * drivers join the HAL. Everything else still comes from sdkconfig.defaults. */
 
 #include "hal/drivers/audio/i2s.h"
+#include "hal/drivers/audio/pdm_mic.h"
 #include "hal/drivers/battery/bq27220.h"
 #include "hal/drivers/charger/sy6970.h"
 #include "hal/drivers/display/lcd.h"
@@ -123,7 +124,9 @@ HAL_DEVICE(
     HAL_PINS({"bclk", HAL_SOC_PIN(46)}, {"lrclk", HAL_SOC_PIN(40)}, {"data", HAL_SOC_PIN(7)})
 );
 
+HAL_DEVICE(mic, .driver = &pdm_mic_driver, HAL_PINS({"clock", HAL_SOC_PIN(39)}, {"data", HAL_SOC_PIN(42)}));
+
 HAL_BOARD(
     "LilyGO T-Embed CC1101", &spi2_quiet, &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd,
-    &display, &backlight, &leds, &speaker
+    &display, &backlight, &leds, &speaker, &mic
 );

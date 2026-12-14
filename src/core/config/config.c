@@ -97,6 +97,8 @@ static void config__free_config(config__t *cfg) {
     }
     config__release(&cfg->wifiMac);
     config__release(&cfg->cellularApn);
+    config__release(&cfg->soundOutput);
+    config__release(&cfg->soundInput);
     for (size_t i = 0; i < CONFIG__STARTUP_APP_MAX_COUNT; ++i) config__release(&cfg->startup.items[i]);
 }
 
@@ -201,6 +203,8 @@ static void config__set_defaults(config__t *cfg) {
     config__assign(&cfg->wifiApPassword, "brucenet");
     config__assign(&cfg->wifiMac, "");
     config__assign(&cfg->cellularApn, "");
+    config__assign(&cfg->soundOutput, "");
+    config__assign(&cfg->soundInput, "");
 
     static const char *const default_startup_apps[] = {
         "device_bus",
@@ -397,6 +401,8 @@ static void config__parse_json(config__t *cfg, const cJSON *root) {
     if (cJSON_IsObject(sound)) {
         json_get_bool(sound, "enabled", &cfg->soundEnabled);
         json_get_int(sound, "volume", &cfg->soundVolume);
+        json_get_string(sound, "output", &cfg->soundOutput);
+        json_get_string(sound, "input", &cfg->soundInput);
     }
 
     json_get_string(root, "keyboardLang", &cfg->keyboardLang);
@@ -542,6 +548,8 @@ static cJSON *config__build_json(const config__t *cfg) {
     cJSON *sound = cJSON_AddObjectToObject(root, "sound");
     cJSON_AddBoolToObject(sound, "enabled", cfg->soundEnabled);
     cJSON_AddNumberToObject(sound, "volume", cfg->soundVolume);
+    cJSON_AddStringToObject(sound, "output", config__or_empty(cfg->soundOutput));
+    cJSON_AddStringToObject(sound, "input", config__or_empty(cfg->soundInput));
     cJSON_AddStringToObject(root, "keyboardLang", config__or_empty(cfg->keyboardLang));
     cJSON_AddNumberToObject(root, "keyboardLight", cfg->keyboardLight);
 
@@ -1038,6 +1046,22 @@ bruce_result_t config__set_cellular_apn(const char *apn) {
     config__assign(&s_config.cellularApn, apn);
     return config__save_and_unlock() ? BRUCE_OK : BRUCE_ERR_IO;
 }
+
+void config__get_audio_device(bool input, char *out, size_t capacity) {
+    out[0] = '\0';
+    if (!config__init()) return;
+    config__lock();
+    snprintf(out, capacity, "%s", config__or_empty(input ? s_config.soundInput : s_config.soundOutput));
+    config__unlock();
+}
+
+bruce_result_t config__set_audio_device(bool input, const char *name) {
+    if (!config__init()) return BRUCE_ERR_IO;
+    config__lock();
+    config__assign(input ? &s_config.soundInput : &s_config.soundOutput, name);
+    return config__save_and_unlock() ? BRUCE_OK : BRUCE_ERR_IO;
+}
+
 CONFIG__DEFINE_INT_FIELD(sound_volume, soundVolume)
 
 /* Lock-free: audio playback calls this for every chunk and must never wait

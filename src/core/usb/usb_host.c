@@ -40,6 +40,9 @@
 #define USB_HOST__HID_MOUSE 0x02
 #define USB_HOST__HID_SET_PROTOCOL 0x0B
 
+/* How long stopping waits for the stack to let go of its devices. */
+#define USB_HOST__UNINSTALL_MS 1000
+
 struct usb_host__device;
 
 /* One boot keyboard or mouse interface and its interrupt IN endpoint. */
@@ -595,8 +598,7 @@ static void usb_host__serve(void) {
         if (serial) (void)usb_ethernet__pause_notifications();
         else if (removed || ejected) usb_ethernet__resume_notifications();
         if (has_mouse) pointer__poll();
-        bruce_audio_output_t audio_output;
-        connected |= hal_audio_usb_outputs(&audio_output, 1) != 0;
+        connected |= hal_audio_usb_present();
         s_state = connected ? BRUCE_USB_HOST_CONNECTED : BRUCE_USB_HOST_WAITING;
         if (refresh || release != 0) usb_host__publish_inventory(request);
 
@@ -617,6 +619,21 @@ static void usb_host__serve(void) {
     }
 }
 
+/* Takes the stack down once its clients are gone. The library refuses while
+ * it has unhandled events, and the last client leaving always raises one, so
+ * handle them even with no device to free. While it stays installed the
+ * console can't have the port back, nor can Host start again. */
+static bool usb_host__uninstall(void) {
+    bool freeing = usb_host_device_free_all() == ESP_ERR_NOT_FINISHED;
+    for (int waited = 0; waited < USB_HOST__UNINSTALL_MS; waited += USB_HOST__STEP_MS) {
+        uint32_t flags = 0;
+        (void)usb_host_lib_handle_events(pdMS_TO_TICKS(USB_HOST__STEP_MS), &flags);
+        if (flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) freeing = false;
+        if (!freeing && usb_host_uninstall() == ESP_OK) return true;
+    }
+    return false;
+}
+
 /* The stack and its client are up (device__usb_host_start()); this serves
  * the session and takes them down. */
 static void usb_host__task(void *context) {
@@ -629,14 +646,7 @@ static void usb_host__task(void *context) {
     usb_serial__host_stopping();
     for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) usb_host__close(&s_host.devices[i]);
     (void)usb_host_client_deregister(s_host.client);
-    if (usb_host_device_free_all() == ESP_ERR_NOT_FINISHED) {
-        for (int waited = 0; waited < 1000; waited += USB_HOST__STEP_MS) {
-            uint32_t flags = 0;
-            (void)usb_host_lib_handle_events(pdMS_TO_TICKS(USB_HOST__STEP_MS), &flags);
-            if (flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) break;
-        }
-    }
-    (void)usb_host_uninstall();
+    if (!usb_host__uninstall()) usb_host__notify("USB host did not stop", "Restart to use the USB port again");
     usb__console_attach();
     usb_host__power_off(power);
     s_state = BRUCE_USB_HOST_OFF;
@@ -703,7 +713,7 @@ bruce_result_t device__usb_host_start(void) {
     s_state = BRUCE_USB_HOST_WAITING;
     if (xTaskCreate(usb_host__task, "usb_host", USB_HOST__STACK, power, 5, NULL) != pdPASS) {
         (void)usb_host_client_deregister(s_host.client);
-        (void)usb_host_uninstall();
+        (void)usb_host__uninstall();
         usb__console_attach();
         usb_host__power_off(power);
         s_state = BRUCE_USB_HOST_OFF;

@@ -775,45 +775,46 @@ static int config_app__display_cli(
 }
 
 typedef struct {
-    bruce_audio_output_t outputs[BRUCE_AUDIO_USB_OUTPUT_LIMIT];
+    bool input;
+    bruce_audio_device_t devices[BRUCE_AUDIO_DEVICE_LIMIT];
     size_t count;
     uint32_t selected;
     bool host_active;
-} config_audio_outputs_t;
+} config_audio_devices_t;
 
-static bruce_result_t config_app__audio_outputs_poll(void *context, bool *complete) {
-    const config_audio_outputs_t *previous = context;
+static void config_app__audio_devices(config_audio_devices_t *list, bool input) {
+    list->input = input;
+    list->count = input ? audio__inputs(list->devices, BRUCE_AUDIO_DEVICE_LIMIT)
+                        : audio__outputs(list->devices, BRUCE_AUDIO_DEVICE_LIMIT);
+    list->selected = input ? audio__selected_input() : audio__selected_output();
+    list->host_active = usb__mode() == BRUCE_USB_MODE_HOST;
+}
+
+static bruce_result_t config_app__audio_devices_poll(void *context, bool *complete) {
+    const config_audio_devices_t *previous = context;
     if (previous->host_active) (void)usb__host_devices_changed(NULL);
-    bruce_audio_output_t outputs[BRUCE_AUDIO_USB_OUTPUT_LIMIT];
-    size_t count = audio__usb_outputs(outputs, BRUCE_AUDIO_USB_OUTPUT_LIMIT);
-    *complete = count != previous->count || audio__selected_output() != previous->selected ||
-                (usb__mode() == BRUCE_USB_MODE_HOST) != previous->host_active;
-    for (size_t i = 0; i < count && !*complete; ++i)
-        *complete = outputs[i].id != previous->outputs[i].id;
+    config_audio_devices_t now;
+    config_app__audio_devices(&now, previous->input);
+    *complete = now.count != previous->count || now.selected != previous->selected ||
+                now.host_active != previous->host_active;
+    for (size_t i = 0; i < now.count && !*complete; ++i) *complete = now.devices[i].id != previous->devices[i].id;
     return BRUCE_OK;
 }
 
-static int config_app__audio_output_gui(void) {
+static int config_app__audio_device_gui(bool input) {
+    const char *title = input ? "Microphone" : "Audio output";
     for (;;) {
-        config_audio_outputs_t list;
-        list.count = audio__usb_outputs(list.outputs, BRUCE_AUDIO_USB_OUTPUT_LIMIT);
-        list.selected = audio__selected_output();
-        list.host_active = usb__mode() == BRUCE_USB_MODE_HOST;
-        char labels[BRUCE_AUDIO_USB_OUTPUT_LIMIT][32];
-        bruce_dialog_choice_t choices[BRUCE_AUDIO_USB_OUTPUT_LIMIT + 3] = {
-            {.label = "Board output", .icon_name = "volume-high",
-             .right_text = list.selected == 0 ? "Active" : NULL},
-        };
+        config_audio_devices_t list;
+        config_app__audio_devices(&list, input);
+        bruce_dialog_choice_t choices[BRUCE_AUDIO_DEVICE_LIMIT + 2] = {0};
         for (size_t i = 0; i < list.count; ++i) {
-            const bruce_audio_output_t *output = &list.outputs[i];
-            snprintf(labels[i], sizeof(labels[i]), "USB audio %u (interface %u)",
-                     (unsigned)output->address, (unsigned)output->interface);
-            choices[i + 1] = (bruce_dialog_choice_t){
-                .label = labels[i], .icon_name = "usb",
-                .right_text = list.selected == output->id ? "Active" : NULL,
+            choices[i] = (bruce_dialog_choice_t){
+                .label = list.devices[i].name,
+                .icon_name = list.devices[i].usb ? "usb" : input ? "microphone" : "volume-high",
+                .right_text = list.selected == list.devices[i].id ? "Active" : NULL,
             };
         }
-        size_t back = list.count + 1;
+        size_t back = list.count;
         if (!list.host_active && usb__mode_supported(BRUCE_USB_MODE_HOST))
             choices[back++].label = "Enable USB Host";
         choices[back].label = "Back";
@@ -822,26 +823,80 @@ static int config_app__audio_output_gui(void) {
         bool changed = false;
         const bruce_dialog_options_t options = {
             .style = BRUCE_DIALOG_STYLE_WINDOW,
-            .poll = config_app__audio_outputs_poll,
+            .poll = config_app__audio_devices_poll,
             .poll_context = &list,
             .poll_interval_ms = 250,
             .out_poll_complete = &changed,
         };
-        const char *hint = list.host_active && list.count == 0 ? "Waiting for a compatible USB audio output" : NULL;
-        bruce_result_t result = dialog__choice_ex("Audio output", hint, choices, back + 1, &selected, &options);
+        const char *hint = list.count != 0    ? NULL
+                           : list.host_active ? "Waiting for a USB device"
+                           : input            ? "This board has no microphone"
+                                              : "This board has no speaker";
+        bruce_result_t result = dialog__choice_ex(title, hint, choices, back + 1, &selected, &options);
         if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
         if (changed) continue;
         if (selected == back) return BRUCE_OK;
-        if (selected > list.count) result = usb__set_mode(BRUCE_USB_MODE_HOST);
-        else result = audio__select_output(selected == 0 ? 0 : list.outputs[selected - 1].id);
+        if (selected >= list.count) result = usb__set_mode(BRUCE_USB_MODE_HOST);
+        else if (input) result = audio__select_input(list.devices[selected].id);
+        else result = audio__select_output(list.devices[selected].id);
         if (result != BRUCE_OK) {
-            const char *message = selected > 0 && selected <= list.count && result == BRUCE_ERR_UNSUPPORTED
+            const char *message = selected < list.count && result == BRUCE_ERR_UNSUPPORTED
                                       ? "USB output requires UAC 1.0 and 48 kHz, 16-bit PCM."
                                       : result__to_string(result);
-            (void)dialog__message(BRUCE_DIALOG_ERROR, "Audio output", message);
+            (void)dialog__message(BRUCE_DIALOG_ERROR, title, message);
         }
     }
+}
+
+#define CONFIG_APP__MIC_TEST_MS 3000
+
+/* Records for a moment and returns the loudest sample in percent, or an error. */
+static int config_app__mic_test(void) {
+    bruce_result_t result = audio__capture_open();
+    if (result != BRUCE_OK) return result;
+    int16_t samples[256];
+    int peak = 0, count = 0;
+    uint64_t started = runtime__now();
+    while (count >= 0 && runtime__now() - started < CONFIG_APP__MIC_TEST_MS) {
+        count = audio__capture_read(samples, sizeof(samples) / sizeof(samples[0]), 500);
+        if (count == 0) count = BRUCE_ERR_TIMEOUT;
+        /* The first moment holds the microphone's power-on click. */
+        if (runtime__now() - started < 500) continue;
+        for (int i = 0; i < count; ++i) {
+            int level = abs(samples[i]);
+            if (level > peak) peak = level;
+        }
+    }
+    (void)audio__capture_close();
+    return count < 0 ? count : (peak * 100 + INT16_MAX / 2) / INT16_MAX;
+}
+
+static void config_app__mic_test_gui(void) {
+    (void)dialog__message_show(BRUCE_DIALOG_INFO, "Microphone", "Speak now...");
+    int peak = config_app__mic_test();
+    char message[64];
+    if (peak < 0) snprintf(message, sizeof(message), "%s", result__to_string(peak));
+    else snprintf(message, sizeof(message), "Loudest sound: %d%%", peak);
+    (void)dialog__message(peak < 0 ? BRUCE_DIALOG_ERROR : BRUCE_DIALOG_INFO, "Microphone", message);
+}
+
+/* Lists the devices, or selects one by its place in that list. */
+static int config_app__audio_device_cli(bool input, const char *number) {
+    config_audio_devices_t list;
+    config_app__audio_devices(&list, input);
+    if (number == NULL) {
+        for (size_t i = 0; i < list.count; ++i)
+            stdio__printf("%c %u: %s\n", list.devices[i].id == list.selected ? '*' : ' ', (unsigned)i + 1u,
+                          list.devices[i].name);
+        if (list.count == 0) stdio__printf("None\n");
+        return BRUCE_OK;
+    }
+    char *end = NULL;
+    long value = strtol(number, &end, 10);
+    if (end == number || *end != '\0' || value < 1 || (size_t)value > list.count) return BRUCE_ERR_INVALID_ARGUMENT;
+    uint32_t id = list.devices[value - 1].id;
+    return input ? audio__select_input(id) : audio__select_output(id);
 }
 
 static int config_app__audio_gui(void) {
@@ -857,17 +912,23 @@ static int config_app__audio_gui(void) {
             {.label = enabled_label, .value = "enabled"},
             {.label = volume_label,  .value = "volume" },
             {.label = "Output device", .value = "output"},
+            {.label = "Microphone", .value = "microphone"},
+            {.label = "Test microphone", .value = "test"},
             {.label = "Back",        .value = "back"   },
         };
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_ex("Audio", NULL, choices, 4, &selected, BRUCE_DIALOG_WINDOW);
-        const char *action = result == BRUCE_OK && selected < 4 ? choices[selected].value : "back";
+        bruce_result_t result = dialog__choice_ex("Audio", NULL, choices, 6, &selected, BRUCE_DIALOG_WINDOW);
+        const char *action = result == BRUCE_OK && selected < 6 ? choices[selected].value : "back";
         bool back = result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && strcmp(action, "back") == 0);
         if (!back && result == BRUCE_OK) {
             if (strcmp(action, "enabled") == 0) {
                 result = config__set_sound_enabled(!enabled);
             } else if (strcmp(action, "output") == 0) {
-                result = config_app__audio_output_gui();
+                result = config_app__audio_device_gui(false);
+            } else if (strcmp(action, "microphone") == 0) {
+                result = config_app__audio_device_gui(true);
+            } else if (strcmp(action, "test") == 0) {
+                config_app__mic_test_gui();
             } else if (strcmp(action, "volume") == 0) {
                 bruce_dialog_choice_t volume_choices[6];
                 for (size_t i = 0; i < 6; ++i)
@@ -885,7 +946,10 @@ static int config_app__audio_gui(void) {
     }
 }
 
-static int config_app__audio_cli(ArgParser *audio_parser, ArgParser *enabled, ArgParser *volume) {
+static int config_app__audio_cli(
+    ArgParser *audio_parser, ArgParser *enabled, ArgParser *volume, ArgParser *output, ArgParser *microphone,
+    ArgParser *mic_test
+) {
     ArgParser *action = ap_get_cmd_parser(audio_parser);
     if (action == NULL) {
         stdio__printf(
@@ -913,6 +977,14 @@ static int config_app__audio_cli(ArgParser *audio_parser, ArgParser *enabled, Ar
         long value = strtol(percent, &end, 10);
         if (end == percent || *end != '\0' || value < 0 || value > 100) return BRUCE_ERR_INVALID_ARGUMENT;
         return config__set_sound_volume((int)value);
+    }
+    if (action == output) return config_app__audio_device_cli(false, ap_get_arg(output, "number"));
+    if (action == microphone) return config_app__audio_device_cli(true, ap_get_arg(microphone, "number"));
+    if (action == mic_test) {
+        int peak = config_app__mic_test();
+        if (peak < 0) return peak;
+        stdio__printf("Loudest sound: %d%%\n", peak);
+        return BRUCE_OK;
     }
     return BRUCE_ERR_INVALID_ARGUMENT;
 }
@@ -1775,6 +1847,9 @@ int config_app_main(int argc, char **argv) {
     ArgParser *audio = ap_new_cmd(root, "audio");
     ArgParser *audio_enabled = audio != NULL ? ap_new_cmd(audio, "enabled") : NULL;
     ArgParser *audio_volume = audio != NULL ? ap_new_cmd(audio, "volume") : NULL;
+    ArgParser *audio_output = audio != NULL ? ap_new_cmd(audio, "output") : NULL;
+    ArgParser *audio_microphone = audio != NULL ? ap_new_cmd(audio, "microphone") : NULL;
+    ArgParser *audio_mic_test = audio != NULL ? ap_new_cmd(audio, "mic-test") : NULL;
     ArgParser *mobile = ap_new_cmd(root, "mobile");
     ArgParser *led = ap_new_cmd(root, "led");
     ArgParser *usb = ap_new_cmd(root, "usb");
@@ -1818,6 +1893,9 @@ int config_app_main(int argc, char **argv) {
         audio,
         audio_enabled,
         audio_volume,
+        audio_output,
+        audio_microphone,
+        audio_mic_test,
         mobile,
         led,
         usb,
@@ -1899,6 +1977,11 @@ int config_app_main(int argc, char **argv) {
     ap_add_optional_arg(audio_enabled, "state", "on or off (required outside GUI mode)");
     ap_set_helptext(audio_volume, "Set the sound volume.");
     ap_add_optional_arg(audio_volume, "percent", "0 to 100 (required outside GUI mode)");
+    ap_set_helptext(audio_output, "List the speakers or select one.");
+    ap_add_optional_arg(audio_output, "number", "Number in the list");
+    ap_set_helptext(audio_microphone, "List the microphones or select one.");
+    ap_add_optional_arg(audio_microphone, "number", "Number in the list");
+    ap_set_helptext(audio_mic_test, "Record for 3 seconds and show the loudest sound.");
     ap_set_helptext(mobile, "Mobile data: data on|off, apn <name> (none: automatic).");
     ap_add_optional_arg(mobile, "setting", "data or apn");
     ap_add_optional_arg(mobile, "value", "on/off, or the APN");
@@ -1955,7 +2038,9 @@ int config_app_main(int argc, char **argv) {
     } else if (mobile_hierarchy) {
         result = gui ? config_app__mobile_gui() : config_app__mobile_cli(mobile);
     } else if (audio_hierarchy) {
-        result = gui ? config_app__audio_gui() : config_app__audio_cli(audio, audio_enabled, audio_volume);
+        result = gui ? config_app__audio_gui() : config_app__audio_cli(
+                           audio, audio_enabled, audio_volume, audio_output, audio_microphone, audio_mic_test
+                       );
     } else if (display_hierarchy) {
         result = gui ? config_app__display_gui()
                      : config_app__display_cli(

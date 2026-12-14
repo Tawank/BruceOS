@@ -806,12 +806,19 @@ usb_storage loaded after Config exits). It needs executable PSRAM, since a
 library in swap belongs to a process.
 
 Core owns playback, decoding, stream ownership, and PCM mixing. The audio
-HAL owns the board speaker and buzzer drivers and the USB Audio Class host
-driver. Each board declares its built-in output driver, pins, and any codec
-bus and address in its HAL device table. **Config → Audio → Output device** selects the board output or a
-connected UAC 1.0 playback interface that accepts 48 kHz, 16-bit mono or
-stereo PCM. This choice lasts until the selected device disconnects, USB Host
-stops, or the user selects another output.
+HAL owns the board speaker, buzzer and microphone drivers and the USB Audio
+Class host driver. Each board declares its outputs and inputs in its HAL device
+table (`src/hal/README.md`). **Config → Audio → Output device** selects a board
+output or a connected UAC 1.0 playback interface that accepts 48 kHz, 16-bit
+mono or stereo PCM. A board output is remembered; a USB one lasts until it
+disconnects, USB Host stops, or the user selects another output.
+
+**Config → Audio → Microphone** selects the input the same way. A USB
+microphone may run at any rate, which the HAL converts, so a recording is
+always 48 kHz, 16-bit mono. One process records at a time, with the
+`microphone` permission: `audio__capture_open()`, `audio__capture_read()`,
+`audio__capture_close()`. Without a board microphone or a choice, the first
+USB one is used.
 
 The audio codec libraries are the first kind (`core/audio/audio_codec_lib.h`).
 `tools/build_libs.py`, run by the firmware build, makes one per decoder of

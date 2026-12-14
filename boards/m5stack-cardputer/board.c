@@ -1,6 +1,7 @@
 /* M5Stack Cardputer: what the HAL drives so far. More devices move here as their drivers join the HAL. */
 
 #include "hal/drivers/audio/i2s.h"
+#include "hal/drivers/audio/pdm_mic.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/hal.h"
@@ -35,4 +36,7 @@ HAL_DEVICE(
     HAL_PINS({"bclk", HAL_SOC_PIN(41)}, {"lrclk", HAL_SOC_PIN(43)}, {"data", HAL_SOC_PIN(42)})
 );
 
-HAL_BOARD("M5Stack Cardputer", &spi2, &display, &backlight, &speaker);
+/* Clocked by the speaker's lrclk pin: only one of them runs at a time. */
+HAL_DEVICE(mic, .driver = &pdm_mic_driver, HAL_PINS({"clock", HAL_SOC_PIN(43)}, {"data", HAL_SOC_PIN(46)}));
+
+HAL_BOARD("M5Stack Cardputer", &spi2, &display, &backlight, &speaker, &mic);

@@ -66,6 +66,8 @@ typedef struct {
     bool timeClock24hr;
     bool soundEnabled;
     int soundVolume;
+    const char *soundOutput; /* Board device names; empty: the board's first. */
+    const char *soundInput;
     const char *keyboardLang; /* "QWERTY" | "AZERTY" | "QWERTZ" */
     int keyboardLight;        /* Keyboard backlight, 0-100; 0 off. */
     bruce_config_hotkeys_t hotkeys;
@@ -146,6 +148,10 @@ bool config__get_cellular_data(void);
 bruce_result_t config__set_cellular_data(bool value);
 void config__get_cellular_apn(char *out, size_t capacity);
 bruce_result_t config__set_cellular_apn(const char *apn);
+
+/* Name of the board's audio output or input to use; empty: its first. */
+void config__get_audio_device(bool input, char *out, size_t capacity);
+bruce_result_t config__set_audio_device(bool input, const char *name);
 
 /* USB mode applied at boot (core/usb), a bruce_usb_mode_t. */
 int config__get_usb_boot_mode(void);

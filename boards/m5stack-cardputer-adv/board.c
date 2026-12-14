@@ -45,7 +45,7 @@ HAL_DEVICE(keyboard, .driver = &tca8418_driver, .bus = &i2c0, .address = 0x34, .
 
 HAL_DEVICE(
     speaker, .driver = &es8311_audio_driver, .bus = &i2c0, .address = 0x18,
-    HAL_PINS({"bclk", HAL_SOC_PIN(41)}, {"lrclk", HAL_SOC_PIN(43)}, {"data", HAL_SOC_PIN(42)})
+    HAL_PINS({"bclk", HAL_SOC_PIN(41)}, {"lrclk", HAL_SOC_PIN(43)}, {"data", HAL_SOC_PIN(42)}, {"data_in", HAL_SOC_PIN(46)})
 );
 
 HAL_BOARD("M5Stack Cardputer ADV", &spi2, &display, &backlight, &i2c0, &keyboard, &speaker);
