@@ -29,7 +29,7 @@
 #define INPUT_BRIDGE__STILL_PX 6       /* Per UI scale: a finger that moved less is a tap. */
 #define INPUT_BRIDGE__SCROLL_PX 12     /* Per UI scale: a wheel step. */
 #define INPUT_BRIDGE__HOLD_MS 500u     /* A longer tap is a right click. */
-#define INPUT_BRIDGE__MOUSE_SETUP_MS 5000u /* A device just connected may take this long to accept the mouse. */
+#define INPUT_BRIDGE__SETUP_MS 5000u /* A device just connected may take this long to accept the rest. */
 #define INPUT_BRIDGE__TAP_DRAG_MS 300u /* A finger back this soon after a tap drags. */
 
 typedef struct {
@@ -89,8 +89,10 @@ static const char *const s_modifiers[] = {"Ctrl", "Shift", "Alt", "Win / Cmd"};
 
 /* Set once at the start: the app has a single instance. */
 static bool s_bluetooth;
-/* The connected device didn't take the last mouse report. */
-static bool s_mouse_refused;
+/* The connected device didn't take the last mouse or gamepad report. */
+static bool s_mouse_refused, s_gamepad_refused;
+/* The gamepad plugged into Bruce. */
+static bluetooth_keyboard__gamepad_t s_gamepad;
 
 /* ---- USB or Bluetooth -------------------------------------------------------- */
 
@@ -106,6 +108,47 @@ static bruce_result_t input_bridge__mouse(uint8_t buttons, int dx, int dy, int w
     bruce_result_t result = bluetooth_keyboard__mouse(buttons, dx, dy, wheel);
     s_mouse_refused = result == BRUCE_ERR_UNSUPPORTED;
     return result;
+}
+
+static void input_bridge__send_gamepad(void) {
+    s_gamepad_refused = bluetooth_keyboard__gamepad(&s_gamepad) == BRUCE_ERR_UNSUPPORTED;
+}
+
+/* Takes a gamepad's event into s_gamepad; false if it is something else's. */
+static bool input_bridge__gamepad(const bruce_input_event_t *event) {
+    if (!s_bluetooth || event->type != BRUCE_INPUT_BUTTON) return false;
+    int32_t code = event->code;
+    if (event->action == BRUCE_INPUT_CHANGE) {
+        if (code >= BRUCE_INPUT_CODE_GAMEPAD_AXIS_X && code <= BRUCE_INPUT_CODE_GAMEPAD_AXIS_RY) {
+            s_gamepad.axes[code - BRUCE_INPUT_CODE_GAMEPAD_AXIS_X] = (int8_t)event->value;
+        } else if (code == BRUCE_INPUT_CODE_GAMEPAD_TRIGGER_L || code == BRUCE_INPUT_CODE_GAMEPAD_TRIGGER_R) {
+            s_gamepad.triggers[code - BRUCE_INPUT_CODE_GAMEPAD_TRIGGER_L] = (uint8_t)event->value;
+        } else {
+            return false;
+        }
+        return true;
+    }
+    uint16_t button = 0;
+    uint8_t direction = 0;
+    switch (code) {
+        case BRUCE_INPUT_CODE_UP: direction = BRUCE_BLUETOOTH_GAMEPAD_UP; break;
+        case BRUCE_INPUT_CODE_RIGHT: direction = BRUCE_BLUETOOTH_GAMEPAD_RIGHT; break;
+        case BRUCE_INPUT_CODE_DOWN: direction = BRUCE_BLUETOOTH_GAMEPAD_DOWN; break;
+        case BRUCE_INPUT_CODE_LEFT: direction = BRUCE_BLUETOOTH_GAMEPAD_LEFT; break;
+        case BRUCE_INPUT_CODE_HOME: button = BRUCE_BLUETOOTH_GAMEPAD_HOME; break;
+        default:
+            if (code < BRUCE_INPUT_CODE_BUTTON_A || code > BRUCE_INPUT_CODE_BUTTON_THUMB_R) return false;
+            button = (uint16_t)(1u << (code - BRUCE_INPUT_CODE_BUTTON_A));
+            break;
+    }
+    if (event->action == BRUCE_INPUT_PRESS) {
+        s_gamepad.buttons |= button;
+        s_gamepad.dpad |= direction;
+    } else {
+        s_gamepad.buttons &= (uint16_t)~button;
+        s_gamepad.dpad &= (uint8_t)~direction;
+    }
+    return true;
 }
 
 static const char *input_bridge__error(bruce_result_t result) {
@@ -169,7 +212,7 @@ static void input_bridge__section(const input_bridge__section_t *section, uint8_
     }
 }
 
-/* What the screens depend on. `plugged`: a USB keyboard or mouse may be. */
+/* What the screens depend on. `plugged`: a USB keyboard, mouse or gamepad may be. */
 typedef struct {
     bool connected, touch, plugged;
 } input_bridge__state_t;
@@ -209,7 +252,7 @@ static bool input_bridge__menu(uint8_t *modifiers, bool typing) {
         input_bridge__state_t state = input_bridge__state();
         size_t exit = EXIT, mouse = COUNT, forget = COUNT;
         if (!typing && (state.touch || state.plugged)) {
-            choices[mouse = exit++].label = state.plugged ? "Mouse and keyboard" : "Mouse";
+            choices[mouse = exit++].label = state.plugged ? "Use plugged-in devices" : "Mouse";
         }
         if (s_bluetooth) choices[forget = exit++].label = "Forget paired devices";
         choices[exit].label = "Exit";
@@ -297,7 +340,7 @@ typedef struct {
     uint64_t pressed_ms, tapped_ms;
 } input_bridge__pad_t;
 
-static uint32_t input_bridge__draw(input_bridge__pad_t *pad, bool connected, bool no_mouse, uint8_t modifiers) {
+static uint32_t input_bridge__draw(input_bridge__pad_t *pad, bool connected, const char *refused, uint8_t modifiers) {
     if (display__begin_frame() != BRUCE_OK) return 0;
     bruce_dialog_window_area_t area = {0};
     (void)dialog__draw_window(&area);
@@ -315,7 +358,7 @@ static uint32_t input_bridge__draw(input_bridge__pad_t *pad, bool connected, boo
     char next[48];
     input_bridge__modifier_names(modifiers, next, sizeof(next) - 16);
     if (next[0] != '\0') strcat(next, touch ? "key or click" : "key");
-    else if (no_mouse) strcpy(next, "No mouse: forget and pair again");
+    else if (refused != NULL) snprintf(next, sizeof(next), "No %s: forget and pair again", refused);
     (void)display__set_text_size((float)scale);
     (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
     (void)display__set_text_color(config__get_color_primary());
@@ -409,10 +452,16 @@ static bruce_result_t input_bridge__touch(input_bridge__pad_t *pad, const bruce_
 static void input_bridge__release_all(void) {
     (void)input_bridge__report(0, NULL);
     (void)input_bridge__mouse(0, 0, 0, 0);
+    static const bluetooth_keyboard__gamepad_t released;
+    if (memcmp(&s_gamepad, &released, sizeof(released)) != 0) {
+        s_gamepad = released;
+        input_bridge__send_gamepad();
+    }
 }
 
 static bruce_result_t input_bridge__forward_loop(uint8_t *ticked, bool typing) {
-    bool redraw = true, background = false, no_mouse = false;
+    bool redraw = true, background = false, sticks_moved = false;
+    const char *refused = NULL;
     input_bridge__state_t drawn = {0};
     uint64_t drawn_at = 0, connected_at = runtime__now();
     uint32_t refresh_ms = 0;
@@ -423,24 +472,33 @@ static bruce_result_t input_bridge__forward_loop(uint8_t *ticked, bool typing) {
         input_bridge__state_t state = input_bridge__state();
         uint64_t now = runtime__now();
         if (state.connected != drawn.connected) connected_at = now;
-        if (!state.connected || now - connected_at < INPUT_BRIDGE__MOUSE_SETUP_MS) s_mouse_refused = false;
-        /* Paired before Bruce was a mouse too: it has to look again. */
-        if (s_mouse_refused != no_mouse) redraw = true;
-        no_mouse = s_mouse_refused;
+        if (!state.connected || now - connected_at < INPUT_BRIDGE__SETUP_MS) {
+            s_mouse_refused = s_gamepad_refused = false;
+        }
+        /* Paired before Bruce was one too: it has to look again. */
+        const char *refuses = s_mouse_refused ? "mouse" : s_gamepad_refused ? "gamepad" : NULL;
+        if (refuses != refused) redraw = true;
+        refused = refuses;
         if (display__viewport_changed() || state.connected != drawn.connected || state.touch != drawn.touch) redraw = true;
         if (redraw || (refresh_ms > 0 && now - drawn_at >= refresh_ms)) {
-            refresh_ms = input_bridge__draw(&pad, state.connected, no_mouse, *ticked);
+            refresh_ms = input_bridge__draw(&pad, state.connected, refused, *ticked);
             drawn_at = now;
             drawn = state;
             redraw = false;
         }
 
         bruce_input_event_t event;
-        bruce_result_t result = input__read(&event, 100);
-        if (result == BRUCE_ERR_TIMEOUT) continue;
+        bruce_result_t result = input__read(&event, sticks_moved ? 0 : 100);
+        if (result == BRUCE_ERR_TIMEOUT) {
+            /* Every axis that moved is in: one report for all. */
+            if (sticks_moved) input_bridge__send_gamepad();
+            sticks_moved = false;
+            continue;
+        }
         if (result == BRUCE_ERR_NOT_FOREGROUND) {
             if (!background) input_bridge__release_all(); /* The releases go to another app. */
             background = redraw = true;
+            sticks_moved = false;
             pad.down = false;
             buttons = 0;
             if (runtime__delay(50) != BRUCE_OK) return BRUCE_ERR_CANCELLED;
@@ -461,6 +519,9 @@ static bruce_result_t input_bridge__forward_loop(uint8_t *ticked, bool typing) {
         } else if (event.type == BRUCE_INPUT_ENCODER) {
             int wheel = event.code == BRUCE_INPUT_CODE_UP ? 1 : event.code == BRUCE_INPUT_CODE_DOWN ? -1 : 0;
             if (pressed && wheel != 0) (void)input_bridge__mouse(buttons, 0, 0, wheel);
+        } else if (input_bridge__gamepad(&event)) {
+            sticks_moved = event.action == BRUCE_INPUT_CHANGE;
+            if (!sticks_moved) input_bridge__send_gamepad();
         } else if (event.type == BRUCE_INPUT_BUTTON && event.code == BRUCE_INPUT_CODE_BACK) {
             /* A Back button is Esc too. */
             (void)input_bridge__report(pressed ? *ticked : 0, pressed ? (const uint8_t[6]){INPUT_BRIDGE__ESCAPE} : NULL);
@@ -481,14 +542,14 @@ static bruce_result_t input_bridge__forward_loop(uint8_t *ticked, bool typing) {
         if (!input_bridge__menu(ticked, true)) return BRUCE_ERR_CANCELLED;
         (void)input__capture_mouse(true);
         (void)input__flush();
-        pad.down = false;
+        pad.down = sticks_moved = false;
         buttons = 0;
         redraw = true;
     }
     return BRUCE_ERR_CANCELLED;
 }
 
-/* Passes keys, touches and a mouse on to the other device. The Select button
+/* Passes keys, touches, a mouse and a gamepad on to the other device. The Select button
  * opens the menu, or returns to it when not `typing`: BRUCE_OK then, and
  * BRUCE_ERR_CANCELLED to leave the app. */
 static bruce_result_t input_bridge__forward(uint8_t *ticked, bool typing) {
@@ -553,7 +614,7 @@ int input_bridge_app_main(int argc, char **argv) {
     } else if (strcmp(over, "usb") == 0 || strcmp(over, "bluetooth") == 0) {
         s_bluetooth = over[0] == 'b';
     } else {
-        stdio__printf("Usage: input_bridge [usb|bluetooth]\nKeyboard and mouse for a computer, phone or tablet over USB or Bluetooth.\n");
+        stdio__printf("Usage: input_bridge [usb|bluetooth]\nKeyboard and mouse for a computer, phone or tablet over USB or Bluetooth.\nOver Bluetooth also what is plugged into Bruce in USB Host mode: a keyboard, mouse or gamepad.\n");
         return strcmp(over, "--help") == 0 || strcmp(over, "-h") == 0 ? BRUCE_OK : BRUCE_ERR_INVALID_ARGUMENT;
     }
     bruce_result_t result = s_bluetooth ? input_bridge__run_bluetooth() : input_bridge__run_usb();

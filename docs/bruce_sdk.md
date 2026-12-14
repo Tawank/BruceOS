@@ -13,7 +13,7 @@
 | [`base64.h`](#base64h) | Base64 encoding (RFC 4648). |
 | [`bluetooth.h`](#bluetoothh) | BLE advertisement scanning. |
 | [`bluetooth_hid.h`](#bluetooth_hidh) | Bluetooth keyboard and gamepad connections. |
-| [`bluetooth_keyboard.h`](#bluetooth_keyboardh) | Bruce as a Bluetooth LE keyboard and mouse for a computer, phone or tablet. |
+| [`bluetooth_keyboard.h`](#bluetooth_keyboardh) | Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet. |
 | [`cellular.h`](#cellularh) | Built-in cellular modem: voice calls, text messages and USSD. |
 | [`clipboard.h`](#clipboardh) | Shared copy/paste clipboard. |
 | [`clock.h`](#clockh) | Clock, time zone, and NTP settings. |
@@ -83,6 +83,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `bluetooth_keyboard__start` (bluetooth_keyboard.h)
 - `bluetooth_keyboard__report` (bluetooth_keyboard.h)
 - `bluetooth_keyboard__mouse` (bluetooth_keyboard.h)
+- `bluetooth_keyboard__gamepad` (bluetooth_keyboard.h)
 - `bluetooth_keyboard__forget` (bluetooth_keyboard.h)
 
 ### `config`
@@ -3935,13 +3936,18 @@ Returns the currently connected HID device's identity.
 
 # `bluetooth_keyboard.h`
 
-**Bruce as a Bluetooth LE keyboard and mouse for a computer, phone or tablet.**
+**Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet.**
 
 **Constants**
 
 | Name | Value |
 |---|---|
 | `BRUCE_BLUETOOTH_KEYBOARD_NAME` | `"Bruce Keyboard"` |
+| `BRUCE_BLUETOOTH_GAMEPAD_UP` | `0x01` |
+| `BRUCE_BLUETOOTH_GAMEPAD_RIGHT` | `0x02` |
+| `BRUCE_BLUETOOTH_GAMEPAD_DOWN` | `0x04` |
+| `BRUCE_BLUETOOTH_GAMEPAD_LEFT` | `0x08` |
+| `BRUCE_BLUETOOTH_GAMEPAD_HOME` | `0x2000` |
 
 ---
 
@@ -3969,7 +3975,7 @@ bruce_result_t bluetooth_keyboard__start(void);
 Becomes visible as a keyboard, and lets paired devices reconnect.
 
 Any device can pair, without a code. Pairings are remembered, the last
-two or three of them. Ends with bluetooth_keyboard__stop() or the calling process.
+two of them. Ends with bluetooth_keyboard__stop() or the calling process.
 
 @return BRUCE_ERR_UNSUPPORTED if bluetooth_keyboard__is_supported() is false;
         BRUCE_ERR_BUSY while another process is the keyboard.
@@ -4064,6 +4070,52 @@ Mouse: buttons (bit 0 left, 1 right, 2 middle) held, a relative move, and wheel 
 | `dx` | `int` |  |
 | `dy` | `int` |  |
 | `wheel` | `int` |  |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_keyboard__gamepad_t()
+
+```c
+typedef struct {
+    uint16_t buttons;    /**< Held: bit `code - BRUCE_INPUT_CODE_BUTTON_A` each, up to BUTTON_THUMB_R. */
+    uint8_t dpad;        /**< BRUCE_BLUETOOTH_GAMEPAD_UP.. held. */
+    int8_t axes[4];      /**< Left stick x, y, right stick x, y: -127..127, right and down positive. */
+    uint8_t triggers[2]; /**< Left, right: 0..127. */
+} bluetooth_keyboard__gamepad_t;
+```
+
+A gamepad's state, with the values its input events have (see BRUCE_INPUT_CODE_BUTTON_A).
+
+
+---
+
+## bluetooth_keyboard__gamepad()
+
+```c
+bruce_result_t bluetooth_keyboard__gamepad(const bluetooth_keyboard__gamepad_t *state);
+```
+
+Gamepad: all of its state, until the next report.
+
+Laid out as Android and Linux expect. Apple devices don't take such gamepads.
+
+@return BRUCE_ERR_NOT_FOUND while nothing is connected; BRUCE_ERR_UNSUPPORTED
+        if the device doesn't use the gamepad.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `state` | `const bluetooth_keyboard__gamepad_t *` | The state, or NULL for nothing held. |
 
 ### Returns
 
@@ -14202,6 +14254,8 @@ Closes a GIF object opened by image__gif_open().
 | `BRUCE_INPUT_CODE_GAMEPAD_AXIS_Y` | `0x301` |
 | `BRUCE_INPUT_CODE_GAMEPAD_AXIS_RX` | `0x302` |
 | `BRUCE_INPUT_CODE_GAMEPAD_AXIS_RY` | `0x303` |
+| `BRUCE_INPUT_CODE_GAMEPAD_TRIGGER_L` | `0x304` |
+| `BRUCE_INPUT_CODE_GAMEPAD_TRIGGER_R` | `0x305` |
 | `BRUCE_INPUT_CODE_TOUCH` | `0x400` |
 | `BRUCE_INPUT_CODE_MOUSE` | `0x401` |
 | `BRUCE_INPUT_MOD_CTRL` | `0x01` |

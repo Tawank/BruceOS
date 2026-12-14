@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core/bluetooth/bluetooth_internal.h"
+#include "core/hid/hid_gamepad.h"
 #include "core/hid/hid_keyboard.h"
 #include "core_sdk/input.h"
 #include "core_sdk/permission.h"
@@ -22,111 +23,32 @@
 #define BLUETOOTH_HID__MAX_TIMEOUT_MS 30000
 
 static hid_keyboard_t s_keyboard;
-static uint16_t s_gamepad_buttons;
-static uint8_t s_gamepad_hat = 8;
-static int8_t s_gamepad_axes[4];
-static bool s_gamepad_initialized;
-
-static bruce_result_t
-bluetooth_hid__inject(bruce_input_type_t type, bruce_input_action_t action, int32_t code, int32_t value) {
-    bruce_input_event_t event = {
-        .type = type,
-        .action = action,
-        .code = code,
-        .value = value,
-    };
-    return input__inject(&event);
-}
+static hid_gamepad_state_t s_gamepad;
 
 void bluetooth_hid__reset_input_state(void) {
     memset(&s_keyboard, 0, sizeof(s_keyboard));
-    s_gamepad_buttons = 0;
-    s_gamepad_hat = 8;
-    memset(s_gamepad_axes, 0, sizeof(s_gamepad_axes));
-    s_gamepad_initialized = false;
+    memset(&s_gamepad, 0, sizeof(s_gamepad));
 }
 
 bruce_result_t bluetooth_hid__translate_keyboard_report(const uint8_t *data, size_t length) {
     return hid_keyboard__report(&s_keyboard, data, length);
 }
 
-static void bluetooth_hid__inject_hat(uint8_t hat, bruce_input_action_t action) {
-    if (hat == 0 || hat == 1 || hat == 7) {
-        (void
-        )bluetooth_hid__inject(BRUCE_INPUT_BUTTON, action, BRUCE_INPUT_CODE_UP, action == BRUCE_INPUT_PRESS);
-    }
-    if (hat >= 1 && hat <= 3) {
-        (void)bluetooth_hid__inject(
-            BRUCE_INPUT_BUTTON, action, BRUCE_INPUT_CODE_RIGHT, action == BRUCE_INPUT_PRESS
-        );
-    }
-    if (hat >= 3 && hat <= 5) {
-        (void)bluetooth_hid__inject(
-            BRUCE_INPUT_BUTTON, action, BRUCE_INPUT_CODE_DOWN, action == BRUCE_INPUT_PRESS
-        );
-    }
-    if (hat >= 5 && hat <= 7) {
-        (void)bluetooth_hid__inject(
-            BRUCE_INPUT_BUTTON, action, BRUCE_INPUT_CODE_LEFT, action == BRUCE_INPUT_PRESS
-        );
-    }
-}
-
 bruce_result_t bluetooth_hid__translate_gamepad_report(const uint8_t *data, size_t length) {
     /* Common HID gamepad report: X, Y, RX, RY, hat, then 16 button bits.
      * Descriptor-specific layouts are deliberately not guessed. */
     if (data == NULL || length < 7) return BRUCE_ERR_INVALID_ARGUMENT;
-    static const int32_t axis_codes[4] = {
-        BRUCE_INPUT_CODE_GAMEPAD_AXIS_X,
-        BRUCE_INPUT_CODE_GAMEPAD_AXIS_Y,
-        BRUCE_INPUT_CODE_GAMEPAD_AXIS_RX,
-        BRUCE_INPUT_CODE_GAMEPAD_AXIS_RY,
+    static const uint8_t order[12] = {
+        HID_GAMEPAD_A,  HID_GAMEPAD_B,  HID_GAMEPAD_X,      HID_GAMEPAD_Y,     HID_GAMEPAD_L1,      HID_GAMEPAD_R1,
+        HID_GAMEPAD_L2, HID_GAMEPAD_R2, HID_GAMEPAD_SELECT, HID_GAMEPAD_START, HID_GAMEPAD_THUMB_L, HID_GAMEPAD_THUMB_R,
     };
-    static const int32_t button_codes[12] = {
-        BRUCE_INPUT_CODE_BUTTON_A,
-        BRUCE_INPUT_CODE_BUTTON_B,
-        BRUCE_INPUT_CODE_BUTTON_X,
-        BRUCE_INPUT_CODE_BUTTON_Y,
-        BRUCE_INPUT_CODE_BUTTON_L1,
-        BRUCE_INPUT_CODE_BUTTON_R1,
-        BRUCE_INPUT_CODE_BUTTON_L2,
-        BRUCE_INPUT_CODE_BUTTON_R2,
-        BRUCE_INPUT_CODE_BUTTON_SELECT,
-        BRUCE_INPUT_CODE_BUTTON_START,
-        BRUCE_INPUT_CODE_BUTTON_THUMB_L,
-        BRUCE_INPUT_CODE_BUTTON_THUMB_R,
-    };
-
-    for (size_t i = 0; i < 4; ++i) {
-        int8_t value = (int8_t)data[i];
-        if (!s_gamepad_initialized || value != s_gamepad_axes[i]) {
-            (void)bluetooth_hid__inject(BRUCE_INPUT_BUTTON, BRUCE_INPUT_CHANGE, axis_codes[i], value);
-            s_gamepad_axes[i] = value;
-        }
-    }
-    uint8_t hat = data[4] & 0x0f;
-    if (!s_gamepad_initialized || hat != s_gamepad_hat) {
-        if (s_gamepad_hat <= 7) bluetooth_hid__inject_hat(s_gamepad_hat, BRUCE_INPUT_RELEASE);
-        if (hat <= 7) bluetooth_hid__inject_hat(hat, BRUCE_INPUT_PRESS);
-        s_gamepad_hat = hat;
-    }
-
+    hid_gamepad_state_t state = {.buttons = hid_gamepad__hat(data[4] & 0x0f)};
+    memcpy(state.axes, data, 4);
     uint16_t buttons = (uint16_t)data[5] | ((uint16_t)data[6] << 8);
-    uint16_t changed = buttons ^ s_gamepad_buttons;
-    for (size_t i = 0; i < sizeof(button_codes) / sizeof(button_codes[0]); ++i) {
-        uint16_t mask = (uint16_t)1 << i;
-        if ((changed & mask) != 0) {
-            bool pressed = (buttons & mask) != 0;
-            (void)bluetooth_hid__inject(
-                BRUCE_INPUT_BUTTON,
-                pressed ? BRUCE_INPUT_PRESS : BRUCE_INPUT_RELEASE,
-                button_codes[i],
-                pressed
-            );
-        }
+    for (size_t i = 0; i < sizeof(order); ++i) {
+        if (buttons & (1u << i)) state.buttons |= 1u << order[i];
     }
-    s_gamepad_buttons = buttons;
-    s_gamepad_initialized = true;
+    hid_gamepad__inject(&s_gamepad, &state, true);
     return BRUCE_OK;
 }
 
@@ -378,19 +300,8 @@ bluetooth_hid__event_callback(void *argument, esp_event_base_t base, int32_t id,
             portEXIT_CRITICAL(&s_state_mux);
             if (was_active || waited) {
                 uint8_t keyboard_release[8] = {0};
-                uint8_t gamepad_release[7] = {
-                    (uint8_t)s_gamepad_axes[0],
-                    (uint8_t)s_gamepad_axes[1],
-                    (uint8_t)s_gamepad_axes[2],
-                    (uint8_t)s_gamepad_axes[3],
-                    8,
-                    0,
-                    0,
-                };
                 (void)bluetooth_hid__translate_keyboard_report(keyboard_release, sizeof(keyboard_release));
-                if (s_gamepad_initialized) {
-                    (void)bluetooth_hid__translate_gamepad_report(gamepad_release, sizeof(gamepad_release));
-                }
+                hid_gamepad__inject(&s_gamepad, &(const hid_gamepad_state_t){0}, true);
                 bluetooth_hid__reset_input_state();
             }
             (void)esp_hidh_dev_free(parameter->close.dev);

@@ -8,8 +8,10 @@
 #if CONFIG_SOC_USB_OTG_SUPPORTED
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "core/hid/hid_gamepad.h"
 #include "core/hid/hid_keyboard.h"
 #include "core/pointer/pointer.h"
 #include "core/usb/usb_host_internal.h"
@@ -39,23 +41,39 @@
 #define USB_HOST__HID_KEYBOARD 0x01
 #define USB_HOST__HID_MOUSE 0x02
 #define USB_HOST__HID_SET_PROTOCOL 0x0B
+#define USB_HOST__HID_DESCRIPTOR 0x21
+#define USB_HOST__HID_REPORT_DESCRIPTOR 0x22
+#define USB_HOST__HID_REPORT_DESCRIPTOR_MAX 1024
+/* usb_host__input_t.protocol of the others: a HID interface whose report
+ * descriptor may tell a gamepad, and Xbox gamepads, which have their own class. */
+#define USB_HOST__HID_OTHER 0x10
+#define USB_HOST__XBOX_360 0x11
+#define USB_HOST__XBOX_ONE 0x12
 
 /* How long stopping waits for the stack to let go of its devices. */
 #define USB_HOST__UNINSTALL_MS 1000
 
 struct usb_host__device;
 
-/* One boot keyboard or mouse interface and its interrupt IN endpoint. */
+typedef struct {
+    hid_gamepad_layout_t layout; /* USB_HOST__HID_OTHER only. */
+    hid_gamepad_state_t now, shown;
+} usb_host__gamepad_t;
+
+/* One boot keyboard, mouse or gamepad interface and its interrupt IN endpoint. */
 typedef struct {
     struct usb_host__device *session;
     uint8_t interface;
-    uint8_t protocol; /* USB_HOST__HID_KEYBOARD or USB_HOST__HID_MOUSE. */
+    uint8_t protocol; /* USB_HOST__HID_KEYBOARD, _MOUSE, _OTHER or USB_HOST__XBOX_*. */
     uint8_t endpoint;
+    uint8_t out_endpoint; /* 0 if it has none. */
     uint16_t size;
+    uint16_t report_descriptor; /* Its length. */
     bool claimed;
     usb_transfer_t *in;
     bool in_busy;
     hid_keyboard_t keys;
+    usb_host__gamepad_t *gamepad;
 } usb_host__input_t;
 
 typedef struct usb_host__device {
@@ -67,6 +85,7 @@ typedef struct usb_host__device {
     bool ethernet;
     bool serial;
     bool mouse; /* Some input is a mouse: the pointer needs polling. */
+    bool gamepad;
     int input_count;
     usb_host__input_t inputs[USB_HOST__MAX_INPUTS];
 } usb_host__device_t;
@@ -242,6 +261,13 @@ static void usb_host__report(usb_transfer_t *transfer) {
     } else if (input->protocol == USB_HOST__HID_MOUSE && length >= 3) {
         /* Boot mouse: buttons, x, y; most add the wheel. */
         pointer__report(data[0], (int8_t)data[1], (int8_t)data[2], length >= 4 ? (int8_t)data[3] : 0);
+    } else if (input->gamepad != NULL) {
+        usb_host__gamepad_t *pad = input->gamepad;
+        bool read = input->protocol == USB_HOST__XBOX_360   ? hid_gamepad__read_xbox360(data, length, &pad->now)
+                    : input->protocol == USB_HOST__XBOX_ONE ? hid_gamepad__read_xbox_one(data, length, &pad->now)
+                                                            : hid_gamepad__read(&pad->layout, data, length, &pad->now);
+        /* Reports come up to 1000 times a second: the sticks wait for usb_host__serve(). */
+        if (read) hid_gamepad__inject(&pad->shown, &pad->now, false);
     }
     input->in_busy = usb_host_transfer_submit(transfer) == ESP_OK;
 }
@@ -317,8 +343,91 @@ static void usb_host__set_boot_protocol(usb_host__device_t *session, uint8_t int
                            USB_HOST__HID_SET_PROTOCOL, 0, interface, NULL, 0, NULL);
 }
 
+/* Sends a few bytes to an interrupt OUT endpoint of a claimed interface. */
+static void usb_host__send(usb_host__device_t *session, uint8_t endpoint, const void *data, size_t length) {
+    usb_transfer_t *out = NULL;
+    if (session->gone || s_stop || usb_host_transfer_alloc(length, 0, &out) != ESP_OK) return;
+    memcpy(out->data_buffer, data, length);
+    out->num_bytes = (int)length;
+    out->device_handle = session->device;
+    out->bEndpointAddress = endpoint;
+    out->callback = usb_host__control_done;
+    out->context = session;
+    session->control_done = false;
+    if (usb_host_transfer_submit(out) == ESP_OK) {
+        TickType_t start = xTaskGetTickCount();
+        while (!session->control_done && !session->gone &&
+               xTaskGetTickCount() - start < pdMS_TO_TICKS(USB_HOST__CONTROL_MS)) {
+            usb_host__step();
+        }
+        if (!session->control_done) {
+            (void)usb_host_endpoint_halt(session->device, endpoint);
+            (void)usb_host_endpoint_flush(session->device, endpoint);
+            while (!session->control_done) usb_host__step();
+        }
+    }
+    (void)usb_host_transfer_free(out);
+}
+
+/* usb_host__input_t.protocol for an interface; 0 for one Host mode has no use for. */
+static uint8_t usb_host__input_protocol(const usb_intf_desc_t *interface) {
+    if (interface->bInterfaceClass == USB_HOST__HID_CLASS) {
+        bool boot = interface->bInterfaceSubClass == USB_HOST__HID_BOOT;
+        if (boot && (interface->bInterfaceProtocol == USB_HOST__HID_KEYBOARD ||
+                     interface->bInterfaceProtocol == USB_HOST__HID_MOUSE)) {
+            return interface->bInterfaceProtocol;
+        }
+        return USB_HOST__HID_OTHER;
+    }
+    if (interface->bInterfaceClass != 0xFF) return 0;
+    if (interface->bInterfaceSubClass == 0x5D && interface->bInterfaceProtocol == 0x01) return USB_HOST__XBOX_360;
+    /* Its other interfaces are for audio and accessories. */
+    if (interface->bInterfaceSubClass == 0x47 && interface->bInterfaceProtocol == 0xD0 &&
+        interface->bInterfaceNumber == 0) {
+        return USB_HOST__XBOX_ONE;
+    }
+    return 0;
+}
+
+/* How long the interface's report descriptor is, from the HID descriptor that follows it. */
+static uint16_t usb_host__report_descriptor_length(const usb_intf_desc_t *interface, uint16_t total, int offset) {
+    const usb_standard_desc_t *next = (const usb_standard_desc_t *)interface;
+    while ((next = usb_parse_next_descriptor(next, total, &offset)) != NULL &&
+           next->bDescriptorType != USB_B_DESCRIPTOR_TYPE_INTERFACE) {
+        const uint8_t *bytes = (const uint8_t *)next;
+        if (next->bDescriptorType == USB_HOST__HID_DESCRIPTOR && next->bLength >= 9 &&
+            bytes[6] == USB_HOST__HID_REPORT_DESCRIPTOR) {
+            return (uint16_t)(bytes[7] | bytes[8] << 8);
+        }
+    }
+    return 0;
+}
+
+/* Sets up input->gamepad; false if the interface is no gamepad after all. */
+static bool usb_host__find_gamepad(usb_host__device_t *session, usb_host__input_t *input) {
+    usb_host__gamepad_t *gamepad = calloc(1, sizeof(*gamepad));
+    if (gamepad == NULL) return false;
+    bool found = input->protocol != USB_HOST__HID_OTHER;
+    uint16_t length = input->report_descriptor, received = 0;
+    if (!found && length > 0 && length <= USB_HOST__HID_REPORT_DESCRIPTOR_MAX) {
+        uint8_t *descriptor = malloc(length);
+        found = descriptor != NULL &&
+                usb_host__control(session->device,
+                                  USB_BM_REQUEST_TYPE_DIR_IN | USB_BM_REQUEST_TYPE_TYPE_STANDARD |
+                                      USB_BM_REQUEST_TYPE_RECIP_INTERFACE,
+                                  USB_B_REQUEST_GET_DESCRIPTOR, USB_HOST__HID_REPORT_DESCRIPTOR << 8,
+                                  input->interface, descriptor, length, &received) &&
+                hid_gamepad__parse(&gamepad->layout, descriptor, received);
+        free(descriptor);
+    }
+    if (found) input->gamepad = gamepad;
+    else free(gamepad);
+    return found;
+}
+
 /* Every boot keyboard and mouse interface of the device (a combo receiver has
- * both) with its interrupt IN endpoint, into session->inputs. */
+ * both), and those that may be a gamepad, with the interrupt IN endpoint, into
+ * session->inputs. */
 static void usb_host__find_inputs(usb_host__device_t *session, const usb_config_desc_t *config) {
     int offset = 0;
     const usb_standard_desc_t *descriptor = (const usb_standard_desc_t *)config;
@@ -327,27 +436,27 @@ static void usb_host__find_inputs(usb_host__device_t *session, const usb_config_
                                                            USB_B_DESCRIPTOR_TYPE_INTERFACE, &offset)) != NULL) {
         const usb_intf_desc_t *interface = (const usb_intf_desc_t *)descriptor;
         /* Alternate settings repeat an interface; only setting 0 is used. */
-        if (interface->bAlternateSetting != 0 || interface->bInterfaceClass != USB_HOST__HID_CLASS ||
-            interface->bInterfaceSubClass != USB_HOST__HID_BOOT ||
-            (interface->bInterfaceProtocol != USB_HOST__HID_KEYBOARD &&
-             interface->bInterfaceProtocol != USB_HOST__HID_MOUSE)) {
-            continue;
-        }
+        uint8_t protocol = usb_host__input_protocol(interface);
+        if (interface->bAlternateSetting != 0 || protocol == 0) continue;
+        usb_host__input_t found = {
+            .session = session,
+            .interface = interface->bInterfaceNumber,
+            .protocol = protocol,
+            .report_descriptor = usb_host__report_descriptor_length(interface, config->wTotalLength, offset),
+        };
         for (int i = 0; i < interface->bNumEndpoints; ++i) {
             int endpoint_offset = offset;
             const usb_ep_desc_t *endpoint =
                 usb_parse_endpoint_descriptor_by_index(interface, i, config->wTotalLength, &endpoint_offset);
-            if (endpoint != NULL && USB_EP_DESC_GET_EP_DIR(endpoint) &&
-                USB_EP_DESC_GET_XFERTYPE(endpoint) == USB_TRANSFER_TYPE_INTR) {
-                usb_host__input_t *input = &session->inputs[session->input_count++];
-                input->session = session;
-                input->interface = interface->bInterfaceNumber;
-                input->protocol = interface->bInterfaceProtocol;
-                input->endpoint = endpoint->bEndpointAddress;
-                input->size = USB_EP_DESC_GET_MPS(endpoint);
-                break;
+            if (endpoint == NULL || USB_EP_DESC_GET_XFERTYPE(endpoint) != USB_TRANSFER_TYPE_INTR) continue;
+            if (!USB_EP_DESC_GET_EP_DIR(endpoint)) {
+                found.out_endpoint = endpoint->bEndpointAddress;
+            } else if (found.endpoint == 0) {
+                found.endpoint = endpoint->bEndpointAddress;
+                found.size = USB_EP_DESC_GET_MPS(endpoint);
             }
         }
+        if (found.endpoint != 0) session->inputs[session->input_count++] = found;
     }
 }
 
@@ -361,6 +470,7 @@ static void usb_host__notify(const char *title, const char *text) {
  * interfaces, as the USB-IF assigns them. */
 static const char s_serial_kind[] = "Serial adapter";
 static const char s_ethernet_kind[] = "Ethernet adapter";
+static const char s_gamepad_kind[] = "Gamepad";
 
 static const char *usb_host__kind(const usb_device_desc_t *device, const usb_config_desc_t *config) {
     if (usb_ethernet__is_adapter(device, config)) return s_ethernet_kind;
@@ -372,6 +482,7 @@ static const char *usb_host__kind(const usb_device_desc_t *device, const usb_con
         while ((descriptor = usb_parse_next_descriptor_of_type(descriptor, config->wTotalLength,
                                                                USB_B_DESCRIPTOR_TYPE_INTERFACE, &offset)) != NULL) {
             const usb_intf_desc_t *interface = (const usb_intf_desc_t *)descriptor;
+            if (usb_host__input_protocol(interface) >= USB_HOST__XBOX_360) return s_gamepad_kind;
             switch (interface->bInterfaceClass) {
                 case 0x01: audio = true; break;
                 case 0x02:
@@ -419,6 +530,11 @@ static void usb_host__close_input(usb_host__device_t *session, usb_host__input_t
     if (input->claimed) (void)usb_host_interface_release(s_host.client, session->device, input->interface);
     input->claimed = false;
     if (input->protocol == USB_HOST__HID_KEYBOARD) hid_keyboard__release_all(&input->keys);
+    if (input->gamepad != NULL) {
+        hid_gamepad__inject(&input->gamepad->shown, &(const hid_gamepad_state_t){0}, true);
+        free(input->gamepad);
+        input->gamepad = NULL;
+    }
     input->protocol = 0;
 }
 
@@ -433,6 +549,7 @@ static void usb_host__close(usb_host__device_t *session) {
 
 /* Claims the interface and starts its reports; false leaves it for closing. */
 static bool usb_host__start_input(usb_host__device_t *session, usb_host__input_t *input) {
+    if (input->protocol >= USB_HOST__HID_OTHER && !usb_host__find_gamepad(session, input)) return false;
     esp_err_t err = usb_host_interface_claim(s_host.client, session->device, input->interface, 0);
     if (err == ESP_ERR_NOT_SUPPORTED && usb_ethernet__pause_notifications()) {
         err = usb_host_interface_claim(s_host.client, session->device, input->interface, 0);
@@ -440,7 +557,7 @@ static bool usb_host__start_input(usb_host__device_t *session, usb_host__input_t
     }
     input->claimed = err == ESP_OK;
     if (!input->claimed) return false;
-    usb_host__set_boot_protocol(session, input->interface);
+    if (input->protocol < USB_HOST__HID_OTHER) usb_host__set_boot_protocol(session, input->interface);
     if (session->gone || s_stop) return false;
     if (usb_host_transfer_alloc(input->size, 0, &input->in) != ESP_OK) return false;
     input->in->num_bytes = input->size;
@@ -449,10 +566,15 @@ static bool usb_host__start_input(usb_host__device_t *session, usb_host__input_t
     input->in->callback = usb_host__report;
     input->in->context = input;
     input->in_busy = usb_host_transfer_submit(input->in) == ESP_OK;
+    if (input->in_busy && input->protocol == USB_HOST__XBOX_ONE && input->out_endpoint != 0) {
+        /* It sends nothing until it is switched on. */
+        static const uint8_t power_on[] = {0x05, 0x20, 0x00, 0x01, 0x00};
+        usb_host__send(session, input->out_endpoint, power_on, sizeof(power_on));
+    }
     return input->in_busy;
 }
 
-/* Keeps an Ethernet adapter or a device with boot keyboard/mouse interfaces. */
+/* Keeps an Ethernet adapter or a device with keyboard, mouse or gamepad interfaces. */
 static void usb_host__open(usb_host__device_t *session, uint8_t address) {
     if (usb_host_device_open(s_host.client, address, &session->device) != ESP_OK) return;
     session->address = address;
@@ -467,11 +589,6 @@ static void usb_host__open(usb_host__device_t *session, uint8_t address) {
     bool ethernet = kind == s_ethernet_kind;
     session->serial = kind == s_serial_kind;
     if (session->serial) (void)usb_ethernet__pause_notifications();
-    char identified[BRUCE_NOTIFICATION_TEXT_MAX];
-    if (descriptor != NULL) {
-        snprintf(identified, sizeof(identified), "%s (%04x:%04x)", kind, descriptor->idVendor, descriptor->idProduct);
-        kind = identified;
-    }
     session->ethernet = usb_ethernet__open(s_host.client, session->device, descriptor, config);
     bool claimed = session->ethernet;
     for (int i = 0; i < session->input_count; ++i) {
@@ -479,11 +596,19 @@ static void usb_host__open(usb_host__device_t *session, uint8_t address) {
         if (usb_host__start_input(session, input)) {
             claimed = true;
             if (input->protocol == USB_HOST__HID_MOUSE) session->mouse = true;
+            if (input->gamepad != NULL) session->gamepad = true;
         } else {
             usb_host__close_input(session, input);
         }
     }
     if (claimed && !session->serial) session->release_id = usb_host__new_release_id();
+    /* Known only now: its own descriptor told. */
+    if (session->gamepad) kind = s_gamepad_kind;
+    char identified[BRUCE_NOTIFICATION_TEXT_MAX];
+    if (descriptor != NULL) {
+        snprintf(identified, sizeof(identified), "%s (%04x:%04x)", kind, descriptor->idVendor, descriptor->idProduct);
+        kind = identified;
+    }
     bool usable = claimed || session->serial;
     if (!usable) usb_host__close(session);
     if (ethernet && !usable) return; /* Keep any Ethernet setup message visible. */
@@ -525,10 +650,12 @@ static void usb_host__publish_inventory(uint32_t request) {
     for (int i = 0; i < count; ++i) {
         usb_device_handle_t device = NULL;
         uint32_t release_id = usb_drive__release_id(addresses[i]);
+        bool gamepad = false;
         for (size_t slot = 0; slot < USB_HOST__MAX_DEVICES; ++slot) {
             const usb_host__device_t *session = &s_host.devices[slot];
             if (session->address != addresses[i]) continue;
             device = session->device;
+            gamepad = session->gamepad;
             if (!session->gone && release_id == 0) release_id = session->release_id;
             break;
         }
@@ -539,7 +666,7 @@ static void usb_host__publish_inventory(uint32_t request) {
         if (usb_host_get_device_descriptor(device, &descriptor) == ESP_OK) {
             (void)usb_host_get_active_config_descriptor(device, &config);
             bruce_usb_host_device_t *entry = &snapshot.devices[snapshot.count++];
-            entry->kind = usb_host__kind(descriptor, config);
+            entry->kind = gamepad ? s_gamepad_kind : usb_host__kind(descriptor, config);
             entry->release_id = release_id;
             entry->channels_used = hal_usb_host_device_channels(addresses[i]);
             entry->released = release_id == 0 && usb_host__is_released(addresses[i]);
@@ -597,6 +724,10 @@ static void usb_host__serve(void) {
             has_mouse |= device->mouse;
             serial |= device->serial;
             if (device->ethernet) usb_ethernet__poll();
+            for (int input = 0; device->gamepad && input < device->input_count; ++input) {
+                usb_host__gamepad_t *gamepad = device->inputs[input].gamepad;
+                if (gamepad != NULL) hid_gamepad__inject(&gamepad->shown, &gamepad->now, true);
+            }
         }
         if (serial) (void)usb_ethernet__pause_notifications();
         else if (removed || ejected) usb_ethernet__resume_notifications();

@@ -236,6 +236,7 @@ idf_component_register(SRCS
                     "hal/drivers/battery/bq27220.c"
                     "hal/drivers/charger/sy6970.c"
                     "hal/drivers/coprocessor/hosted.c"
+                    "core/hid/hid_gamepad.c"
                     "core/hid/hid_keyboard.c"
                     "core/hid/hid_text.c"
                     "core/pointer/pointer.c"

@@ -6,7 +6,7 @@
 #include "core_sdk/result.h"
 
 /**
- * @brief Bruce as a Bluetooth LE keyboard and mouse for a computer, phone or tablet.
+ * @brief Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet.
  */
 
 /** @brief The name other devices show for Bruce while it is a keyboard. */
@@ -19,7 +19,7 @@ bool bluetooth_keyboard__is_supported(void);
  * @brief Becomes visible as a keyboard, and lets paired devices reconnect.
  *
  * Any device can pair, without a code. Pairings are remembered, the last
- * two or three of them. Ends with bluetooth_keyboard__stop() or the calling process.
+ * two of them. Ends with bluetooth_keyboard__stop() or the calling process.
  *
  * @return BRUCE_ERR_UNSUPPORTED if bluetooth_keyboard__is_supported() is false;
  *         BRUCE_ERR_BUSY while another process is the keyboard.
@@ -53,6 +53,34 @@ bruce_result_t bluetooth_keyboard__report(uint8_t modifiers, const uint8_t keys[
  * @permission bt
  */
 bruce_result_t bluetooth_keyboard__mouse(uint8_t buttons, int dx, int dy, int wheel);
+
+/** @brief bluetooth_keyboard__gamepad_t.dpad, together for a diagonal. */
+#define BRUCE_BLUETOOTH_GAMEPAD_UP 0x01
+#define BRUCE_BLUETOOTH_GAMEPAD_RIGHT 0x02
+#define BRUCE_BLUETOOTH_GAMEPAD_DOWN 0x04
+#define BRUCE_BLUETOOTH_GAMEPAD_LEFT 0x08
+/** @brief The middle button in bluetooth_keyboard__gamepad_t.buttons. */
+#define BRUCE_BLUETOOTH_GAMEPAD_HOME 0x2000
+
+/** @brief A gamepad's state, with the values its input events have (see BRUCE_INPUT_CODE_BUTTON_A). */
+typedef struct {
+    uint16_t buttons;    /**< Held: bit `code - BRUCE_INPUT_CODE_BUTTON_A` each, up to BUTTON_THUMB_R. */
+    uint8_t dpad;        /**< BRUCE_BLUETOOTH_GAMEPAD_UP.. held. */
+    int8_t axes[4];      /**< Left stick x, y, right stick x, y: -127..127, right and down positive. */
+    uint8_t triggers[2]; /**< Left, right: 0..127. */
+} bluetooth_keyboard__gamepad_t;
+
+/**
+ * @brief Gamepad: all of its state, until the next report.
+ *
+ * Laid out as Android and Linux expect. Apple devices don't take such gamepads.
+ *
+ * @param state The state, or NULL for nothing held.
+ * @return BRUCE_ERR_NOT_FOUND while nothing is connected; BRUCE_ERR_UNSUPPORTED
+ *         if the device doesn't use the gamepad.
+ * @permission bt
+ */
+bruce_result_t bluetooth_keyboard__gamepad(const bluetooth_keyboard__gamepad_t *state);
 
 /**
  * @brief Disconnects and forgets every paired device.

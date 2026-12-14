@@ -69,8 +69,18 @@ typedef enum {
 #define BRUCE_INPUT_CODE_GAMEPAD_AXIS_Y 0x301
 #define BRUCE_INPUT_CODE_GAMEPAD_AXIS_RX 0x302
 #define BRUCE_INPUT_CODE_GAMEPAD_AXIS_RY 0x303
+#define BRUCE_INPUT_CODE_GAMEPAD_TRIGGER_L 0x304
+#define BRUCE_INPUT_CODE_GAMEPAD_TRIGGER_R 0x305
 #define BRUCE_INPUT_CODE_TOUCH 0x400
 #define BRUCE_INPUT_CODE_MOUSE 0x401
+
+/*
+ * A gamepad (USB in Host mode, or Bluetooth) sends BRUCE_INPUT_BUTTON events:
+ * PRESS/RELEASE of BUTTON_A..THUMB_R by their place on an Xbox gamepad, HOME
+ * for the middle one, UP/DOWN/LEFT/RIGHT for the D-pad, and CHANGE for the
+ * sticks (GAMEPAD_AXIS_*: `value` -127..127, right and down positive) and the
+ * analog triggers (GAMEPAD_TRIGGER_*: 0..127, along with BUTTON_L2/R2).
+ */
 
 /* Modifiers held during a BRUCE_INPUT_KEY event, with the bits a USB keyboard
  * report uses: these are the left keys, and the right ones are << 4. `code`

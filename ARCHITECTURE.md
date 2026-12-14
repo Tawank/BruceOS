@@ -1214,13 +1214,13 @@ match that common format are not guessed. All accepted HID reports enter Bruce
 only through `input__inject()`; modules never receive ESP-IDF Bluetooth handles.
 
 The other way around, `bluetooth_keyboard__*` makes Bruce a Bluetooth LE
-keyboard and mouse on NimBLE targets (`core/bluetooth/bluetooth_keyboard.c`). Its GATT
+keyboard, mouse and gamepad on NimBLE targets (`core/bluetooth/bluetooth_keyboard.c`). Its GATT
 services are added when the stack starts, since the host takes none later, but
 Bruce only advertises between start and stop, for the one process that started
 it. Pairing needs no code. NimBLE holds the pairings in RAM; Core copies them to
 the `bt_keyboard` NVS namespace, so no sdkconfig option is needed. The
 `input_bridge` app types through it or over USB, and forwards a touchscreen as a touchpad and,
-over Bluetooth, a mouse plugged into Bruce.
+over Bluetooth, a keyboard, mouse or gamepad plugged into Bruce.
 
 ## USB modes
 
@@ -1234,7 +1234,7 @@ remembered: it powers the port from the battery.
 | Mode | Name | Who controls whom |
 |---|---|---|
 | `BRUCE_USB_MODE_CONSOLE` | Serial (default) | USB Serial/JTAG console |
-| `BRUCE_USB_MODE_HOST` | Host | a USB keyboard or mouse controls Bruce (below) |
+| `BRUCE_USB_MODE_HOST` | Host | a USB keyboard, mouse or gamepad controls Bruce (below) |
 | `BRUCE_USB_MODE_DRIVE` | USB Drive (SD Card) | a computer owns the SD card as a mass-storage drive |
 | `BRUCE_USB_MODE_MTP` | MTP File Transfer | a computer browses internal storage and the SD card |
 | `BRUCE_USB_MODE_HID` | HID BadUSB | Bruce types and clicks on a computer |
@@ -1281,6 +1281,13 @@ after TinyUSB is uninstalled.
 ### USB host
 
 `device__usb_host_start()` (`core/usb/usb_host.c`; Config > USB Mode > Host, `config usb host [on|off]`) turns the USB port into a host. Boot-protocol keyboards and mice can use every boot interface on the same device, each with its own interrupt endpoint and key state.
+Gamepads (`core/hid/hid_gamepad.c`) are HID interfaces whose report descriptor
+has a gamepad or joystick, read by that descriptor, and Xbox ones, whose class
+is their own: Xbox 360/XInput (0xFF/0x5D) and Xbox One and later (0xFF/0x47).
+They send the same button events as a Classic Bluetooth gamepad. Buttons go out
+as their report comes; sticks and triggers only from the host task's loop, since
+reports come up to 1000 times a second. What the input queue has no room for is
+sent again, so no release is lost.
 It refuses with `BRUCE_ERR_BUSY` while a USB device mode holds the port. Where a charger chip can power the port (`hal_charger_set_otg()`: the SY6970's
 boost, which the T-Deck MAX enables with its OTG pin pulled high) it does so,
 and refuses with `BRUCE_ERR_BUSY` while a computer or charger is plugged in:

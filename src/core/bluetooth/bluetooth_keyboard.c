@@ -1,4 +1,4 @@
-/* Bruce as a Bluetooth LE keyboard and mouse: the HID over GATT services, pairing, and
+/* Bruce as a Bluetooth LE keyboard, mouse and gamepad: the HID over GATT services, pairing, and
  * remembering it. Written on NimBLE directly: ESP-IDF's esp_hid device side
  * is several times the size and needs sdkconfig options that existing
  * per-board sdkconfig files would keep switched off. */
@@ -45,7 +45,7 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static bruce_process_id_t s_owner = BRUCE_PROCESS_ID_INVALID; /* The process that is the keyboard. */
 static bruce_resource_id_t s_resource;
 static volatile uint16_t s_connection = BLE_HS_CONN_HANDLE_NONE;
-static volatile bool s_encrypted, s_subscribed, s_mouse_subscribed;
+static volatile bool s_encrypted, s_subscribed, s_mouse_subscribed, s_gamepad_subscribed;
 static volatile bool s_forgetting; /* Pairings can't be taken from the radio while it advertises. */
 
 /* ---- Services ------------------------------------------------------------ */
@@ -56,7 +56,8 @@ typedef struct {
 } bluetooth_keyboard__value_t;
 
 /* Report 1: modifiers, a reserved byte and six keys; the LEDs back. Report 2,
- * the mouse: buttons, x and y in 16 bits, and the wheel. */
+ * the mouse: buttons, x and y in 16 bits, and the wheel. Report 3, the gamepad: sticks,
+ * triggers, D-pad and buttons, as an Xbox one has them over Bluetooth LE. */
 static const uint8_t s_report_map[] = {
     0x05, 0x01,       /* Usage Page (Generic Desktop) */
     0x09, 0x06,       /* Usage (Keyboard) */
@@ -124,14 +125,58 @@ static const uint8_t s_report_map[] = {
     0x81, 0x06,       /*     Input (Data, Variable, Relative) */
     0xC0,             /*   End Collection */
     0xC0,             /* End Collection */
+    0x05, 0x01,       /* Usage Page (Generic Desktop) */
+    0x09, 0x05,       /* Usage (Game Pad) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x85, 0x03,       /*   Report ID (3) */
+    0x09, 0x30,       /*   Usage (X) */
+    0x09, 0x31,       /*   Usage (Y) */
+    0x09, 0x32,       /*   Usage (Z): the right stick's x */
+    0x09, 0x35,       /*   Usage (Rz): and y */
+    0x15, 0x81,       /*   Logical Minimum (-127) */
+    0x25, 0x7F,       /*   Logical Maximum (127) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x95, 0x04,       /*   Report Count (4) */
+    0x81, 0x02,       /*   Input (Data, Variable, Absolute) */
+    0x05, 0x02,       /*   Usage Page (Simulation Controls) */
+    0x09, 0xC5,       /*   Usage (Brake): the left trigger */
+    0x09, 0xC4,       /*   Usage (Accelerator): the right one */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x95, 0x02,       /*   Report Count (2) */
+    0x81, 0x02,       /*   Input (Data, Variable, Absolute) */
+    0x05, 0x01,       /*   Usage Page (Generic Desktop) */
+    0x09, 0x39,       /*   Usage (Hat switch) */
+    0x15, 0x01,       /*   Logical Minimum (1) */
+    0x25, 0x08,       /*   Logical Maximum (8) */
+    0x35, 0x00,       /*   Physical Minimum (0) */
+    0x46, 0x3B, 0x01, /*   Physical Maximum (315) */
+    0x65, 0x14,       /*   Unit (Degrees) */
+    0x75, 0x04,       /*   Report Size (4) */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x81, 0x42,       /*   Input (Data, Variable, Absolute, Null State) */
+    0x45, 0x00,       /*   Physical Maximum (0) */
+    0x65, 0x00,       /*   Unit (None) */
+    0x81, 0x03,       /*   Input (Constant) */
+    0x05, 0x09,       /*   Usage Page (Buttons) */
+    0x19, 0x01,       /*   Usage Minimum (1) */
+    0x29, 0x0F,       /*   Usage Maximum (15) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x25, 0x01,       /*   Logical Maximum (1) */
+    0x75, 0x01,       /*   Report Size (1) */
+    0x95, 0x0F,       /*   Report Count (15) */
+    0x81, 0x02,       /*   Input (Data, Variable, Absolute) */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x81, 0x03,       /*   Input (Constant) */
+    0xC0,             /* End Collection */
 };
 static const uint8_t s_hid_information[] = {
     0x11, 0x01, 0x00, 0x03
 }; /* HID 1.11; wakes the host, connectable. */
 static const uint8_t s_report_protocol[] = {0x01};
-static const uint8_t s_input_reference[] = {0x01, 0x01};  /* Report 1, input. */
-static const uint8_t s_output_reference[] = {0x01, 0x02}; /* Report 1, output. */
-static const uint8_t s_mouse_reference[] = {0x02, 0x01};  /* Report 2, input. */
+static const uint8_t s_input_reference[] = {0x01, 0x01};   /* Report 1, input. */
+static const uint8_t s_output_reference[] = {0x01, 0x02};  /* Report 1, output. */
+static const uint8_t s_mouse_reference[] = {0x02, 0x01};   /* Report 2, input. */
+static const uint8_t s_gamepad_reference[] = {0x03, 0x01}; /* Report 3, input. */
 static const uint8_t s_pnp_id[] = {
     0x02, 0x3A, 0x30, 0x04, 0x40, 0x00, 0x01
 }; /* USB 303A:4004, as over USB. */
@@ -139,7 +184,8 @@ static uint8_t s_input[8];
 static uint8_t s_leds[1];
 static uint8_t s_battery[1];
 static uint8_t s_mouse[6];
-static uint16_t s_input_handle, s_mouse_handle;
+static uint8_t s_gamepad[9];
+static uint16_t s_input_handle, s_mouse_handle, s_gamepad_handle;
 
 #define BLUETOOTH_KEYBOARD__VALUE(array)                                                                     \
     (void *)&(const bluetooth_keyboard__value_t) { (array), sizeof(array) }
@@ -218,6 +264,10 @@ static const struct ble_gatt_svc_def s_services[] = {
                 BLUETOOTH_KEYBOARD__CHR(
                     0x2A4D, s_mouse, BLUETOOTH_KEYBOARD__READ | BLE_GATT_CHR_F_NOTIFY,
                     .val_handle = &s_mouse_handle, BLUETOOTH_KEYBOARD__REFERENCE(s_mouse_reference)
+                ),
+                BLUETOOTH_KEYBOARD__CHR(
+                    0x2A4D, s_gamepad, BLUETOOTH_KEYBOARD__READ | BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &s_gamepad_handle, BLUETOOTH_KEYBOARD__REFERENCE(s_gamepad_reference)
                 ),
                 {0},
             }, },
@@ -393,7 +443,7 @@ static int bluetooth_keyboard__gap_event(struct ble_gap_event *event, void *arg)
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT:
             if (event->connect.status == 0) {
-                s_encrypted = s_subscribed = s_mouse_subscribed = false;
+                s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = false;
                 s_connection = event->connect.conn_handle;
                 /* Stopped while it was connecting. */
                 if (!bluetooth_keyboard__active())
@@ -404,7 +454,7 @@ static int bluetooth_keyboard__gap_event(struct ble_gap_event *event, void *arg)
             /* fall through */
         case BLE_GAP_EVENT_DISCONNECT:
             s_connection = BLE_HS_CONN_HANDLE_NONE;
-            s_encrypted = s_subscribed = s_mouse_subscribed = false;
+            s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = false;
             /* fall through */
         case BLE_GAP_EVENT_ADV_COMPLETE:
             if (bluetooth_keyboard__active() && !s_forgetting && s_connection == BLE_HS_CONN_HANDLE_NONE) {
@@ -428,6 +478,8 @@ static int bluetooth_keyboard__gap_event(struct ble_gap_event *event, void *arg)
             if (event->subscribe.attr_handle == s_input_handle) s_subscribed = event->subscribe.cur_notify;
             if (event->subscribe.attr_handle == s_mouse_handle)
                 s_mouse_subscribed = event->subscribe.cur_notify;
+            if (event->subscribe.attr_handle == s_gamepad_handle)
+                s_gamepad_subscribed = event->subscribe.cur_notify;
             break;
         case BLE_GAP_EVENT_REPEAT_PAIRING:
             /* It forgot the pairing and Bruce didn't: start over. */
@@ -545,6 +597,34 @@ bruce_result_t bluetooth_keyboard__mouse(uint8_t buttons, int dx, int dy, int wh
     return bluetooth_keyboard__send(s_mouse_handle, report, sizeof(report));
 }
 
+bruce_result_t bluetooth_keyboard__gamepad(const bluetooth_keyboard__gamepad_t *state) {
+    bruce_result_t result = bluetooth_keyboard__may_send();
+    if (result != BRUCE_OK) return result;
+    if (!s_gamepad_subscribed) return BRUCE_ERR_UNSUPPORTED;
+    static const bluetooth_keyboard__gamepad_t released;
+    if (state == NULL) state = &released;
+    /* Where Android and Linux look for each of state->buttons; their 6th is unused. */
+    static const uint8_t places[] = {0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 10, 13, 14, 12};
+    uint16_t buttons = 0;
+    for (size_t i = 0; i < sizeof(places); ++i) {
+        if (state->buttons & (1u << i)) buttons |= (uint16_t)(1u << places[i]);
+    }
+    /* By the four directions' bits; opposite ones cancel out. */
+    static const uint8_t hats[16] = {0, 1, 3, 2, 5, 0, 4, 3, 7, 8, 0, 1, 6, 7, 5, 0};
+    const uint8_t report[sizeof(s_gamepad)] = {
+        (uint8_t)state->axes[0],
+        (uint8_t)state->axes[1],
+        (uint8_t)state->axes[2],
+        (uint8_t)state->axes[3],
+        state->triggers[0] & 0x7F,
+        state->triggers[1] & 0x7F,
+        hats[state->dpad & 0x0F],
+        (uint8_t)buttons,
+        (uint8_t)(buttons >> 8),
+    };
+    return bluetooth_keyboard__send(s_gamepad_handle, report, sizeof(report));
+}
+
 bruce_result_t bluetooth_keyboard__forget(void) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
     if (permission != BRUCE_OK) return permission;
@@ -581,6 +661,11 @@ bruce_result_t bluetooth_keyboard__mouse(uint8_t buttons, int dx, int dy, int wh
     (void)dx;
     (void)dy;
     (void)wheel;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+bruce_result_t bluetooth_keyboard__gamepad(const bluetooth_keyboard__gamepad_t *state) {
+    (void)state;
     return BRUCE_ERR_UNSUPPORTED;
 }
 

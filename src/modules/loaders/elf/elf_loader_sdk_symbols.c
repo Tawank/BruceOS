@@ -2439,6 +2439,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(bluetooth_keyboard__connected),
     ESP_ELFSYM_EXPORT(bluetooth_keyboard__report),
     ESP_ELFSYM_EXPORT(bluetooth_keyboard__mouse),
+    ESP_ELFSYM_EXPORT(bluetooth_keyboard__gamepad),
     ESP_ELFSYM_EXPORT(bluetooth_keyboard__forget),
 
     /* Infrared */

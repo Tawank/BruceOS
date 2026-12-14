@@ -1081,6 +1081,7 @@ static const char *config_app__usb_device_icon(const bruce_usb_host_device_t *de
     if (device->released) return "eject";
     if (strcmp(kind, "Keyboard") == 0) return "keyboard";
     if (strcmp(kind, "Mouse") == 0) return "mouse";
+    if (strcmp(kind, "Gamepad") == 0) return "controller";
     if (strcmp(kind, "USB hub") == 0) return "usb";
     if (strcmp(kind, "USB drive") == 0) return "sd";
     if (strcmp(kind, "Ethernet adapter") == 0) return "lan-connect";
