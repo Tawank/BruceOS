@@ -4,6 +4,7 @@
 #include "hal/drivers/audio/pwm_buzzer.h"
 #include "hal/drivers/battery/adc_battery.h"
 #include "hal/drivers/display/lcd.h"
+#include "hal/drivers/ir/rmt_ir.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/hal.h"
 #include "hal/hal_spi.h"
@@ -33,6 +34,6 @@ HAL_DEVICE(
 );
 
 /* A transmitter only. */
-HAL_DEVICE(ir, HAL_PINS({"tx", HAL_SOC_PIN(19)}));
+HAL_DEVICE(ir, .driver = &rmt_ir_driver, HAL_PINS({"tx", HAL_SOC_PIN(19)}));
 
 HAL_BOARD("M5StickC Plus2", &spi2, &display, &backlight, &speaker, &mic, &battery, &buttons, &ir);

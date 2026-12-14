@@ -14,7 +14,7 @@ sizes, such as the screen's.
   driver, parent bus and address, pins by role, power rails, driver
   settings) plus a small state record (`hal_device_state_t`). A device with
   no driver is just a named set of pins and rails for code in `src/core`
-  that drives the hardware itself: `ir`, `nrf24`, `buttons`, `gps`, `modem`.
+  that drives the hardware itself: `buttons`, `gps`, `modem`.
 - **Driver** (`hal_driver_t`): a name, a class, `probe`, optional
   `suspend`/`resume`, and the class's operations (`api`). It never knows the
   board: everything it needs comes from its device.
@@ -25,7 +25,8 @@ sizes, such as the screen's.
   `HAL_CLASS_HAPTIC` (`hal_haptic.h`), `HAL_CLASS_CHARGER` (`hal_charger.h`),
   `HAL_CLASS_GPIO` (`hal_gpio.h`), `HAL_CLASS_RF` (`hal_rf.h`),
   `HAL_CLASS_DISPLAY` (`hal_display.h`), `HAL_CLASS_RAIL` (`hal_rail.h`),
-  `HAL_CLASS_AUDIO` (`hal_audio.h`), `HAL_CLASS_SD` (`hal_sd.h`). More come with the drivers that need them.
+  `HAL_CLASS_AUDIO` (`hal_audio.h`), `HAL_CLASS_SD` (`hal_sd.h`),
+  `HAL_CLASS_IR` (`hal_ir.h`), `HAL_CLASS_NRF24` (`hal_nrf24.h`). More come with the drivers that need them.
 - **Pins** (`hal_pin_t`): a controller and a pin number. The controller is
   NULL for the SoC's GPIO, or any GPIO-class device: an I2C expander pin
   works exactly like an ESP pin. Levels are logical; `HAL_PIN_ACTIVE_LOW`
@@ -97,10 +98,8 @@ the summary `tools/board.py --list` prints.
 `hal_i2c_master_driver` and `hal_spi_master_driver` set up one of the
 ESP32's controllers from the board's pins. A chip's driver gets its handle
 with `hal_i2c_open()` or `hal_spi_open()` and never names a port, host or
-bus pin. Code in `src/core` that sets up its own chips uses the same buses:
-the NRF24 takes its chip select from the driverless `nrf24` device and the
-host from its bus (`hal_spi_bus_config()`); it finds the SPI host already set
-up and only adds its chip to it. A display on the same bus shares it the same way. An
+bus pin. Drivers built on an ESP-IDF one that adds the chip itself (the SD
+card, SPI displays) take the host from `hal_spi_bus_config()`, already set up. An
 app's I2C or SPI device on a board bus's pins shares that bus as well.
 
 The SD card is board.c's `sd`, and its driver says how it is wired:
@@ -245,6 +244,20 @@ one process at a time hold a module, or several listen through Core's task.
 `capture` skips re-tuning when the chip already receives on that frequency,
 so back-to-back captures follow on without a gap. The T-Deck MAX's SX1262 is board.c's
 `lora`, with its TCXO and antenna switch settings in `sx1262_config_t`.
+
+The 2.4 GHz nRF24L01 (`nrf24l01.c`, board.c's `nrf24`) is a class of its own,
+`HAL_CLASS_NRF24`: it has channels and an activity detector, not frequencies
+and signal strength. Its driver touches the pins only on first use, and tells
+a missing chip then.
+
+## Infrared
+
+`rmt_ir_driver` (`drivers/ir/rmt_ir.c`) sends on the `tx` pin of board.c's
+`ir` and receives on `rx`, as RMT symbols in us; a board may have only one of
+the two. It holds an RMT channel only for the length of a call. The protocols
+are Core's (`src/core/ir`).
+
+## Coprocessor
 
 On an ESP without a radio (the ESP32-P4), Wi-Fi and Bluetooth come from a
 coprocessor over ESP-Hosted: board.c's `coprocessor` device with

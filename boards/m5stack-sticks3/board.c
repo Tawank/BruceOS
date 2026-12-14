@@ -2,6 +2,7 @@
  * and no battery level. */
 
 #include "hal/drivers/display/lcd.h"
+#include "hal/drivers/ir/rmt_ir.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/hal.h"
 #include "hal/hal_spi.h"
@@ -20,7 +21,7 @@ HAL_DEVICE(
 
 PWM_LED_BACKLIGHT(38);
 
-HAL_DEVICE(ir, HAL_PINS({"tx", HAL_SOC_PIN(46)}, {"rx", HAL_SOC_PIN(42)}));
+HAL_DEVICE(ir, .driver = &rmt_ir_driver, HAL_PINS({"tx", HAL_SOC_PIN(46)}, {"rx", HAL_SOC_PIN(42)}));
 
 /* The front button, and the side one. */
 HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(11)}, {"a", HAL_SOC_PIN_LOW(12)}));

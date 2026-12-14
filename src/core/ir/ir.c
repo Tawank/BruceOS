@@ -4,6 +4,7 @@
 #include "core_sdk/permission.h"
 #include "core_sdk/storage.h"
 #include "hal/hal_gpio.h"
+#include "hal/hal_ir.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -12,41 +13,24 @@
 #include <string.h>
 #include <strings.h>
 
-#include "driver/gpio.h"
-#include "driver/rmt_encoder.h"
-#include "driver/rmt_rx.h"
-#include "driver/rmt_tx.h"
-#include "esp_err.h"
 #include "freertos/FreeRTOS.h" // IWYU pragma: export
-#include "freertos/queue.h"
 #include "freertos/semphr.h"
 
-#define IR_RESOLUTION_HZ 1000000u
 #define IR_RX_SYMBOLS ((BRUCE_IR_MAX_RAW_TIMINGS + 1u) / 2u)
 #define IR_FILE_MAX_SIZE (64u * 1024u)
-#define IR_TX_TIMEOUT_MS 5000
 
 static StaticSemaphore_t s_ir_mutex_storage;
 static SemaphoreHandle_t s_ir_mutex;
 static portMUX_TYPE s_ir_init_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* board.c's "ir" device. */
-static int ir__pin(const char *role) { return hal_pin_soc_gpio(hal_device_pin(hal_device_find("ir"), role)); }
+static const hal_device_t *ir__device(void) { return hal_device_find("ir"); }
+
+static int ir__pin(const char *role) { return hal_pin_soc_gpio(hal_device_pin(ir__device(), role)); }
 
 int ir__tx_pin(void) { return ir__pin("tx"); }
 
 int ir__rx_pin(void) { return ir__pin("rx"); }
-
-static bruce_result_t ir__esp_result(esp_err_t error) {
-    if (error == ESP_OK) return BRUCE_OK;
-    if (error == ESP_ERR_INVALID_ARG) return BRUCE_ERR_INVALID_ARGUMENT;
-    if (error == ESP_ERR_NO_MEM) return BRUCE_ERR_NO_MEMORY;
-    if (error == ESP_ERR_NOT_FOUND) return BRUCE_ERR_BUSY;
-    if (error == ESP_ERR_INVALID_STATE) return BRUCE_ERR_INVALID_STATE;
-    if (error == ESP_ERR_TIMEOUT) return BRUCE_ERR_TIMEOUT;
-    if (error == ESP_ERR_NOT_SUPPORTED) return BRUCE_ERR_UNSUPPORTED;
-    return BRUCE_ERR_IO;
-}
 
 static void ir__ensure_mutex(void) {
     if (s_ir_mutex != NULL) return;
@@ -61,50 +45,6 @@ static bool ir__lock(void) {
 }
 
 static void ir__unlock(void) { xSemaphoreGive(s_ir_mutex); }
-
-static bruce_result_t ir__send_symbols(
-    const rmt_symbol_word_t *symbols, size_t symbol_count, uint32_t frequency_hz, float duty_cycle,
-    uint8_t repeats
-) {
-    int pin = ir__tx_pin();
-    if (pin < 0) return BRUCE_ERR_UNSUPPORTED;
-    rmt_channel_handle_t channel = NULL;
-    rmt_encoder_handle_t encoder = NULL;
-    rmt_tx_channel_config_t channel_config = {
-        .gpio_num = pin,
-        .clk_src = RMT_CLK_SRC_DEFAULT,
-        .resolution_hz = IR_RESOLUTION_HZ,
-        .mem_block_symbols = 64,
-        .trans_queue_depth = 1,
-    };
-    esp_err_t error = rmt_new_tx_channel(&channel_config, &channel);
-    if (error != ESP_OK) return ir__esp_result(error);
-
-    rmt_copy_encoder_config_t encoder_config = {};
-    error = rmt_new_copy_encoder(&encoder_config, &encoder);
-    if (error == ESP_OK && frequency_hz != 0) {
-        rmt_carrier_config_t carrier = {
-            .frequency_hz = frequency_hz,
-            .duty_cycle = duty_cycle,
-        };
-        error = rmt_apply_carrier(channel, &carrier);
-    }
-    if (error == ESP_OK) error = rmt_enable(channel);
-
-    rmt_transmit_config_t transmit_config = {.loop_count = 0};
-    for (uint16_t send = 0; error == ESP_OK && send <= repeats; ++send) {
-        error = rmt_transmit(channel, encoder, symbols, symbol_count * sizeof(*symbols), &transmit_config);
-        if (error == ESP_OK) error = rmt_tx_wait_all_done(channel, IR_TX_TIMEOUT_MS);
-    }
-
-    if (channel != NULL) {
-        (void)rmt_disable(channel);
-        (void)rmt_del_channel(channel);
-    }
-    if (encoder != NULL) (void)rmt_del_encoder(encoder);
-    gpio_set_level(pin, 0);
-    return ir__esp_result(error);
-}
 
 static bruce_result_t ir__transmit_raw_with_duty(
     const uint32_t *timings_us, size_t timing_count, uint32_t frequency_hz, float duty_cycle, uint8_t repeats
@@ -172,7 +112,7 @@ static bruce_result_t ir__transmit_raw_with_duty(
         symbols[chunk / 2u].duration1 = 1;
     }
 
-    bruce_result_t result = ir__send_symbols(symbols, symbol_count, frequency_hz, duty_cycle, repeats);
+    bruce_result_t result = hal_ir_transmit(ir__device(), symbols, symbol_count, frequency_hz, duty_cycle, repeats);
     free(symbols);
     free(runs);
     ir__unlock();
@@ -280,22 +220,9 @@ bruce_result_t ir__transmit(const char *data_hex, const char *protocol, uint8_t 
     }
     if (result != BRUCE_OK) return result;
     if (!ir__lock()) return BRUCE_ERR_BUSY;
-    result = ir__send_symbols(symbols, symbol_count, BRUCE_IR_DEFAULT_FREQUENCY_HZ, 0.33f, repeats);
+    result = hal_ir_transmit(ir__device(), symbols, symbol_count, BRUCE_IR_DEFAULT_FREQUENCY_HZ, 0.33f, repeats);
     ir__unlock();
     return result;
-}
-
-typedef struct {
-    QueueHandle_t queue;
-} ir__rx_context_t;
-
-static bool
-ir__rx_done(rmt_channel_handle_t channel, const rmt_rx_done_event_data_t *event, void *user_data) {
-    (void)channel;
-    ir__rx_context_t *context = user_data;
-    BaseType_t wake = pdFALSE;
-    xQueueSendFromISR(context->queue, event, &wake);
-    return wake == pdTRUE;
 }
 
 static bool ir__duration_near(uint32_t duration, uint32_t expected) {
@@ -324,56 +251,18 @@ bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_
     if (permission != BRUCE_OK) return permission;
     if (timeout_ms == 0 || out == NULL || out_size == 0) return BRUCE_ERR_INVALID_ARGUMENT;
     out[0] = '\0';
-    int pin = ir__rx_pin();
-    if (pin < 0) return BRUCE_ERR_UNSUPPORTED;
     if (!ir__lock()) return BRUCE_ERR_BUSY;
 
     rmt_symbol_word_t *symbols = calloc(IR_RX_SYMBOLS, sizeof(*symbols));
-    QueueHandle_t queue = xQueueCreate(1, sizeof(rmt_rx_done_event_data_t));
-    rmt_channel_handle_t channel = NULL;
-    bruce_result_t result = BRUCE_ERR_NO_MEMORY;
-    if (symbols == NULL || queue == NULL) goto cleanup;
-
-    rmt_rx_channel_config_t channel_config = {
-        .gpio_num = pin,
-        .clk_src = RMT_CLK_SRC_DEFAULT,
-        .resolution_hz = IR_RESOLUTION_HZ,
-        .mem_block_symbols = 64,
-        .flags.invert_in = true,
-    };
-    esp_err_t error = rmt_new_rx_channel(&channel_config, &channel);
-    if (error != ESP_OK) {
-        result = ir__esp_result(error);
-        goto cleanup;
-    }
-    ir__rx_context_t context = {.queue = queue};
-    rmt_rx_event_callbacks_t callbacks = {.on_recv_done = ir__rx_done};
-    error = rmt_rx_register_event_callbacks(channel, &callbacks, &context);
-    if (error == ESP_OK) error = rmt_enable(channel);
-    rmt_receive_config_t receive_config = {
-        .signal_range_min_ns = 3000,
-        .signal_range_max_ns = 15000000,
-    };
-    if (error == ESP_OK)
-        error = rmt_receive(channel, symbols, IR_RX_SYMBOLS * sizeof(*symbols), &receive_config);
-    if (error != ESP_OK) {
-        result = ir__esp_result(error);
-        goto cleanup;
-    }
-
-    rmt_rx_done_event_data_t event = {0};
-    if (xQueueReceive(queue, &event, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-        result = BRUCE_ERR_TIMEOUT;
-        goto cleanup;
-    }
-    if (event.num_symbols >= IR_RX_SYMBOLS) {
-        result = BRUCE_ERR_RESOURCE_LIMIT;
-        goto cleanup;
-    }
+    size_t symbol_count = 0;
+    bruce_result_t result = symbols != NULL
+                                ? hal_ir_receive(ir__device(), timeout_ms, symbols, IR_RX_SYMBOLS, &symbol_count)
+                                : BRUCE_ERR_NO_MEMORY;
+    if (result != BRUCE_OK) goto cleanup;
 
     if (!raw) {
         uint32_t data = 0;
-        if (!ir__decode_nec(event.received_symbols, event.num_symbols, &data)) {
+        if (!ir__decode_nec(symbols, symbol_count, &data)) {
             result = BRUCE_ERR_UNSUPPORTED;
             goto cleanup;
         }
@@ -400,8 +289,8 @@ bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_
         goto cleanup;
     }
     used = (size_t)written;
-    for (size_t i = 0; i < event.num_symbols; ++i) {
-        const rmt_symbol_word_t *symbol = &event.received_symbols[i];
+    for (size_t i = 0; i < symbol_count; ++i) {
+        const rmt_symbol_word_t *symbol = &symbols[i];
         written = snprintf(out + used, out_size - used, " %u %u", symbol->duration0, symbol->duration1);
         if (written < 0 || (size_t)written >= out_size - used) {
             result = BRUCE_ERR_RESOURCE_LIMIT;
@@ -413,11 +302,6 @@ bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_
     result = written >= 0 && (size_t)written < out_size - used ? BRUCE_OK : BRUCE_ERR_RESOURCE_LIMIT;
 
 cleanup:
-    if (channel != NULL) {
-        (void)rmt_disable(channel);
-        (void)rmt_del_channel(channel);
-    }
-    if (queue != NULL) vQueueDelete(queue);
     free(symbols);
     ir__unlock();
     return result;

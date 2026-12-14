@@ -41,6 +41,8 @@ typedef enum {
     HAL_CLASS_COPROCESSOR, /* A radio chip of its own the ESP talks to (hal_coprocessor.h). */
     HAL_CLASS_AUDIO,
     HAL_CLASS_SD,
+    HAL_CLASS_IR,
+    HAL_CLASS_NRF24, /* HAL_CLASS_RF is sub-GHz radios. */
     HAL_CLASS_COUNT,
 } hal_class_t;
 

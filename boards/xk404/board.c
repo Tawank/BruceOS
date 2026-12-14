@@ -2,6 +2,7 @@
 
 #include "hal/drivers/audio/pwm_buzzer.h"
 #include "hal/drivers/display/lcd.h"
+#include "hal/drivers/ir/rmt_ir.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/drivers/sd/spi.h"
 #include "hal/hal.h"
@@ -25,7 +26,7 @@ PWM_LED_BACKLIGHT(6);
 
 HAL_DEVICE(speaker, .driver = &pwm_buzzer_driver, HAL_PINS({"output", HAL_SOC_PIN(40)}));
 
-HAL_DEVICE(ir, HAL_PINS({"tx", HAL_SOC_PIN(2)}, {"rx", HAL_SOC_PIN(1)}));
+HAL_DEVICE(ir, .driver = &rmt_ir_driver, HAL_PINS({"tx", HAL_SOC_PIN(2)}, {"rx", HAL_SOC_PIN(1)}));
 
 /* OK, up, down, right, left. */
 HAL_DEVICE(

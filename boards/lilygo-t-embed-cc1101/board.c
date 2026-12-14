@@ -7,9 +7,11 @@
 #include "hal/drivers/charger/sy6970.h"
 #include "hal/drivers/display/lcd.h"
 #include "hal/drivers/encoder/quadrature.h"
+#include "hal/drivers/ir/rmt_ir.h"
 #include "hal/drivers/led/pwm_led.h"
 #include "hal/drivers/led/ws2812.h"
 #include "hal/drivers/rf/cc1101.h"
+#include "hal/drivers/rf/nrf24l01.h"
 #include "hal/drivers/sd/spi.h"
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
@@ -117,9 +119,11 @@ HAL_DEVICE(
 HAL_DEVICE(mic, .driver = &pdm_mic_driver, HAL_PINS({"clock", HAL_SOC_PIN(39)}, {"data", HAL_SOC_PIN(42)}));
 
 /* Only the Plus version has it; on the others the NRF24 app reports none. */
-HAL_DEVICE(nrf24, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(44)}, {"ce", HAL_SOC_PIN(43)}));
+HAL_DEVICE(
+    nrf24, .driver = &nrf24l01_driver, .bus = &spi2, HAL_PINS({"cs", HAL_SOC_PIN_LOW(44)}, {"ce", HAL_SOC_PIN(43)})
+);
 
-HAL_DEVICE(ir, HAL_PINS({"tx", HAL_SOC_PIN(2)}, {"rx", HAL_SOC_PIN(1)}));
+HAL_DEVICE(ir, .driver = &rmt_ir_driver, HAL_PINS({"tx", HAL_SOC_PIN(2)}, {"rx", HAL_SOC_PIN(1)}));
 
 /* Two steps a detent, as the legacy RotaryDecoder had it. */
 static const quadrature_config_t encoder_config = {.steps_per_detent = 2};

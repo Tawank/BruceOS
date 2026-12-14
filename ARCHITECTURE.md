@@ -1778,7 +1778,7 @@ transmission is always made and `repeats` specifies additional transmissions.
 Raw waveform durations may exceed one RMT symbol and are split without changing
 the mark/space level; zero-duration transitions are collapsed. A zero carrier
 frequency requests an unmodulated waveform.
-The IR pins are board.c's `ir` device.
+The hardware is board.c's `ir` device, through `hal_ir.h`; Core has the protocols.
 The built-in Infrared app provides regional TV power-code runs, RMT-backed
 basic/enhanced/sweep/random/empty jammer patterns, custom learning, and TV, AC,
 fan, sound, and LED-strip quick-learning templates. Learned remotes use the
@@ -1793,8 +1793,8 @@ presence, channel operations cover the hardware range 0 through 125, and
 `nrf24__scan()` returns bounded counts from the radio's RPD threshold detector.
 RPD results indicate 2.4 GHz activity only; they are not calibrated RSSI and do
 not decode packets. Core owns the radio and serializes synchronous operations.
-Its wiring is board.c's `nrf24` device: CS, CE and an SPI bus it may share with
-the SD card or display. Only a radio built into the board is listed there
+It is board.c's `nrf24` device (`hal_nrf24.h`): CS, CE and an SPI bus it may
+share with the SD card or display. Only a radio built into the board is listed there
 (T-Embed CC1101 Plus). Boards without one return
 `BRUCE_ERR_UNSUPPORTED`. The built-in NRF24 app exposes status and passive spectrum scans in
 both launcher GUI and terminal forms. The v1 API intentionally excludes packet
