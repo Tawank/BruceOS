@@ -67,6 +67,7 @@ bruce_result_t usb__set_boot_mode(bruce_usb_mode_t mode);
 bool usb__connected(void);
 
 #define BRUCE_USB_HOST_DEVICE_LIMIT 16
+#define BRUCE_USB_HOST_DETAIL_MAX 800
 
 typedef struct {
     const char *kind;     /**< Static device class label. */
@@ -76,6 +77,8 @@ typedef struct {
     uint8_t address;
     bool released;       /**< Bruce released this device while it is still plugged in. */
     uint8_t channels_used; /**< Allocated host channels, including the control channel. */
+    const char *detail;    /**< Why a HID device isn't supported, for reporting it: one line, up to
+                                BRUCE_USB_HOST_DETAIL_MAX long; else NULL. Static. */
 } bruce_usb_host_device_t;
 
 typedef struct {

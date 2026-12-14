@@ -3,6 +3,7 @@
 #include "args.h"
 #include "core_sdk/audio.h"
 #include "core_sdk/cellular.h"
+#include "core_sdk/clipboard.h"
 #include "core_sdk/clock.h"
 #include "core_sdk/config.h"
 #include "core_sdk/device.h"
@@ -1095,6 +1096,22 @@ static bruce_result_t config_app__usb_devices_poll(void *context, bool *complete
     return BRUCE_OK;
 }
 
+/* All that is known of it, to paste into a report. */
+static void config_app__usb_copy_device(const bruce_usb_host_device_t *device) {
+    const size_t size = BRUCE_USB_HOST_DETAIL_MAX + 96;
+    char *text = malloc(size);
+    bruce_result_t result = BRUCE_ERR_NO_MEMORY;
+    if (text != NULL) {
+        snprintf(text, size, "%s\nID %04x:%04x\nAddress %u, %u channels%s%s\n", device->kind, (unsigned)device->vid,
+                 (unsigned)device->pid, (unsigned)device->address, (unsigned)device->channels_used,
+                 device->detail != NULL ? "\n" : "", device->detail != NULL ? device->detail : "");
+        result = clipboard__set_text(text);
+        free(text);
+    }
+    (void)dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_INFO : BRUCE_DIALOG_ERROR, "Copy device info",
+                          result == BRUCE_OK ? "Copied to the clipboard" : result__to_string(result));
+}
+
 static int config_app__usb_devices_gui(void) {
     bruce_result_t result = usb__set_mode(BRUCE_USB_MODE_HOST);
     if (result != BRUCE_OK) {
@@ -1131,7 +1148,10 @@ static int config_app__usb_devices_gui(void) {
             .poll_interval_ms = 250,
             .out_poll_complete = &changed,
         };
-        const char *hint = list.count == 0 ? "Waiting for a USB device" : NULL;
+        /* A device takes its first channel before it has told what it is. */
+        const char *hint = list.count > 0          ? NULL
+                           : list.channels_used > 0 ? "Device found, but not identified"
+                                                    : "Waiting for a USB device";
         result = dialog__choice_ex(title, hint, choices, list.count + 1, &selected, &options);
         if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (result != BRUCE_OK) return result;
@@ -1139,19 +1159,31 @@ static int config_app__usb_devices_gui(void) {
         if (selected == list.count) return BRUCE_OK;
 
         const bruce_usb_host_device_t *device = &list.devices[selected];
-        char details[12];
-        snprintf(details, sizeof(details), "%04x:%04x", (unsigned)device->vid, (unsigned)device->pid);
-        if (device->release_id == 0) {
-            (void)dialog__message(BRUCE_DIALOG_INFO, device->kind, details);
-            continue;
-        }
+        char id[12];
+        snprintf(id, sizeof(id), "%04x:%04x", (unsigned)device->vid, (unsigned)device->pid);
         const bruce_dialog_choice_t actions[] = {
             {.label = "Back"},
+            {.label = "Device info", .icon_name = "file-document"},
+            {.label = "Copy device info", .icon_name = "content-copy"},
             {.label = strcmp(device->kind, "USB drive") == 0 ? "Eject drive" : "Release device",
              .icon_name = "eject"},
         };
-        result = dialog__choice_ex(device->kind, details, actions, 2, &selected, BRUCE_DIALOG_WINDOW);
+        selected = 0;
+        /* Some have nothing to release. */
+        result = dialog__choice_ex(device->kind, id, actions, device->release_id != 0 ? 4 : 3, &selected,
+                                   BRUCE_DIALOG_WINDOW);
         if (result != BRUCE_OK || selected == 0) continue;
+        if (selected == 1) {
+            char details[128]; /* The start of a long detail; copying takes all of it. */
+            snprintf(details, sizeof(details), "%s%s%.95s", id, device->detail != NULL ? "\n" : "",
+                     device->detail != NULL ? device->detail : "");
+            (void)dialog__message(BRUCE_DIALOG_INFO, device->kind, details);
+            continue;
+        }
+        if (selected == 2) {
+            config_app__usb_copy_device(device);
+            continue;
+        }
         result = usb__host_release(device->release_id);
         if (result != BRUCE_OK) (void)dialog__message(BRUCE_DIALOG_ERROR, device->kind, result__to_string(result));
     }

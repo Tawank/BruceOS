@@ -94,6 +94,7 @@ static void usb_drive__mount_locked(uint8_t address) {
     esp_err_t err = msc_host_install_device(address, &drive->device);
     if (err != ESP_OK) {
         drive->device = NULL;
+        if (usb_host__out_of_channels()) return;
         char text[BRUCE_NOTIFICATION_TEXT_MAX];
         snprintf(text, sizeof(text), "Could not open it: %s", esp_err_to_name(err));
         usb_drive__notify("USB drive", text);

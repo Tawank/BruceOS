@@ -21463,6 +21463,7 @@ the default takes the port away from the USB serial console.
 | Name | Value |
 |---|---|
 | `BRUCE_USB_HOST_DEVICE_LIMIT` | `16` |
+| `BRUCE_USB_HOST_DETAIL_MAX` | `800` |
 | `BRUCE_USB_HID_MOD_LCTRL` | `0x01` |
 | `BRUCE_USB_HID_MOD_LSHIFT` | `0x02` |
 | `BRUCE_USB_HID_MOD_LALT` | `0x04` |
@@ -21641,6 +21642,8 @@ typedef struct {
     uint8_t address;
     bool released;       /**< Bruce released this device while it is still plugged in. */
     uint8_t channels_used; /**< Allocated host channels, including the control channel. */
+    const char *detail;    /**< Why a HID device isn't supported, for reporting it: one line, up to
+                                BRUCE_USB_HOST_DETAIL_MAX long; else NULL. Static. */
 } bruce_usb_host_device_t;
 ```
 

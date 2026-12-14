@@ -1308,7 +1308,13 @@ port: the device needs a powered hub or its own power.
   channel usage. The list refreshes automatically while open. Each row shows
   the channels allocated to that device. The ESP32-S3 has eight hardware
   channels. Each device uses a control channel, and each claimed non-control
-  endpoint uses another.
+  endpoint uses another. Whatever asks for one with none left, `hal_usb.c`
+  counts it, and the host task notifies "Not enough USB channels" for all of
+  them; drivers leave that case to it (`usb_host__out_of_channels()`) and
+  optional claims take theirs back (`usb_host__ignore_refusals()`).
+  A device plugged in directly that fails to identify itself is reset and
+  asked again up to three times; then the host task notifies the stage that
+  failed, which ESP-IDF only logs.
   Device rows show icons by type. `Release device` gives up the interfaces
   Core claimed for HID input or Ethernet. `Eject drive` safely unmounts a
   USB drive. After either action succeeds, the row shows `Released` until

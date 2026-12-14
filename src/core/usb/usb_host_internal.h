@@ -37,6 +37,14 @@ void usb_ethernet__poll(void);
 /* Lends the optional link-notification channel to USB input when the
  * controller is out of channels. The bulk data interfaces stay claimed. */
 bool usb_ethernet__pause_notifications(void);
+
+/* The USB host task: a device just got no channel, which that task is about
+ * to notify. Whoever failed for it has nothing to add. */
+bool usb_host__out_of_channels(void);
+
+/* The USB host task: what was refused since hal_usb_host_refusals() gave
+ * `before` was optional, or worked out otherwise; nothing to notify. */
+void usb_host__ignore_refusals(unsigned before);
 void usb_ethernet__resume_notifications(void);
 /* Takes the interface down and lets go of the adapter's interfaces; the
  * caller closes the device. */

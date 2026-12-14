@@ -407,7 +407,10 @@ int system_menu_app_main(int argc, char **argv) {
         } else if (event.action == BRUCE_INPUT_PRESS) {
             status[0] = '\0';
             bool on_bar = selected >= 0 && items[selected].bar;
-            if (event.code == BRUCE_INPUT_CODE_BACK || event.code == BRUCE_INPUT_CODE_MENU) break;
+            if (event.code == BRUCE_INPUT_CODE_BACK || event.code == BRUCE_INPUT_CODE_BUTTON_B ||
+                event.code == BRUCE_INPUT_CODE_MENU) {
+                break;
+            }
             if (on_bar && (event.code == BRUCE_INPUT_CODE_LEFT || event.code == BRUCE_INPUT_CODE_RIGHT)) {
                 int step = SYSTEM_MENU__BAR_STEP;
                 if (event.code == BRUCE_INPUT_CODE_LEFT) step = -step;
@@ -418,7 +421,8 @@ int system_menu_app_main(int argc, char **argv) {
             } else if (event.code == BRUCE_INPUT_CODE_RIGHT || event.code == BRUCE_INPUT_CODE_DOWN ||
                        event.code == BRUCE_INPUT_CODE_NEXT) {
                 selected = (selected + 1) % (int)count;
-            } else if (event.code == BRUCE_INPUT_CODE_SELECT && selected >= 0 && !items[selected].bar) {
+            } else if ((event.code == BRUCE_INPUT_CODE_SELECT || event.code == BRUCE_INPUT_CODE_BUTTON_A) &&
+                       selected >= 0 && !items[selected].bar) {
                 run = selected;
             }
             redraw = true;

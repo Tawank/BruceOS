@@ -1361,7 +1361,8 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
                 }
                 break;
             }
-            case BRUCE_INPUT_CODE_SELECT: {
+            case BRUCE_INPUT_CODE_SELECT:
+            case BRUCE_INPUT_CODE_BUTTON_A: {
                 if (menu->entry_count == 0) { break; }
                 const bruce_launcher_entry_t *entry = &bruce_launcher__menu_entries(menu)[selected];
                 if (entry->kind == BRUCE_LAUNCHER_ENTRY_BACK) { return 0; }
@@ -1376,7 +1377,8 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
                 last_drawn = -1;
                 break;
             }
-            case BRUCE_INPUT_CODE_BACK: return 0;
+            case BRUCE_INPUT_CODE_BACK:
+            case BRUCE_INPUT_CODE_BUTTON_B: return 0;
             default:
                 /* Any other printable key starts the command palette, seeded
                  * with the character that opened it, so typing "vnc" from a

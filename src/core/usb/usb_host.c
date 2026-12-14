@@ -7,6 +7,7 @@
 
 #if CONFIG_SOC_USB_OTG_SUPPORTED
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #include "core/usb/usb_host_internal.h"
 #include "core/usb/usb_internal.h"
 #include "esp_intr_alloc.h"
+#include "esp_log.h"
 #include "core_sdk/notification.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -29,6 +31,12 @@
 #define USB_HOST__STEP_MS 10
 #define USB_HOST__CONTROL_MS 500
 #define USB_HOST__STACK 4096
+/* A device that gives no sensible answer about itself is reset and asked
+ * again: so many times, the first time after so long, then twice that... */
+#define USB_HOST__RETRIES 3
+#define USB_HOST__RETRY_MS 500
+/* A failure this long after a retry is another device's, or of another plugging in. */
+#define USB_HOST__RETRY_OVER_MS 5000
 #define USB_HOST__MAX_DEVICES 4
 #define USB_HOST__ADDRESS_COUNT 128
 #define USB_HOST__HUB_CLASS 0x09
@@ -403,14 +411,36 @@ static uint16_t usb_host__report_descriptor_length(const usb_intf_desc_t *interf
     return 0;
 }
 
+/* What the last HID interface that was no gamepad says it is: its report
+ * descriptor (the first 250 bytes or so), or what went wrong before that. Enough to add support by. */
+static struct {
+    uint8_t address;
+    char *text; /* BRUCE_USB_HOST_DETAIL_MAX + 1, kept once allocated: the inventory points here. */
+} s_unsupported;
+
+static void usb_host__note_unsupported(uint8_t address, const usb_host__input_t *input, const uint8_t *descriptor,
+                                       size_t received) {
+    const size_t size = BRUCE_USB_HOST_DETAIL_MAX + 1;
+    if (s_unsupported.text == NULL) s_unsupported.text = malloc(size);
+    char *text = s_unsupported.text;
+    if (text == NULL) return;
+    s_unsupported.address = address;
+    int used = snprintf(text, size, "Interface %u, %u/%u bytes:", (unsigned)input->interface, (unsigned)received,
+                        (unsigned)input->report_descriptor);
+    for (size_t i = 0; i < received && used + 3 < (int)size; ++i) {
+        used += snprintf(&text[used], size - used, " %02x", descriptor[i]);
+    }
+}
+
 /* Sets up input->gamepad; false if the interface is no gamepad after all. */
 static bool usb_host__find_gamepad(usb_host__device_t *session, usb_host__input_t *input) {
     usb_host__gamepad_t *gamepad = calloc(1, sizeof(*gamepad));
     if (gamepad == NULL) return false;
     bool found = input->protocol != USB_HOST__HID_OTHER;
     uint16_t length = input->report_descriptor, received = 0;
+    uint8_t *descriptor = NULL;
     if (!found && length > 0 && length <= USB_HOST__HID_REPORT_DESCRIPTOR_MAX) {
-        uint8_t *descriptor = malloc(length);
+        descriptor = malloc(length);
         found = descriptor != NULL &&
                 usb_host__control(session->device,
                                   USB_BM_REQUEST_TYPE_DIR_IN | USB_BM_REQUEST_TYPE_TYPE_STANDARD |
@@ -418,8 +448,9 @@ static bool usb_host__find_gamepad(usb_host__device_t *session, usb_host__input_
                                   USB_B_REQUEST_GET_DESCRIPTOR, USB_HOST__HID_REPORT_DESCRIPTOR << 8,
                                   input->interface, descriptor, length, &received) &&
                 hid_gamepad__parse(&gamepad->layout, descriptor, received);
-        free(descriptor);
     }
+    if (!found) usb_host__note_unsupported(session->address, input, descriptor, received);
+    free(descriptor);
     if (found) input->gamepad = gamepad;
     else free(gamepad);
     return found;
@@ -466,11 +497,92 @@ static void usb_host__notify(const char *title, const char *text) {
     );
 }
 
+/* Why a device could not be identified. ESP-IDF tells only its log, whose
+ * console is off in Host mode, then leaves the port disabled with the device
+ * in none of its lists. The host task alone uses all of this. */
+static struct {
+    TaskHandle_t task;
+    vprintf_like_t log; /* The one before. */
+    uint16_t vid, pid;
+    char cause[64];
+    char text[BRUCE_NOTIFICATION_TEXT_MAX]; /* What failed; empty if nothing. */
+    TickType_t failed_at, retried_at;
+    uint8_t retries;
+    bool port_off; /* For a retry. */
+} s_unidentified;
+
+static int usb_host__log(const char *format, va_list arguments) {
+    if (xTaskGetCurrentTaskHandle() == s_unidentified.task) {
+        char line[128];
+        va_list copy;
+        va_copy(copy, arguments);
+        (void)vsnprintf(line, sizeof(line), format, copy);
+        va_end(copy);
+        static const char tag[] = " ENUM: ";
+        char *message = line[0] == 'E' ? strstr(line, tag) : NULL;
+        if (message != NULL) {
+            message += sizeof(tag) - 1;
+            message[strcspn(message, "\r\n")] = '\0';
+            char *failed = strstr(message, " FAILED");
+            if (failed == NULL) {
+                strlcpy(s_unidentified.cause, message, sizeof(s_unidentified.cause));
+            } else {
+                *failed = '\0';
+                /* The IDs are known from the configuration's stages on. */
+                char id[12] = "";
+                if (strstr(message, "CONFIG") != NULL) {
+                    snprintf(id, sizeof(id), "%04x:%04x ", s_unidentified.vid, s_unidentified.pid);
+                }
+                /* Some causes end with the stage themselves. */
+                char *again = strstr(s_unidentified.cause, message);
+                if (again != NULL && again - s_unidentified.cause > 2) again[-2] = '\0';
+                snprintf(s_unidentified.text, sizeof(s_unidentified.text), "%s%s: %s", id, message,
+                         s_unidentified.cause);
+                s_unidentified.cause[0] = '\0';
+                s_unidentified.failed_at = xTaskGetTickCount();
+                if (s_unidentified.failed_at - s_unidentified.retried_at > pdMS_TO_TICKS(USB_HOST__RETRY_OVER_MS)) {
+                    s_unidentified.retries = 0;
+                }
+            }
+        }
+    }
+    return s_unidentified.log(format, arguments);
+}
+
+#if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+static bool usb_host__enum_filter(const usb_device_desc_t *device, uint8_t *configuration) {
+    s_unidentified.vid = device->idVendor;
+    s_unidentified.pid = device->idProduct;
+    return usb_ethernet__enum_filter(device, configuration);
+}
+#endif
+
+/* hal_usb_host_refusals() up to here is notified or ignored. */
+static unsigned s_refusals;
+
+bool usb_host__out_of_channels(void) { return hal_usb_host_refusals() != s_refusals; }
+
+void usb_host__ignore_refusals(unsigned before) { s_refusals += hal_usb_host_refusals() - before; }
+
+/* One message for all that can run out of them: drivers here, in other tasks
+ * (audio, serial) and in ESP-IDF, for a new device's control channel. */
+static void usb_host__notify_refusals(void) {
+    unsigned refusals = hal_usb_host_refusals();
+    if (refusals == s_refusals) return;
+    s_refusals = refusals;
+    hal_usb_channels_t channels = hal_usb_host_channels();
+    char text[BRUCE_NOTIFICATION_TEXT_MAX];
+    snprintf(text, sizeof(text), "%u/%u in use, a device needs more: unplug or release another",
+             (unsigned)channels.used, (unsigned)channels.total);
+    usb_host__notify("Not enough USB channels", text);
+}
+
 /* What a device is, for the user: the most telling class among its
  * interfaces, as the USB-IF assigns them. */
 static const char s_serial_kind[] = "Serial adapter";
 static const char s_ethernet_kind[] = "Ethernet adapter";
 static const char s_gamepad_kind[] = "Gamepad";
+static const char s_hid_kind[] = "HID device (not supported)";
 
 static const char *usb_host__kind(const usb_device_desc_t *device, const usb_config_desc_t *config) {
     if (usb_ethernet__is_adapter(device, config)) return s_ethernet_kind;
@@ -511,7 +623,7 @@ static const char *usb_host__kind(const usb_device_desc_t *device, const usb_con
     if (serial) return s_serial_kind;
     if (hub) return "USB hub";
     if (audio) return "Audio device";
-    if (hid) return "HID device (not supported)";
+    if (hid) return s_hid_kind;
     return "Unsupported device";
 }
 
@@ -550,10 +662,12 @@ static void usb_host__close(usb_host__device_t *session) {
 /* Claims the interface and starts its reports; false leaves it for closing. */
 static bool usb_host__start_input(usb_host__device_t *session, usb_host__input_t *input) {
     if (input->protocol >= USB_HOST__HID_OTHER && !usb_host__find_gamepad(session, input)) return false;
+    unsigned refusals = hal_usb_host_refusals();
     esp_err_t err = usb_host_interface_claim(s_host.client, session->device, input->interface, 0);
     if (err == ESP_ERR_NOT_SUPPORTED && usb_ethernet__pause_notifications()) {
         err = usb_host_interface_claim(s_host.client, session->device, input->interface, 0);
-        if (err != ESP_OK) usb_ethernet__resume_notifications();
+        if (err == ESP_OK) usb_host__ignore_refusals(refusals);
+        else usb_ethernet__resume_notifications();
     }
     input->claimed = err == ESP_OK;
     if (!input->claimed) return false;
@@ -611,7 +725,8 @@ static void usb_host__open(usb_host__device_t *session, uint8_t address) {
     }
     bool usable = claimed || session->serial;
     if (!usable) usb_host__close(session);
-    if (ethernet && !usable) return; /* Keep any Ethernet setup message visible. */
+    /* Keep any Ethernet setup message visible, and leave the rest to usb_host__notify_refusals(). */
+    if (!usable && (ethernet || usb_host__out_of_channels())) return;
     hal_usb_channels_t channels = hal_usb_host_channels();
     char title[BRUCE_NOTIFICATION_TITLE_MAX];
     snprintf(title, sizeof(title), "USB connected (%u/%u)", (unsigned)channels.used, (unsigned)channels.total);
@@ -673,6 +788,7 @@ static void usb_host__publish_inventory(uint32_t request) {
             entry->vid = descriptor->idVendor;
             entry->pid = descriptor->idProduct;
             entry->address = addresses[i];
+            if (entry->kind == s_hid_kind && s_unsupported.address == addresses[i]) entry->detail = s_unsupported.text;
         }
         if (temporary) (void)usb_host_device_close(s_host.client, device);
     }
@@ -682,11 +798,46 @@ static void usb_host__publish_inventory(uint32_t request) {
     portEXIT_CRITICAL(&s_inventory_lock);
 }
 
+/* Asks a device that could not be identified again, as computers do: some
+ * aren't ready when they are first asked. ESP-IDF tries once and leaves the
+ * port disabled; turning the port (not its 5 V) off and on finds the device
+ * anew and resets it. That is for all on the port, so one behind a hub isn't
+ * asked again. Notifies once it gives up. True while it is at it. */
+static bool usb_host__retry(void) {
+    if (s_unidentified.port_off) {
+        /* Only when the library is through with the failed device, whose control channel is the last thing to go. */
+        if (hal_usb_host_channels().used > 0 || usb_host_lib_set_root_port_power(true) != ESP_OK) return false;
+        s_unidentified.port_off = false;
+        s_unidentified.retried_at = xTaskGetTickCount();
+        return true;
+    }
+    if (s_unidentified.text[0] == '\0') return false;
+    uint8_t address;
+    int others = 0;
+    (void)usb_host_device_addr_list_fill(1, &address, &others);
+    /* With no channel in use it has left by itself. */
+    if (s_unidentified.retries < USB_HOST__RETRIES && others == 0 && hal_usb_host_channels().used > 0) {
+        TickType_t wait = pdMS_TO_TICKS(USB_HOST__RETRY_MS << s_unidentified.retries);
+        if (xTaskGetTickCount() - s_unidentified.failed_at < wait) return true;
+        if (usb_host_lib_set_root_port_power(false) == ESP_OK) {
+            ++s_unidentified.retries;
+            s_unidentified.port_off = true;
+            s_unidentified.text[0] = '\0';
+            return true;
+        }
+    }
+    usb_host__notify("USB device not identified", s_unidentified.text);
+    s_unidentified.text[0] = '\0';
+    s_unidentified.retries = 0;
+    return false;
+}
+
 static void usb_host__serve(void) {
     const TickType_t wait = pdMS_TO_TICKS(USB_HOST__WAIT_MS);
     TickType_t deadline = xTaskGetTickCount() + wait;
     while (!s_stop) {
         usb_host__step();
+        if (usb_host__retry()) deadline = xTaskGetTickCount() + wait;
         usb_drive__poll();
 
         portENTER_CRITICAL(&s_inventory_lock);
@@ -714,6 +865,7 @@ static void usb_host__serve(void) {
             s_host.pending[address] = false;
             usb_host__open(slot, address);
         }
+        usb_host__notify_refusals();
         bool connected = false;
         bool has_mouse = false;
         bool serial = false;
@@ -772,6 +924,11 @@ static bool usb_host__uninstall(void) {
  * the session and takes them down. */
 static void usb_host__task(void *context) {
     const usb_host__power_t *power = context;
+    memset(&s_unidentified, 0, sizeof(s_unidentified));
+    s_unidentified.task = xTaskGetCurrentTaskHandle();
+    /* Another task may log as soon as the hook is in: pass it on from the start. */
+    s_unidentified.log = vprintf;
+    s_unidentified.log = esp_log_set_vprintf(usb_host__log);
     hal_audio_usb_start();
     usb_drive__host_started();
     usb_host__serve();
@@ -781,6 +938,7 @@ static void usb_host__task(void *context) {
     for (size_t i = 0; i < USB_HOST__MAX_DEVICES; ++i) usb_host__close(&s_host.devices[i]);
     (void)usb_host_client_deregister(s_host.client);
     if (!usb_host__uninstall()) usb_host__notify("USB host did not stop", "Restart to use the USB port again");
+    (void)esp_log_set_vprintf(s_unidentified.log);
     usb__console_attach();
     usb_host__power_off(power);
     s_state = BRUCE_USB_HOST_OFF;
@@ -820,7 +978,7 @@ bruce_result_t device__usb_host_start(void) {
         .fsls_only = true,
 #endif
 #if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
-        .enum_filter_cb = usb_ethernet__enum_filter,
+        .enum_filter_cb = usb_host__enum_filter,
 #endif
     };
     const char *step = "install";

@@ -16,6 +16,7 @@
 #include "esp_netif.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/hal_usb.h"
 #include "usb/usb_helpers.h"
 
 /* CDC (USB-IF "Communications Class Subclass Specification for Ethernet
@@ -412,8 +413,10 @@ bool usb_ethernet__pause_notifications(void) {
 
 void usb_ethernet__resume_notifications(void) {
     if (s_eth.running && s_eth.notify != NULL && !s_eth.control_claimed) {
+        unsigned refusals = hal_usb_host_refusals();
         s_eth.control_claimed =
             usb_host_interface_claim(s_eth.client, s_eth.device, s_eth.layout.control_interface, 0) == ESP_OK;
+        usb_host__ignore_refusals(refusals); /* It works without. */
     }
 }
 
@@ -527,7 +530,7 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
         }
     }
     if (failed != NULL) {
-        usb_ethernet__notify("Ethernet setup failed", failed);
+        if (!usb_host__out_of_channels()) usb_ethernet__notify("Ethernet setup failed", failed);
         usb_ethernet__close();
         return false;
     }
