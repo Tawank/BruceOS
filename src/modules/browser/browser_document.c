@@ -29,6 +29,10 @@ bruce_result_t browser_document__create(browser_document_t **out_doc) {
         return BRUCE_ERR_NO_MEMORY;
     }
     doc->item_cap = BROWSER_INITIAL_ITEM_CAP;
+    bruce_memory_stats_t stats = {0};
+    bool psram = memory__get_stats(&stats) == BRUCE_OK && stats.psram_total > 0;
+    doc->item_max = psram ? BROWSER_MAX_ITEMS_PSRAM : BROWSER_MAX_ITEMS;
+    doc->link_max = psram ? BROWSER_MAX_LINKS_PSRAM : BROWSER_MAX_LINKS;
     doc->styles = memory__calloc(BROWSER_INITIAL_STYLE_CAP, sizeof(*doc->styles));
     if (doc->styles == NULL) {
         browser_document__destroy(doc);
@@ -50,7 +54,8 @@ void browser_document__destroy(browser_document_t *doc) {
     if (doc->links != NULL) (void)memory__external_free(doc->links);
     if (doc->images != NULL) (void)memory__external_free(doc->images);
     if (doc->anchors != NULL) (void)memory__external_free(doc->anchors);
-    memory__free(doc->items);
+    if (doc->items_external) (void)memory__external_free(doc->items);
+    else memory__free(doc->items);
     memory__free(doc->styles);
     memory__free(doc);
 }
@@ -130,7 +135,30 @@ static bool browser_document__grow(void **array, size_t *cap, size_t elem_size, 
     return true;
 }
 
+/* Grows the items past BROWSER_MAX_ITEMS, on a board with PSRAM: moved there,
+ * as so many would take too much internal RAM. */
+static bool browser_document__grow_items_external(browser_document_t *doc) {
+    if (doc->item_cap >= doc->item_max) return false;
+    size_t next_cap = doc->item_cap * 2u;
+    if (next_cap > doc->item_max) next_cap = doc->item_max;
+    /* Writable PSRAM: items are written in place through ordinary pointers. */
+    browser_item_t *grown = (browser_item_t *)memory__external_malloc_writable(next_cap * sizeof(*doc->items));
+    if (grown == NULL) return false;
+    memcpy(grown, doc->items, doc->item_count * sizeof(*doc->items));
+    if (doc->items_external) (void)memory__external_free(doc->items);
+    else memory__free(doc->items);
+    doc->items = grown;
+    doc->item_cap = next_cap;
+    doc->items_external = true;
+    return true;
+}
+
 static browser_item_t *browser_document__new_item(browser_document_t *doc) {
+    if (doc->item_count >= doc->item_cap && doc->item_cap >= BROWSER_MAX_ITEMS &&
+        !browser_document__grow_items_external(doc)) {
+        doc->truncated = true;
+        return NULL;
+    }
     if (doc->item_count >= doc->item_cap &&
         !browser_document__grow((void **)&doc->items, &doc->item_cap, sizeof(*doc->items), BROWSER_MAX_ITEMS)) {
         doc->truncated = true;
@@ -146,7 +174,7 @@ static browser_item_t *browser_document__new_item(browser_document_t *doc) {
 }
 
 void browser_document__shrink_to_fit(browser_document_t *doc) {
-    if (doc == NULL || doc->item_count == 0 || doc->item_count >= doc->item_cap) return;
+    if (doc == NULL || doc->item_count == 0 || doc->item_count >= doc->item_cap || doc->items_external) return;
     browser_item_t *shrunk = memory__realloc(doc->items, doc->item_count * sizeof(*doc->items));
     if (shrunk == NULL) return; /* Shrinking realloc failing is harmless; keep the larger buffer. */
     doc->items = shrunk;
@@ -320,7 +348,7 @@ int browser_document__add_link(browser_document_t *doc, const char *url) {
 
     if (!browser_ext__reserve(
             (const void **)&doc->links, &doc->link_cap, doc->link_count * sizeof(link), sizeof(link),
-            BROWSER_INITIAL_LINK_CAP * sizeof(link), (size_t)BROWSER_MAX_LINKS * sizeof(link)
+            BROWSER_INITIAL_LINK_CAP * sizeof(link), doc->link_max * sizeof(link)
         )) {
         doc->truncated = true;
         return -1;

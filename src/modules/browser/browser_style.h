@@ -29,7 +29,9 @@ typedef struct {
     bool bold;
     uint8_t align;   /* browser_css_align_t, 0 for left. */
     uint8_t display; /* browser_css_display_t. */
-    bool hidden;     /* display:none here or on an ancestor. */
+    bool hidden;     /* Not shown: `gone` or `invisible`. */
+    bool gone;       /* display:none here or on an ancestor. */
+    bool invisible;  /* visibility:hidden, which a child can undo. */
     bool in_nav;     /* Inside a <nav>. */
 } browser_style_computed_t;
 

@@ -19,9 +19,22 @@
  * input is checked again quickly on a slow device. */
 #define BROWSER_PAGE_READ_CHUNK 1024u
 #define BROWSER_PAGE_READS_PER_STEP 8
-/* External stylesheets fetched per page, and the size of each. */
-#define BROWSER_PAGE_MAX_SHEETS 4
-#define BROWSER_PAGE_MAX_SHEET_BYTES (256u * 1024u)
+/* External stylesheets per page: how many, how much of each is read, and how
+ * much of all of them. Without PSRAM they cost swap and time, and the HTML
+ * read meanwhile is kept in swap too (see browser_page__hold()), so there the
+ * limits are much lower and a page waits for them only for so long. */
+#define BROWSER_PAGE_MAX_SHEETS 24
+#define BROWSER_PAGE_PSRAM_SHEETS 24
+#define BROWSER_PAGE_PSRAM_SHEET_BYTES (192u * 1024u)
+#define BROWSER_PAGE_PSRAM_CSS_BYTES (1536u * 1024u)
+#define BROWSER_PAGE_PSRAM_HOLD_BYTES BROWSER_PAGE_MAX_RESPONSE_BYTES
+#define BROWSER_PAGE_SMALL_SHEETS 4
+#define BROWSER_PAGE_SMALL_SHEET_BYTES (64u * 1024u)
+#define BROWSER_PAGE_SMALL_CSS_BYTES (128u * 1024u)
+#define BROWSER_PAGE_SMALL_HOLD_BYTES (64u * 1024u)
+/* A stylesheet whose first this many bytes give nothing Bruce can use is
+ * left unread: color themes and the like, which would spend the budget. */
+#define BROWSER_PAGE_SHEET_IDLE_BYTES (32u * 1024u)
 /* Author colors closer than this contrast ratio to what they sit on are
  * replaced, so text stays readable on Bruce's dark theme. */
 #define BROWSER_PAGE_MIN_CONTRAST 2.0f
@@ -52,8 +65,13 @@ typedef struct {
     bool table_row_open; /* The outermost table has a row to put cells in. */
     /* Theme colors as 0xRRGGBB, for the readability checks. */
     uint32_t theme_background, theme_text, theme_link, theme_heading;
-    char sheets[BROWSER_PAGE_MAX_SHEETS][BROWSER_URL_MAX];
+    /* Stylesheet URLs, one after another with their '\0', in external memory. */
+    const char *sheet_urls;
+    size_t sheet_urls_len, sheet_urls_cap;
+    uint16_t sheet_offsets[BROWSER_PAGE_MAX_SHEETS];
     size_t sheet_count;
+    size_t sheet_max;  /* Stylesheets this board fetches. */
+    bool sheets_off;   /* No more are fetched: the budget is spent or the page couldn't wait. */
 } browser_page_event_state_t;
 
 struct browser_page_load {
@@ -70,7 +88,13 @@ struct browser_page_load {
     const char *hold;
     size_t hold_len, hold_pos, hold_cap;
 
-    size_t sheet_next; /* Next of state.sheets to fetch. */
+    size_t sheet_next; /* Next of state.sheet_offsets to fetch. */
+    char sheet_url[BROWSER_URL_MAX];
+    size_t sheet_bytes;  /* Most read of one stylesheet. */
+    size_t sheet_read;   /* Of the one loading, while it has given nothing. */
+    size_t sheet_rules;  /* browser_css__kept() when it started. */
+    size_t css_left;     /* Stylesheet bytes still to be read on this page. */
+    size_t hold_max;     /* HTML kept while a stylesheet loads, before giving up on it. */
     bruce_http_job_id_t css_job;
     bool css_active;
 };
@@ -247,11 +271,19 @@ static void browser_page__close_element(browser_page_event_state_t *state, const
 }
 
 static void browser_page__add_stylesheet(browser_page_event_state_t *state, const bruce_html_event_t *event) {
-    if (state->sheet_count >= BROWSER_PAGE_MAX_SHEETS || event->text_len >= BROWSER_URL_MAX) return;
+    if (state->sheets_off || state->sheet_count >= state->sheet_max || event->text_len >= BROWSER_URL_MAX) return;
     if (!browser_css__media_matches(state->css, event->media, event->media_len)) return;
-    char *url = state->sheets[state->sheet_count++];
-    memcpy(url, event->text, event->text_len);
-    url[event->text_len] = '\0';
+    if (!browser_ext__reserve(
+            (const void **)&state->sheet_urls, &state->sheet_urls_cap, state->sheet_urls_len, event->text_len + 1u, 1024u,
+            BROWSER_PAGE_MAX_SHEETS * BROWSER_URL_MAX
+        )) {
+        return;
+    }
+    char end = '\0';
+    (void)memory__external_memcpy(state->sheet_urls, state->sheet_urls_len, event->text, event->text_len);
+    (void)memory__external_memcpy(state->sheet_urls, state->sheet_urls_len + event->text_len, &end, 1);
+    state->sheet_offsets[state->sheet_count++] = (uint16_t)state->sheet_urls_len;
+    state->sheet_urls_len += event->text_len + 1u;
     /* Fetch it before parsing on, so what follows is drawn with it. */
     html__parser_pause(state->parser);
 }
@@ -389,6 +421,7 @@ static void browser_page__free_state(browser_page_event_state_t *state) {
     if (state->parser != NULL) html__parser_destroy(state->parser);
     browser_style__destroy(state->style);
     browser_css__destroy(state->css);
+    if (state->sheet_urls != NULL) (void)memory__external_free(state->sheet_urls);
 }
 
 bruce_result_t
@@ -407,6 +440,12 @@ browser_page__load_start(const char *url, browser_document_t *doc, browser_page_
         memory__free(load);
         return result;
     }
+    bruce_memory_stats_t stats = {0};
+    bool psram = memory__get_stats(&stats) == BRUCE_OK && stats.psram_total > 0;
+    load->state.sheet_max = psram ? BROWSER_PAGE_PSRAM_SHEETS : BROWSER_PAGE_SMALL_SHEETS;
+    load->sheet_bytes = psram ? BROWSER_PAGE_PSRAM_SHEET_BYTES : BROWSER_PAGE_SMALL_SHEET_BYTES;
+    load->css_left = psram ? BROWSER_PAGE_PSRAM_CSS_BYTES : BROWSER_PAGE_SMALL_CSS_BYTES;
+    load->hold_max = psram ? BROWSER_PAGE_PSRAM_HOLD_BYTES : BROWSER_PAGE_SMALL_HOLD_BYTES;
     /* Without CSS the page still loads, just unstyled. */
     if (browser_css__create(display__width(), display__height(), &load->state.css) == BRUCE_OK &&
         browser_style__create(load->state.css, &load->state.style) == BRUCE_OK) {
@@ -459,7 +498,7 @@ static void browser_page__parse(browser_page_load_t *load, const char *data, siz
  * held: that keeps the HTML request moving, so on a board with a single HTTP
  * worker the stylesheet request behind it still gets its turn. */
 static bool browser_page__read_html(browser_page_load_t *load, char *chunk, bool hold_only) {
-    if (hold_only && load->hold_len + BROWSER_PAGE_READ_CHUNK > BROWSER_PAGE_MAX_RESPONSE_BYTES) return false;
+    if (hold_only && load->hold_len + BROWSER_PAGE_READ_CHUNK > load->hold_max) return false;
     size_t len = 0;
     bruce_result_t result =
         http__request_read(load->job, chunk, BROWSER_PAGE_READ_CHUNK, &len, &load->status_code);
@@ -481,19 +520,38 @@ static void browser_page__end_sheet(browser_page_load_t *load) {
     browser_css__end_sheet(load->state.css);
 }
 
+/* Fetches no more stylesheets on this page; what follows shows without them. */
+static void browser_page__stop_sheets(browser_page_load_t *load) {
+    browser_page__end_sheet(load);
+    load->sheet_next = load->state.sheet_count;
+    load->state.sheets_off = true;
+}
+
 static void browser_page__start_sheet(browser_page_load_t *load) {
-    const char *url = load->state.sheets[load->sheet_next++];
+    if (load->css_left == 0) {
+        browser_page__stop_sheets(load);
+        return;
+    }
+    /* A copy: the list is in external memory, and the request outlives this call. */
+    const char *stored = load->state.sheet_urls + load->state.sheet_offsets[load->sheet_next++];
+    size_t len = strnlen(stored, sizeof(load->sheet_url) - 1u);
+    memcpy(load->sheet_url, stored, len);
+    load->sheet_url[len] = '\0';
+    const char *url = load->sheet_url;
     const char *headers[] = {"User-Agent", BROWSER_PAGE_USER_AGENT};
     bruce_http_request_t request = {
         .url = url,
         .method = "GET",
         .headers = headers,
         .header_count = 1,
-        .max_response_bytes = BROWSER_PAGE_MAX_SHEET_BYTES,
+        /* Read past this, the request ends and the stylesheet counts as far as it got. */
+        .max_response_bytes = load->sheet_bytes < load->css_left ? load->sheet_bytes : load->css_left,
         .stream = true,
     };
     if (http__request_start(&request, &load->css_job) != BRUCE_OK) return; /* Skipped: the page shows without it. */
     load->css_active = true;
+    load->sheet_read = 0;
+    load->sheet_rules = browser_css__kept(load->state.css);
     browser_css__begin_sheet(load->state.css);
 }
 
@@ -507,13 +565,23 @@ static bool browser_page__read_sheet(browser_page_load_t *load, char *chunk) {
         browser_page__end_sheet(load);
         return true;
     }
+    load->css_left = len < load->css_left ? load->css_left - len : 0;
     browser_css__feed(load->state.css, chunk, len);
+    if (load->sheet_read != SIZE_MAX) {
+        if (browser_css__kept(load->state.css) != load->sheet_rules) load->sheet_read = SIZE_MAX; /* It's useful: read it all. */
+        else if ((load->sheet_read += len) >= BROWSER_PAGE_SHEET_IDLE_BYTES) browser_page__end_sheet(load);
+    }
     return true;
 }
 
 /* One piece of work; false when it is waiting on the network. */
 static bool browser_page__work(browser_page_load_t *load, char *chunk) {
     if (load->css_active) {
+        if (!load->html_done && load->hold_len + BROWSER_PAGE_READ_CHUNK > load->hold_max) {
+            /* The stylesheet takes too long to come: show the page without it. */
+            browser_page__stop_sheets(load);
+            return true;
+        }
         bool progress = browser_page__read_sheet(load, chunk);
         if (!load->html_done && browser_page__read_html(load, chunk, true)) progress = true;
         return progress;

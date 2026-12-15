@@ -24,6 +24,14 @@
 #define BROWSER_FONT_SCALE_MIN (-1.5f)
 #define BROWSER_FONT_SCALE_MAX 3.0f
 
+/* What of the top bar Up/Down has moved onto, instead of the page. */
+typedef enum {
+    BROWSER_CHROME_NONE = 0,
+    BROWSER_CHROME_BACK,
+    BROWSER_CHROME_FORWARD,
+    BROWSER_CHROME_URL,
+} browser_chrome_focus_t;
+
 typedef struct {
     int scroll_y;       /* Content pixels scrolled past the top. */
     int selected_link;  /* Index into doc->links, or -1 for none selected. */
@@ -33,6 +41,7 @@ typedef struct {
                           * see browser_document.h), or neither. */
     int row_y;           /* Content y of the row Up/Down navigation is on, or -1 before the first move. */
     float font_scale;     /* User's +/- font size preference, in 0.5 steps; see BROWSER_FONT_SCALE_MIN/MAX above. */
+    int chrome_focus;     /* browser_chrome_focus_t: the top bar part selected, if any. */
 } browser_view_state_t;
 
 /* Pixel height of the top chrome bar, derived from the active font. */

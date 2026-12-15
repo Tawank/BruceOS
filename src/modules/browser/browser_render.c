@@ -353,9 +353,15 @@ static void browser_render__token_visitor(const browser_layout_token_t *token, v
     else if (token->text_len > 0) browser_render__draw_text_token(ctx, token, screen_y);
 }
 
+/* Marks the top bar part Up/Down selected: filled in the primary color, its text on it in the background's. */
+static void browser_render__chrome_mark(int x, int width, const browser_render__theme_t *theme) {
+    (void)display__fill_rect((int16_t)x, 0, (int16_t)width, (int16_t)browser_render__chrome_height(), theme->primary);
+    (void)display__set_text_color(theme->background);
+}
+
 static void browser_render__draw_chrome(
     const browser_document_t *doc, const browser_history_t *history, int progress,
-    const browser_render__theme_t *theme
+    const browser_render__theme_t *theme, int focus
 ) {
     int width = display__width();
     int height = browser_render__chrome_height();
@@ -373,16 +379,19 @@ static void browser_render__draw_chrome(
 
     (void)display__set_text_size(1);
     (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
+    int step = char_width + 4;
     (void)display__set_text_color(
         browser_history__can_go_back(history) ? theme->text : theme->text_muted
     );
+    if (focus == BROWSER_CHROME_BACK) browser_render__chrome_mark(BROWSER_CONTENT_MARGIN - 2, step, theme);
     (void)display__draw_string("<", BROWSER_CONTENT_MARGIN, text_y);
     (void)display__set_text_color(
         browser_history__can_go_forward(history) ? theme->text : theme->text_muted
     );
-    (void)display__draw_string(">", BROWSER_CONTENT_MARGIN + char_width + 4, text_y);
+    if (focus == BROWSER_CHROME_FORWARD) browser_render__chrome_mark(BROWSER_CONTENT_MARGIN + step - 2, step, theme);
+    (void)display__draw_string(">", BROWSER_CONTENT_MARGIN + step, text_y);
 
-    int url_x = BROWSER_CONTENT_MARGIN + 2 * (char_width + 4);
+    int url_x = BROWSER_CONTENT_MARGIN + 2 * step;
     int max_chars = (width - url_x - BROWSER_CONTENT_MARGIN) / char_width;
     if (max_chars < 0) max_chars = 0;
     /* A plain memcpy, not snprintf("%s", ...), because GCC's
@@ -397,6 +406,7 @@ static void browser_render__draw_chrome(
     memcpy(shown, doc->url, copy_len);
     shown[copy_len] = '\0';
     (void)display__set_text_color(theme->text);
+    if (focus == BROWSER_CHROME_URL) browser_render__chrome_mark(url_x - 2, width - url_x + 2, theme);
     (void)display__draw_string(shown, url_x, text_y);
 }
 
@@ -508,7 +518,7 @@ bruce_result_t browser_render__draw(
      * boundary -- e.g. after a page-scroll press) still draws in full, and
      * without this the part of it above y_top would bleed over the chrome
      * bar instead of being covered by it. */
-    browser_render__draw_chrome(doc, history, -1, &theme);
+    browser_render__draw_chrome(doc, history, -1, &theme, view->chrome_focus);
 
     return display__present();
 }
@@ -521,7 +531,7 @@ bruce_result_t browser_render__draw_loading(
     browser_render__theme_t theme;
     browser_render__get_theme(&theme);
     (void)display__fill_screen(theme.background);
-    browser_render__draw_chrome(doc, history, progress < 0 ? 0 : progress, &theme);
+    browser_render__draw_chrome(doc, history, progress < 0 ? 0 : progress, &theme, BROWSER_CHROME_NONE);
     if (message != NULL) {
         int16_t char_width, char_height;
         browser_render__metrics(&char_width, &char_height);

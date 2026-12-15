@@ -181,10 +181,10 @@ static void html__feed_byte(bruce_html_parser_t *p, unsigned char c) {
         } else if (c == '=') {
             p->state = HTML_PS_BEFORE_ATTR_VALUE;
         } else if (c == '>') {
-            p->attr_name_len = 0;
+            html__end_valueless_attr(p);
             p->state = html__handle_tag_end(p);
         } else if (c == '/') {
-            p->attr_name_len = 0;
+            html__end_valueless_attr(p);
             p->self_closing = true;
             p->state = HTML_PS_BEFORE_ATTR_NAME;
         } else if (p->attr_name_len < sizeof(p->attr_name)) {
@@ -198,13 +198,13 @@ static void html__feed_byte(bruce_html_parser_t *p, unsigned char c) {
         } else if (c == '=') {
             p->state = HTML_PS_BEFORE_ATTR_VALUE;
         } else if (c == '>') {
-            p->attr_name_len = 0;
+            html__end_valueless_attr(p);
             p->state = html__handle_tag_end(p);
         } else if (c == '/') {
-            p->attr_name_len = 0;
+            html__end_valueless_attr(p);
             p->state = HTML_PS_BEFORE_ATTR_NAME;
         } else {
-            p->attr_name_len = 0;
+            html__end_valueless_attr(p);
             p->state = HTML_PS_BEFORE_ATTR_NAME;
             html__feed_byte(p, c);
         }
@@ -218,7 +218,7 @@ static void html__feed_byte(bruce_html_parser_t *p, unsigned char c) {
             p->attr_value_len = 0;
             p->state = HTML_PS_ATTR_VALUE_QUOTED;
         } else if (c == '>') {
-            p->attr_name_len = 0;
+            html__end_valueless_attr(p);
             p->attr_value_len = 0;
             p->state = html__handle_tag_end(p);
         } else {

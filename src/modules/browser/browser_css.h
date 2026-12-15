@@ -39,6 +39,9 @@
 #define BROWSER_CSS_PROP_ALIGN (1u << 3)
 #define BROWSER_CSS_PROP_FONT_SIZE (1u << 4)
 #define BROWSER_CSS_PROP_WEIGHT (1u << 5)
+#define BROWSER_CSS_PROP_VISIBILITY (1u << 6)
+/* clip or clip-path that leaves nothing to see: text only for screen readers. */
+#define BROWSER_CSS_PROP_CLIP (1u << 7)
 
 typedef enum {
     BROWSER_CSS_DISPLAY_NONE = 1,
@@ -64,6 +67,11 @@ typedef struct {
     uint8_t set;       /* BROWSER_CSS_PROP_* */
     uint8_t important; /* BROWSER_CSS_PROP_* declared !important */
     uint8_t author;    /* Cascade result only: BROWSER_CSS_PROP_* that came from the page, not the UA sheet. */
+    /* Cascade result only: an @media rule for a wider screen than this one
+     * would show the element (display other than none). */
+    uint8_t wide_display;
+    uint8_t hidden;  /* BROWSER_CSS_PROP_VISIBILITY: visibility:hidden, else visible. */
+    uint8_t clipped; /* BROWSER_CSS_PROP_CLIP: nothing of it shows. */
     uint8_t display;   /* browser_css_display_t */
     uint8_t align;     /* browser_css_align_t */
     uint8_t bold;
@@ -95,6 +103,9 @@ void browser_css__destroy(browser_css_t *css);
 void browser_css__begin_sheet(browser_css_t *css);
 void browser_css__feed(browser_css_t *css, const char *text, size_t len);
 void browser_css__end_sheet(browser_css_t *css);
+
+/* Rules and custom properties kept so far, of all sheets: grows while a sheet gives something. */
+size_t browser_css__kept(const browser_css_t *css);
 
 /* True when a media attribute (or @media prelude) applies; empty matches. */
 bool browser_css__media_matches(const browser_css_t *css, const char *media, size_t len);

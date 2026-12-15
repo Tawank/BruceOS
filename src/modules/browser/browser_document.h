@@ -44,6 +44,10 @@
 #define BROWSER_MAX_TEXT_BYTES (48u * 1024u)
 #define BROWSER_MAX_ITEMS 1024u
 #define BROWSER_MAX_LINKS 256u
+/* With PSRAM a page may be longer: its items live there instead (see
+ * browser_document_t.items_external), so they cost no internal RAM. */
+#define BROWSER_MAX_ITEMS_PSRAM 4096u
+#define BROWSER_MAX_LINKS_PSRAM 512u
 #define BROWSER_MAX_IMAGES 64u
 #define BROWSER_MAX_ANCHORS 128u
 /* Distinct text styles one page may use; past it text gets the default style. */
@@ -85,7 +89,7 @@ typedef struct {
 } browser_item_t;
 
 _Static_assert(BROWSER_MAX_TEXT_BYTES - 1 <= 0xFFFFu, "text_offset/text_len no longer fit uint16_t");
-_Static_assert(BROWSER_MAX_LINKS <= 0x7FFFu, "link_index no longer fits int16_t");
+_Static_assert(BROWSER_MAX_LINKS_PSRAM <= 0x7FFFu, "link_index no longer fits int16_t");
 _Static_assert(BROWSER_MAX_IMAGES <= 0x7FFFu, "image_index no longer fits int16_t");
 _Static_assert(BROWSER_MAX_STYLES <= 0xFFu, "style no longer fits uint8_t");
 
@@ -138,6 +142,9 @@ typedef struct {
     browser_item_t *items;
     size_t item_count;
     size_t item_cap;
+    size_t item_max;     /* BROWSER_MAX_ITEMS, or BROWSER_MAX_ITEMS_PSRAM. */
+    bool items_external; /* items is in PSRAM (memory__external_malloc_writable()). */
+    size_t link_max;     /* BROWSER_MAX_LINKS, or BROWSER_MAX_LINKS_PSRAM. */
 
     /* Read on every draw like items, so also on the internal heap. styles[0]
      * is the default look. */

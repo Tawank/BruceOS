@@ -148,12 +148,17 @@ static void browser_style__compute(
                  : block_tag                                  ? BROWSER_CSS_DISPLAY_BLOCK
                                                               : BROWSER_CSS_DISPLAY_INLINE;
     c->in_nav = parent->in_nav || tag == browser_css__hash("nav", 3);
-    if (c->in_nav && c->display == BROWSER_CSS_DISPLAY_NONE && (decl->author & BROWSER_CSS_PROP_DISPLAY) != 0) {
-        /* A page hides its menu until JavaScript opens it, or shows it only on
-         * wide screens. Bruce runs no JavaScript, so the menu would be lost: keep it. */
+    if (c->in_nav && c->display == BROWSER_CSS_DISPLAY_NONE && (decl->author & BROWSER_CSS_PROP_DISPLAY) != 0 &&
+        decl->wide_display) {
+        /* A menu shown only on wide screens, in place of a button that needs
+         * JavaScript to open it on narrow ones: Bruce runs none, so keep it.
+         * Menus hidden until hovered or opened stay hidden. */
         c->display = block_tag ? BROWSER_CSS_DISPLAY_BLOCK : BROWSER_CSS_DISPLAY_INLINE;
     }
-    c->hidden = parent->hidden || c->display == BROWSER_CSS_DISPLAY_NONE;
+    c->gone = parent->gone || c->display == BROWSER_CSS_DISPLAY_NONE ||
+              ((decl->set & BROWSER_CSS_PROP_CLIP) != 0 && decl->clipped);
+    c->invisible = (decl->set & BROWSER_CSS_PROP_VISIBILITY) != 0 ? decl->hidden != 0 : parent->invisible;
+    c->hidden = c->gone || c->invisible;
 
     c->color = parent->color;
     if ((decl->set & BROWSER_CSS_PROP_COLOR) != 0 && decl->color != BROWSER_CSS_INHERIT &&
@@ -232,6 +237,12 @@ browser_style_entry_t *browser_style__push(browser_style_t *style, const bruce_h
     browser_css__parse_inline(style->css, event->style, event->style_len, &inline_decl);
     browser_css_decl_t decl;
     browser_css__cascade(style->css, style->elements, style->depth + 1, style->class_pool, &inline_decl, &decl);
+    if (event->hidden) {
+        /* The hidden attribute. Pages keep it winning with [hidden]{display:none!important}. */
+        decl.set |= BROWSER_CSS_PROP_DISPLAY;
+        decl.author &= (uint8_t)~BROWSER_CSS_PROP_DISPLAY;
+        decl.display = BROWSER_CSS_DISPLAY_NONE;
+    }
 
     browser_style_entry_t *entry = &style->entries[style->depth];
     *entry = (browser_style_entry_t){.tag = tag};

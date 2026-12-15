@@ -122,6 +122,7 @@ struct bruce_html_parser {
     size_t style_len;
     char rel_value[HTML_REL_MAX];
     char media_value[HTML_MEDIA_MAX];
+    bool hidden_attr; /* The tag has the hidden attribute. */
     /* The tag ended with "/>". */
     bool self_closing;
 
@@ -206,3 +207,5 @@ html_parser_state_t html__handle_tag_end(bruce_html_parser_t *p);
  * matching destination field (if any) and resetting both scratch buffers.
  * Implemented in html_events.c. */
 void html__finalize_attr(bruce_html_parser_t *p);
+/* Ends an attribute that has no value, such as `hidden`. */
+void html__end_valueless_attr(bruce_html_parser_t *p);

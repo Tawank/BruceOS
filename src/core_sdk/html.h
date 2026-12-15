@@ -88,6 +88,8 @@ typedef struct {
     /* BRUCE_HTML_EVENT_ELEMENT_START and BRUCE_HTML_EVENT_STYLESHEET; empty otherwise. */
     const char *media;
     size_t media_len;
+    /* BRUCE_HTML_EVENT_ELEMENT_START: the element has the hidden attribute. */
+    bool hidden;
 } bruce_html_event_t;
 
 /* Called synchronously as the parser recognizes each event. `text`/`alt`

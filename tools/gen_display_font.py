@@ -550,6 +550,7 @@ EMOJI_GLYPHS = {
     0x1F680: rows_to_cols(["..#..", ".###.", "#.#.#", "#.#.#", "#.#.#", "#.#.#", "#####", ".#.#.", ".....", "....."]),  # rocket
     0x2705: RAW_GLYPHS[0x2713],  # check mark button -- same tick as U+2713
     0x274C: RAW_GLYPHS[0x2717],  # cross mark -- same X as U+2717
+    0x1F197: RAW_GLYPHS[0x2713],  # OK button -- drawn as the tick it stands for in tables
     0x26A0: rows_to_cols(["..#..", ".###.", ".#.#.", "#.#.#", "#.#.#", "#.#.#", "#.#.#", "##.##", ".....", "....."]),  # warning
     0x1F4A1: rows_to_cols([".###.", "#...#", "#...#", "#...#", ".#.#.", "..#..", ".###.", ".###.", "..#..", "....."]),  # light bulb
     0x1F527: rows_to_cols(["##...", "###..", ".##..", "..##.", "..##.", "...##", "...##", "....#", ".....", "....."]),  # wrench

@@ -28,6 +28,12 @@ static void html__finalize_element_attr(bruce_html_parser_t *p) {
     else if (html__attr_is(p, "style")) html__copy_attr(p, p->style_value, sizeof(p->style_value), &p->style_len);
     else if (html__attr_is(p, "rel")) html__copy_attr(p, p->rel_value, sizeof(p->rel_value), NULL);
     else if (html__attr_is(p, "media")) html__copy_attr(p, p->media_value, sizeof(p->media_value), NULL);
+    else if (html__attr_is(p, "hidden")) p->hidden_attr = true;
+}
+
+void html__end_valueless_attr(bruce_html_parser_t *p) {
+    if (p->report_elements && html__attr_is(p, "hidden")) p->hidden_attr = true;
+    p->attr_name_len = 0;
 }
 
 void html__finalize_attr(bruce_html_parser_t *p) {
@@ -179,6 +185,7 @@ static void html__emit_element(bruce_html_parser_t *p, bruce_html_event_type_t t
         event.style_len = p->style_len;
         event.media = p->media_value;
         event.media_len = strlen(p->media_value);
+        event.hidden = p->hidden_attr;
     }
     html__emit(p, &event);
 }
@@ -316,6 +323,7 @@ html_parser_state_t html__handle_tag_end(bruce_html_parser_t *p) {
     p->style_value[0] = '\0';
     p->rel_value[0] = '\0';
     p->media_value[0] = '\0';
+    p->hidden_attr = false;
     p->self_closing = false;
     p->has_href = false;
     p->has_src = false;

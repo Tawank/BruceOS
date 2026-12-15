@@ -39,8 +39,13 @@
 #define CSS_IS_ROOT (1u << 12)
 /* Followed by one word: :nth-child(an+b) as a << 16 | b, each an int16_t. */
 #define CSS_HAS_NTH (1u << 13)
+/* Followed by one word: the hash :not() excludes, of the kind CSS_NOT_KIND() says. */
+#define CSS_HAS_NOT (1u << 14)
+#define CSS_NOT_SHIFT 15
+#define CSS_NOT_KIND(header) (((header) >> CSS_NOT_SHIFT) & 3u)
+enum { CSS_NOT_CLASS, CSS_NOT_ID, CSS_NOT_TAG };
 
-#define CSS_PROP_COUNT 6
+#define CSS_PROP_COUNT 8
 
 typedef struct {
     uint32_t key; /* First class, else id, else tag of the rightmost compound; 0 for none. */
@@ -50,8 +55,15 @@ typedef struct {
     uint16_t next; /* Next rule in the same bucket. */
     uint16_t words;
     uint8_t word_count;
-    uint8_t author;
+    uint8_t flags; /* CSS_RULE_* */
 } css_rule_t;
+
+#define CSS_RULE_AUTHOR (1u << 0)
+/* From an @media block that matches only on a wider screen: kept only when it
+ * shows the element, and never applied -- see browser_css_decl_t.wide_display. */
+#define CSS_RULE_WIDE (1u << 1)
+/* The viewport width a "wider screen" @media query is tried against. */
+#define CSS_WIDE_VIEWPORT 1920
 
 typedef struct {
     uint32_t hash;
@@ -74,10 +86,13 @@ typedef struct {
     bool root;
     bool nth; /* :nth-child(nth_a n + nth_b) */
     int16_t nth_a, nth_b;
+    bool negate; /* :not() of one class, id or tag */
+    uint8_t not_kind;
+    uint32_t not_hash;
     bool any; /* Something was parsed into it. */
 } css_compound_t;
 
-enum { CSS_CTX_RULES, CSS_CTX_DECLS };
+enum { CSS_CTX_RULES, CSS_CTX_DECLS, CSS_CTX_WIDE_RULES };
 
 struct browser_css {
     int viewport_width, viewport_height;
@@ -113,6 +128,7 @@ struct browser_css {
     css_pending_selector_t sels[CSS_SEL_MAX];
     size_t sel_count;
     bool rule_is_root;
+    bool rule_wide; /* The rule being read is inside a CSS_CTX_WIDE_RULES block. */
     browser_css_decl_t decl;
 };
 
@@ -434,6 +450,27 @@ static bool css__parse_font_size(const browser_css_t *css, const char *text, siz
     return true;
 }
 
+/* True for a clip that leaves nothing visible: rect() of 1px or less each
+ * side, or clip-path inset() of half or more -- the "visually hidden" pattern. */
+static uint8_t css__parse_clip(const char *text, size_t len) {
+    bool rect = css__starts_with(text, len, "rect(");
+    if (!rect && !css__starts_with(text, len, "inset(")) return 0;
+    size_t i = rect ? 5 : 6;
+    int numbers = 0;
+    while (i < len && text[i] != ')') {
+        if (isdigit((unsigned char)text[i]) || text[i] == '.') {
+            float value = strtof(text + i, NULL);
+            while (i < len && (isdigit((unsigned char)text[i]) || text[i] == '.')) i++;
+            bool percent = i < len && text[i] == '%';
+            if (rect ? value > 1.0f : !(percent && value >= 50.0f)) return 0;
+            numbers++;
+            continue;
+        }
+        i++;
+    }
+    return numbers > 0;
+}
+
 static uint8_t css__parse_display(const char *text, size_t len) {
     size_t word = 0;
     while (word < len && !css__is_space(text[word])) word++;
@@ -443,7 +480,7 @@ static uint8_t css__parse_display(const char *text, size_t len) {
     }
     if (css__equals(text, word, "block") || css__equals(text, word, "flex") || css__equals(text, word, "grid") ||
         css__equals(text, word, "list-item") || css__equals(text, word, "table") ||
-        css__equals(text, word, "flow-root") || css__equals(text, word, "table-row")) {
+        css__equals(text, word, "flow-root") || css__starts_with(text, word, "table-")) {
         return BROWSER_CSS_DISPLAY_BLOCK;
     }
     return 0;
@@ -596,6 +633,8 @@ static void css__declaration(browser_css_t *css, const char *text, size_t len, b
     } else if (css__equals(name, name_len, "text-align")) prop = BROWSER_CSS_PROP_ALIGN;
     else if (css__equals(name, name_len, "font-size")) prop = BROWSER_CSS_PROP_FONT_SIZE;
     else if (css__equals(name, name_len, "font-weight")) prop = BROWSER_CSS_PROP_WEIGHT;
+    else if (css__equals(name, name_len, "visibility")) prop = BROWSER_CSS_PROP_VISIBILITY;
+    else if (css__equals(name, name_len, "clip") || css__equals(name, name_len, "clip-path")) prop = BROWSER_CSS_PROP_CLIP;
     else return;
     /* Within one block an !important declaration beats a later normal one. */
     if (!important && (decl->important & prop) != 0) return;
@@ -628,6 +667,14 @@ static void css__declaration(browser_css_t *css, const char *text, size_t len, b
         break;
     case BROWSER_CSS_PROP_FONT_SIZE: ok = css__parse_font_size(css, v, vlen, decl); break;
     case BROWSER_CSS_PROP_WEIGHT: ok = css__parse_weight(v, vlen, &decl->bold); break;
+    case BROWSER_CSS_PROP_CLIP:
+        decl->clipped = css__parse_clip(v, vlen);
+        ok = true;
+        break;
+    case BROWSER_CSS_PROP_VISIBILITY:
+        ok = css__equals(v, vlen, "hidden") || css__equals(v, vlen, "collapse") || css__equals(v, vlen, "visible");
+        decl->hidden = !css__equals(v, vlen, "visible");
+        break;
     default: break;
     }
     if (!ok) return;
@@ -763,6 +810,18 @@ static bool css__nth_matches(int a, int b, int index) {
     return steps % a == 0 && steps / a >= 0;
 }
 
+/* True for a pseudo-class of user action -- :hover, :focus and the like --
+ * which never holds in Bruce, where page elements aren't hovered or focused. */
+static bool css__user_action(const char *text, size_t len) {
+    css__trim(&text, &len);
+    if (len < 2 || text[0] != ':') return false;
+    text++;
+    len--;
+    return css__equals(text, len, "hover") || css__equals(text, len, "focus") || css__equals(text, len, "active") ||
+           css__equals(text, len, "focus-within") || css__equals(text, len, "focus-visible") ||
+           css__equals(text, len, "visited");
+}
+
 /* Parses one simple selector at text[*i] into `compound`. */
 static bool css__parse_simple(const char *text, size_t len, size_t *i, css_compound_t *compound, css_specificity_t *spec) {
     char c = text[*i];
@@ -823,6 +882,44 @@ static bool css__parse_simple(const char *text, size_t len, size_t *i, css_compo
             *i = close + 1;
             return true;
         }
+        if (css__equals(name, name_len, "not") && *i < len && text[*i] == '(') {
+            size_t close = css__close_paren(text, len, *i + 1);
+            if (close >= len) return false;
+            if (css__user_action(text + *i + 1, close - *i - 1)) {
+                /* Nothing is hovered, focused or pressed here, so :not() of it always holds. */
+                compound->any = true;
+                spec->classes++;
+                *i = close + 1;
+                return true;
+            }
+            if (compound->negate) return false; /* Only one other :not() per compound. */
+            css_compound_t inner = {0};
+            css_specificity_t inner_spec = {0};
+            size_t j = *i + 1;
+            while (j < close && css__is_space(text[j])) j++;
+            if (j >= close || !css__parse_simple(text, close, &j, &inner, &inner_spec)) return false;
+            while (j < close && css__is_space(text[j])) j++;
+            if (j != close) return false; /* Only one simple selector inside. */
+            if (inner.class_count == 1 && inner.id == 0 && inner.tag == 0 && !inner.root && !inner.nth) {
+                compound->not_kind = CSS_NOT_CLASS;
+                compound->not_hash = inner.classes[0];
+            } else if (inner.id != 0 && inner.class_count == 0 && inner.tag == 0 && !inner.root && !inner.nth) {
+                compound->not_kind = CSS_NOT_ID;
+                compound->not_hash = inner.id;
+            } else if (inner.tag != 0 && inner.class_count == 0 && inner.id == 0 && !inner.root && !inner.nth) {
+                compound->not_kind = CSS_NOT_TAG;
+                compound->not_hash = inner.tag;
+            } else {
+                return false;
+            }
+            compound->negate = true;
+            compound->any = true;
+            spec->ids += inner_spec.ids;
+            spec->classes += inner_spec.classes;
+            spec->tags += inner_spec.tags;
+            *i = close + 1;
+            return true;
+        }
         bool is_where = css__equals(name, name_len, "where");
         if ((is_where || css__equals(name, name_len, "is")) && *i < len && text[*i] == '(') {
             size_t start = *i + 1;
@@ -842,7 +939,7 @@ static bool css__parse_simple(const char *text, size_t len, size_t *i, css_compo
             *i = close + 1;
             return true;
         }
-        return false; /* :hover, :not(), :last-child and the rest never match here. */
+        return false; /* :hover, :last-child and the rest never match here. */
     }
     if (css__ident_char(c) && c != '\\' && !isdigit((unsigned char)c)) {
         compound->tag = css__read_ident(text, len, i, true);
@@ -893,7 +990,7 @@ static void css__add_selector(browser_css_t *css, const char *text, size_t len) 
     size_t offset = css->sel_word_count;
     for (size_t k = n + 1; k > 0; --k) {
         const css_compound_t *compound = &compounds[k - 1];
-        size_t need = 4u + compound->class_count;
+        size_t need = 5u + compound->class_count;
         if (css->sel_word_count + need > CSS_SEL_WORDS_MAX) {
             css->sel_word_count = offset;
             return;
@@ -903,12 +1000,14 @@ static void css__add_selector(browser_css_t *css, const char *text, size_t len) 
         if (compound->id != 0) header |= CSS_HAS_ID;
         if (compound->root) header |= CSS_IS_ROOT;
         if (compound->nth) header |= CSS_HAS_NTH;
+        if (compound->negate) header |= CSS_HAS_NOT | (uint32_t)compound->not_kind << CSS_NOT_SHIFT;
         css->sel_words[css->sel_word_count++] = header;
         if (compound->tag != 0) css->sel_words[css->sel_word_count++] = compound->tag;
         if (compound->id != 0) css->sel_words[css->sel_word_count++] = compound->id;
         if (compound->nth) {
             css->sel_words[css->sel_word_count++] = (uint32_t)(uint16_t)compound->nth_a << 16 | (uint16_t)compound->nth_b;
         }
+        if (compound->negate) css->sel_words[css->sel_word_count++] = compound->not_hash;
         for (size_t c = 0; c < compound->class_count; ++c) {
             css->sel_words[css->sel_word_count++] = compound->classes[c];
         }
@@ -944,6 +1043,11 @@ static void css__parse_selectors(browser_css_t *css, const char *text, size_t le
 }
 
 static void css__commit_rule(browser_css_t *css) {
+    if (css->rule_wide) {
+        /* Only "shown on a wider screen" matters from it. */
+        if ((css->decl.set & BROWSER_CSS_PROP_DISPLAY) == 0 || css->decl.display == BROWSER_CSS_DISPLAY_NONE) return;
+        css->decl.set = BROWSER_CSS_PROP_DISPLAY;
+    }
     if (css->decl.set == 0 || css->sel_count == 0) return;
     if (css->decl_count >= CSS_MAX_DECLS) return;
     uint16_t decl_index = (uint16_t)css->decl_count;
@@ -976,7 +1080,7 @@ static void css__commit_rule(browser_css_t *css) {
             .next = css->buckets[bucket],
             .words = (uint16_t)words,
             .word_count = sel->count,
-            .author = !css->user_agent,
+            .flags = (uint8_t)((css->user_agent ? 0 : CSS_RULE_AUTHOR) | (css->rule_wide ? CSS_RULE_WIDE : 0)),
         };
         uint16_t index = (uint16_t)css->rule_count;
         if (!css__ext_append(
@@ -1143,6 +1247,22 @@ static uint8_t css__current_ctx(const browser_css_t *css) {
     return css->depth == 0 ? CSS_CTX_RULES : css->ctx[css->depth - 1];
 }
 
+static bool css__in_wide(const browser_css_t *css) {
+    for (size_t d = 0; d < css->depth; ++d) {
+        if (css->ctx[d] == CSS_CTX_WIDE_RULES) return true;
+    }
+    return false;
+}
+
+/* True when an @media prelude doesn't match this screen but would match a wide one. */
+static bool css__media_wide_only(browser_css_t *css, const char *text, size_t len) {
+    int width = css->viewport_width;
+    css->viewport_width = CSS_WIDE_VIEWPORT;
+    bool wide = browser_css__media_matches(css, text, len);
+    css->viewport_width = width;
+    return wide;
+}
+
 static void css__open_block(browser_css_t *css) {
     const char *text = css->buf;
     size_t len = css->buf_len;
@@ -1154,13 +1274,19 @@ static void css__open_block(browser_css_t *css) {
     if (len > 0 && text[0] == '@') {
         size_t name_len = 1;
         while (name_len < len && (isalnum((unsigned char)text[name_len]) || text[name_len] == '-')) name_len++;
-        bool keep = false;
-        if (css__equals(text, name_len, "@media")) keep = browser_css__media_matches(css, text + name_len, len - name_len);
-        else if (css__equals(text, name_len, "@layer")) keep = true;
-        if (keep) css->ctx[css->depth++] = CSS_CTX_RULES;
+        uint8_t ctx = CSS_CTX_DECLS; /* Not a block of rules: skipped. */
+        if (css__equals(text, name_len, "@media")) {
+            if (browser_css__media_matches(css, text + name_len, len - name_len)) ctx = CSS_CTX_RULES;
+            else if (css__media_wide_only(css, text + name_len, len - name_len)) ctx = CSS_CTX_WIDE_RULES;
+        } else if (css__equals(text, name_len, "@layer")) {
+            ctx = CSS_CTX_RULES;
+        }
+        if (ctx == CSS_CTX_RULES && css__in_wide(css)) ctx = CSS_CTX_WIDE_RULES;
+        if (ctx != CSS_CTX_DECLS) css->ctx[css->depth++] = ctx;
         else css->skip = 1;
         return;
     }
+    css->rule_wide = css__in_wide(css);
     css__parse_selectors(css, text, len);
     if (css->sel_count == 0) {
         css->skip = 1;
@@ -1172,7 +1298,7 @@ static void css__open_block(browser_css_t *css) {
 
 static void css__end_declaration(browser_css_t *css) {
     if (css->buf_len > 0 && !css->overflow) {
-        css__declaration(css, css->buf, css->buf_len, &css->decl, css->rule_is_root);
+        css__declaration(css, css->buf, css->buf_len, &css->decl, css->rule_is_root && !css->rule_wide);
     }
 }
 
@@ -1271,10 +1397,14 @@ void browser_css__begin_sheet(browser_css_t *css) {
 
 void browser_css__end_sheet(browser_css_t *css) { browser_css__begin_sheet(css); }
 
+size_t browser_css__kept(const browser_css_t *css) {
+    return css != NULL ? css->rule_count + css->var_count : 0;
+}
+
 /* ---- Cascade --------------------------------------------------------------------- */
 
 static size_t css__compound_words(uint32_t header) {
-    return 1u + ((header & CSS_HAS_TAG) != 0) + ((header & CSS_HAS_ID) != 0) + ((header & CSS_HAS_NTH) != 0) +
+    return 1u + ((header & CSS_HAS_TAG) != 0) + ((header & CSS_HAS_ID) != 0) + ((header & CSS_HAS_NTH) != 0) + ((header & CSS_HAS_NOT) != 0) +
            (header & 0xFFu);
 }
 
@@ -1287,6 +1417,22 @@ static bool css__compound_matches(const uint32_t *words, const browser_css_eleme
     if ((header & CSS_HAS_NTH) != 0) {
         uint32_t nth = words[k++];
         if (!css__nth_matches((int16_t)(nth >> 16), (int16_t)(nth & 0xFFFFu), element->index)) return false;
+    }
+    if ((header & CSS_HAS_NOT) != 0) {
+        uint32_t not_hash = words[k++];
+        switch (CSS_NOT_KIND(header)) {
+        case CSS_NOT_ID:
+            if (element->id == not_hash) return false;
+            break;
+        case CSS_NOT_TAG:
+            if (element->tag == not_hash) return false;
+            break;
+        default:
+            for (uint8_t e = 0; e < element->class_count; ++e) {
+                if (pool[element->class_offset + e] == not_hash) return false;
+            }
+            break;
+        }
     }
     for (uint32_t c = 0; c < (header & 0xFFu); ++c) {
         uint32_t want = words[k++];
@@ -1345,6 +1491,8 @@ static void css__apply(browser_css_decl_t *out, uint64_t best[CSS_PROP_COUNT], c
             out->font_size_unit = decl->font_size_unit;
             break;
         case BROWSER_CSS_PROP_WEIGHT: out->bold = decl->bold; break;
+        case BROWSER_CSS_PROP_VISIBILITY: out->hidden = decl->hidden; break;
+        case BROWSER_CSS_PROP_CLIP: out->clipped = decl->clipped; break;
         default: break;
         }
     }
@@ -1357,7 +1505,12 @@ static void css__apply_bucket(
     for (uint16_t index = css->buckets[key % CSS_BUCKETS]; index != CSS_NONE; index = css->rules[index].next) {
         const css_rule_t *rule = &css->rules[index];
         if (rule->key != key || !css__rule_matches(css, rule, elements, count, pool)) continue;
-        uint64_t prio = (rule->author ? CSS_PRIO_AUTHOR : 0) | (uint64_t)rule->specificity << 32 | rule->order;
+        if ((rule->flags & CSS_RULE_WIDE) != 0) {
+            out->wide_display = 1;
+            continue;
+        }
+        uint64_t prio =
+            ((rule->flags & CSS_RULE_AUTHOR) != 0 ? CSS_PRIO_AUTHOR : 0) | (uint64_t)rule->specificity << 32 | rule->order;
         css__apply(out, best, &css->decls[rule->decl], prio);
     }
 }

@@ -140,6 +140,11 @@ static void browser_app__finish_load(
     }
 
     if (state->load_push_history) browser_history__push(state->history, state->load_url);
+    /* Opened from the top bar: stay there, on a part that can still be used. */
+    if ((state->view.chrome_focus == BROWSER_CHROME_BACK && !browser_history__can_go_back(state->history)) ||
+        (state->view.chrome_focus == BROWSER_CHROME_FORWARD && !browser_history__can_go_forward(state->history))) {
+        state->view.chrome_focus = BROWSER_CHROME_URL;
+    }
     state->view.scroll_y = 0;
     state->view.selected_link = -1;
     state->view.selected_image = -1;
@@ -309,8 +314,8 @@ static void browser_app__select_row(browser_app_state_t *state, const browser_re
  * only applies while it's still on screen; if some other control (page
  * scroll, a landmark jump, [ / ]) moved the view since, this press instead
  * re-enters from the leading viewport edge, same as the very first move. */
-static void browser_app__move_line(browser_app_state_t *state, int direction) {
-    if (state->doc->item_count == 0) return;
+static bool browser_app__move_line(browser_app_state_t *state, int direction) {
+    if (state->doc->item_count == 0) return false;
     int view_top = state->view.scroll_y;
     int view_bottom = view_top + browser_render__view_height();
 
@@ -327,7 +332,7 @@ static void browser_app__move_line(browser_app_state_t *state, int direction) {
                 int next_pos = i + direction;
                 if (next_pos >= 0 && next_pos < current.link_count) {
                     state->view.selected_link = current.link_indices[next_pos];
-                    return; /* Still the same row -- nothing to rescroll. */
+                    return true; /* Still the same row -- nothing to rescroll. */
                 }
                 break;
             }
@@ -336,9 +341,70 @@ static void browser_app__move_line(browser_app_state_t *state, int direction) {
 
     int anchor = row_visible ? state->view.row_y : (direction > 0 ? view_top - 1 : view_bottom);
     browser_render_row_t next;
-    if (browser_render__find_row(state->doc, anchor, direction, state->view.font_scale, state->image_cache, &next)) {
-        browser_app__select_row(state, &next, direction > 0 ? 0 : next.link_count - 1);
+    if (!browser_render__find_row(state->doc, anchor, direction, state->view.font_scale, state->image_cache, &next)) {
+        return false;
     }
+    browser_app__select_row(state, &next, direction > 0 ? 0 : next.link_count - 1);
+    return true;
+}
+
+static bool browser_app__chrome_usable(const browser_app_state_t *state, int focus) {
+    switch (focus) {
+    case BROWSER_CHROME_BACK: return browser_history__can_go_back(state->history);
+    case BROWSER_CHROME_FORWARD: return browser_history__can_go_forward(state->history);
+    default: return focus == BROWSER_CHROME_URL;
+    }
+}
+
+/* Moves along the top bar: up goes from the page to the URL, then to > and <
+ * (skipping one with nowhere to go); down goes back and on to the page. */
+static void browser_app__move_chrome(browser_app_state_t *state, int direction) {
+    int focus = state->view.chrome_focus;
+    if (direction < 0) {
+        for (int next = focus == BROWSER_CHROME_NONE ? BROWSER_CHROME_URL : focus - 1; next >= BROWSER_CHROME_BACK;
+             --next) {
+            if (!browser_app__chrome_usable(state, next)) continue;
+            state->view.chrome_focus = next;
+            return;
+        }
+        return; /* Already at the end. */
+    }
+    for (int next = focus + 1; next <= BROWSER_CHROME_URL; ++next) {
+        if (!browser_app__chrome_usable(state, next)) continue;
+        state->view.chrome_focus = next;
+        return;
+    }
+    /* Off the bar: back to the page, on its first row in view. */
+    state->view.chrome_focus = BROWSER_CHROME_NONE;
+    state->view.row_y = -1;
+    (void)browser_app__move_line(state, 1);
+}
+
+/* Up on the page: the row above, or at the top of the page, the top bar. */
+static void browser_app__move_up(browser_app_state_t *state) {
+    bool fresh = state->view.row_y < 0 && state->view.selected_link < 0 && state->view.selected_image < 0;
+    if (state->view.scroll_y == 0 && fresh) {
+        /* Nothing chosen yet at the top of the page: Up goes straight to the bar. */
+    } else if (browser_app__move_line(state, -1) || state->view.scroll_y > 0) {
+        return;
+    }
+    state->view.selected_link = -1;
+    state->view.selected_image = -1;
+    state->view.row_y = -1;
+    browser_app__move_chrome(state, -1);
+}
+
+static void browser_app__edit_url(browser_app_state_t *state);
+
+/* Select on the top bar: back, forward, or a new URL. */
+static void browser_app__press_chrome(browser_app_state_t *state) {
+    const char *url = NULL;
+    switch (state->view.chrome_focus) {
+    case BROWSER_CHROME_BACK: url = browser_history__back(state->history); break;
+    case BROWSER_CHROME_FORWARD: url = browser_history__forward(state->history); break;
+    default: browser_app__edit_url(state); return;
+    }
+    if (url != NULL) browser_app__navigate(state, url, false);
 }
 
 static void browser_app__page_scroll(browser_app_state_t *state, int direction) {
@@ -396,6 +462,7 @@ static void browser_app__edit_url(browser_app_state_t *state) {
 
 static void browser_app__show_keybindings(void) {
     static const char bindings[] = "Up/Down  Select or scroll\n"
+                                   "Up at top  URL, back, forward\n"
                                    "Left/b  Page up\n"
                                    "Right/Space  Page down\n"
                                    "Enter  Open link/load image\n"
@@ -551,6 +618,7 @@ static void browser_app__open_selected(browser_app_state_t *state) {
 }
 
 static void browser_app__tap(browser_app_state_t *state, int x, int y) {
+    state->view.chrome_focus = BROWSER_CHROME_NONE;
     if (y < browser_render__chrome_height()) {
         int button = browser_render__chrome_hit(x);
         const char *url = button < 0   ? browser_history__back(state->history)
@@ -590,6 +658,7 @@ static bool browser_app__handle_touch(browser_app_state_t *state, const bruce_in
     if (moved == 0 || (!swipe && moved < char_height && moved > -char_height)) return false;
     state->view.scroll_y = scroll_y;
     state->view.selected_link = -1;
+    state->view.chrome_focus = BROWSER_CHROME_NONE;
     state->view.selected_image = -1;
     state->view.row_y = -1;
     return true;
@@ -603,6 +672,21 @@ static bool browser_app__handle_event(browser_app_state_t *state, const bruce_in
                     (event->code == BRUCE_INPUT_CODE_BACK && semantic);
         if (stop) browser_app__stop_load(state);
         return true;
+    }
+
+    if (state->view.chrome_focus != BROWSER_CHROME_NONE) {
+        /* Back or forward may have run out since. */
+        if (!browser_app__chrome_usable(state, state->view.chrome_focus)) state->view.chrome_focus = BROWSER_CHROME_URL;
+        switch (event->code) {
+        case BRUCE_INPUT_CODE_UP:
+        case BRUCE_INPUT_CODE_PREV:
+        case BRUCE_INPUT_CODE_LEFT: browser_app__move_chrome(state, -1); return true;
+        case BRUCE_INPUT_CODE_DOWN:
+        case BRUCE_INPUT_CODE_NEXT:
+        case BRUCE_INPUT_CODE_RIGHT: browser_app__move_chrome(state, 1); return true;
+        case BRUCE_INPUT_CODE_SELECT: browser_app__press_chrome(state); return true;
+        default: state->view.chrome_focus = BROWSER_CHROME_NONE; break; /* Any other key acts on the page. */
+        }
     }
 
     switch (event->code) {
@@ -622,9 +706,9 @@ static bool browser_app__handle_event(browser_app_state_t *state, const bruce_in
         }
         case BRUCE_INPUT_CODE_SELECT: browser_app__open_selected(state); break;
         case BRUCE_INPUT_CODE_UP:
-        case BRUCE_INPUT_CODE_PREV: browser_app__move_line(state, -1); break;
+        case BRUCE_INPUT_CODE_PREV: browser_app__move_up(state); break;
         case BRUCE_INPUT_CODE_DOWN:
-        case BRUCE_INPUT_CODE_NEXT: browser_app__move_line(state, 1); break;
+        case BRUCE_INPUT_CODE_NEXT: (void)browser_app__move_line(state, 1); break;
         case BRUCE_INPUT_CODE_RIGHT: browser_app__page_scroll(state, 1); break;
         case ' ': browser_app__page_scroll(state, 1); break;
         case BRUCE_INPUT_CODE_LEFT: browser_app__page_scroll(state, -1); break;
