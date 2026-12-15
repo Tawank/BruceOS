@@ -55,6 +55,10 @@ typedef struct {
  * picked last time, sweeping the common frequencies it tunes when `sweep`. */
 bruce_result_t rf_model__open(rf_model_t *model, const char *name, bool sweep);
 void rf_model__close(rf_model_t *model);
+/* Lets the module go meanwhile, e.g. for another app to send, keeping what
+ * was captured. */
+void rf_model__pause(rf_model_t *model);
+bruce_result_t rf_model__resume(rf_model_t *model);
 
 rf_model_news_t rf_model__poll(rf_model_t *model);
 

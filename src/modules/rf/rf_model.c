@@ -84,6 +84,10 @@ void rf_model__close(rf_model_t *model) {
     model->unsaved = false;
 }
 
+void rf_model__pause(rf_model_t *model) { (void)rf__listen_stop(model->module); }
+
+bruce_result_t rf_model__resume(rf_model_t *model) { return rf_model__apply(model, model->khz[model->listening]); }
+
 uint32_t rf_model__khz(const rf_model_t *model) { return model->khz[model->listening]; }
 
 bruce_result_t rf_model__listen(rf_model_t *model, size_t row) {

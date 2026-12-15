@@ -133,6 +133,18 @@ typedef struct {
 } bruce_rf_listen_t;
 
 /**
+ * @brief One frame of a remote's code, as on/off times for rf__transmit().
+ *
+ * For the codes Bruce decodes with RCSwitch: `rcswitch` names the protocol,
+ * or when 0 `protocol` does as a .sub file writes it ("Princeton",
+ * "Holtek_HT12", "RcSwitch_5"); `bits` and `code` are the key, `pulse_us`
+ * its TE (0: the protocol's own). Send it a few times, as a remote does.
+ * Returns how many times it wrote, 0 when the protocol isn't one of those
+ * or the frame doesn't fit `max`.
+ */
+size_t rf__encode(const bruce_rf_code_t *code, int32_t *out_pulses, size_t max);
+
+/**
  * @brief Starts listening on module `index`, or changes what the caller listens to.
  *
  * BRUCE_ERR_BUSY while another process holds the module with rf__open() or

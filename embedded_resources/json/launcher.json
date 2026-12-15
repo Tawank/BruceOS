@@ -29,7 +29,10 @@
     "Radio status": "nrf24 status",
     "Information": "nrf24 info"
   },
-  "RF@antenna": "rf scan",
+  "RF@antenna": {
+    "Scan@antenna": "rf scan",
+    "Remotes@radio-handheld": "rf_remote"
+  },
   "Files@folder-open": "filemanager",
   "Browser@web": "browser",
   "Terminal@console": "terminal",

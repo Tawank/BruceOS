@@ -22,6 +22,25 @@ static void rf_decode__rcswitch_name(int protocol, char *out, size_t size) {
     else snprintf(out, size, "RcSwitch_%d", protocol);
 }
 
+/* The other way: 0 when `name` isn't one of them. */
+static int rf_decode__rcswitch_number(const char *name) {
+    if (strcmp(name, "Princeton") == 0) return 1;
+    if (strcmp(name, "Holtek_HT12") == 0) return 6;
+    if (strncmp(name, "RcSwitch_", 9) == 0) return atoi(name + 9);
+    return 0;
+}
+
+size_t rf__encode(const bruce_rf_code_t *code, int32_t *out_pulses, size_t max) {
+    if (code == NULL || out_pulses == NULL) return 0;
+    rf_rcswitch_code_t rcswitch = {
+        .protocol = code->rcswitch != 0 ? code->rcswitch : rf_decode__rcswitch_number(code->protocol),
+        .pulse_us = code->pulse_us,
+        .bits = code->bits,
+        .value = code->code,
+    };
+    return rf_rcswitch__encode(&rcswitch, out_pulses, max);
+}
+
 static bool rf_decode__rcswitch(const bruce_rf_burst_t *burst, bruce_rf_code_t *out) {
     rf_rcswitch_code_t code = {0};
     if (!rf_rcswitch__decode(burst->pulses, burst->count, RF_DECODE_SLACK_US, &code)) return false;

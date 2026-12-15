@@ -132,3 +132,27 @@ bool rf_rcswitch__decode(const int32_t *pulses, size_t count, uint32_t slack_us,
     }
     return best_votes >= 2 || (best_votes == 1 && decoded == 1);
 }
+
+/* transmit(): high then low, swapped when inverted. */
+static void rf_rcswitch__pair(const rf_rcswitch_protocol_t *protocol, uint32_t pulse_us, const uint8_t pair[2],
+                              int32_t *out) {
+    int32_t first = (int32_t)(pulse_us * pair[0]), second = (int32_t)(pulse_us * pair[1]);
+    out[0] = protocol->inverted ? -first : first;
+    out[1] = protocol->inverted ? second : -second;
+}
+
+size_t rf_rcswitch__encode(const rf_rcswitch_code_t *code, int32_t *out, size_t max) {
+    if (code->protocol < 1 || code->protocol > (int)RF_RCSWITCH_PROTOCOL_COUNT || code->bits == 0 || code->bits > 64) {
+        return 0;
+    }
+    size_t count = 2u * code->bits + 2u;
+    if (count > max) return 0;
+    const rf_rcswitch_protocol_t *protocol = &RF_RCSWITCH_PROTOCOLS[code->protocol - 1];
+    uint32_t pulse_us = code->pulse_us != 0 ? code->pulse_us : protocol->pulse_us;
+    for (uint8_t i = 0; i < code->bits; ++i) {
+        bool one = (code->value >> (code->bits - 1 - i)) & 1u;
+        rf_rcswitch__pair(protocol, pulse_us, one ? protocol->one : protocol->zero, out + 2u * i);
+    }
+    rf_rcswitch__pair(protocol, pulse_us, protocol->sync, out + count - 2);
+    return count;
+}

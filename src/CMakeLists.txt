@@ -367,6 +367,8 @@ idf_component_register(SRCS
                     "modules/rf/rf_model.c"
                     "modules/rf/rf_sub.c"
                     "modules/rf/rf_views.c"
+                    "modules/rf_remote/rf_remote_app.c"
+                    "modules/rf_remote/rf_remote_file.c"
                     "modules/gps/gps_app.c"
                     "modules/serialmon/serialmon_app.c"
                     "modules/bparted/bparted_app.c"
@@ -776,6 +778,13 @@ target_include_directories(bruce_sdk_builtin_rf_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/rf")
 bruce_use_lvgl(bruce_sdk_builtin_rf_check)
+
+add_library(bruce_sdk_builtin_rf_remote_check OBJECT
+            "modules/rf_remote/rf_remote_app.c"
+            "modules/rf_remote/rf_remote_file.c")
+target_include_directories(bruce_sdk_builtin_rf_remote_check PRIVATE
+                           "${CMAKE_CURRENT_LIST_DIR}"
+                           "${CMAKE_CURRENT_LIST_DIR}/modules/rf_remote")
 
 add_library(bruce_sdk_builtin_gps_check OBJECT "modules/gps/gps_app.c")
 target_include_directories(bruce_sdk_builtin_gps_check PRIVATE

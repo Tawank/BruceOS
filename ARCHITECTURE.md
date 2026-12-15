@@ -1832,8 +1832,17 @@ Signal (the picked capture's pulses), and the captures list. Tall screens get
 two tabs, Spectrum and Signal; short ones get three, with Captures on its own.
 In the background, the app notifies new captures. It saves a capture to
 `/BruceRF` as a `.sub` file (`rf_sub.c`): protocol, bits, key and TE when
-RCSwitch decoded it, else `RAW_Data`. The SX1262 has no OOK demodulator or
+RCSwitch decoded it, else `RAW_Data`, then hands the file to `rf_remote`. The SX1262 has no OOK demodulator or
 direct receive mode, so the bursts come from its signal-strength readings.
+
+The built-in `rf_remote` app (`src/modules/rf_remote/`) shows a `.sub` file's
+signals as a remote's buttons, in a list or a grid, with Options last. A
+remote is a `.sub` file holding several signals, each from its own `Name:`
+line, with an optional `Icon:`; a plain Flipper or Bruce `.sub` file is a
+remote with one button. Locked, a button sends its signal; unlocked (or a long
+press), it can be renamed, given an icon, moved or deleted. Keys sent are
+encoded again with `rf__encode()` (RCSwitch's protocols); raw ones are sent as
+they are. The scanner's Save opens it to add the signal to a remote.
 
 ## Public SDK and migration rules
 

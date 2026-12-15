@@ -250,6 +250,13 @@
       "extensions": [".sftp"],
       "mimetypes": ["application/x-bruce-sftp"],
       "icon": "server"
+    },
+    {
+      "description": "Sub-GHz signals",
+      "program": "rf_remote",
+      "extensions": [".sub"],
+      "mimetypes": ["application/x-flipper-subghz"],
+      "icon": "radio-handheld"
     }
   ]
 }

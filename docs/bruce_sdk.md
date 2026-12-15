@@ -18801,6 +18801,36 @@ typedef struct {
 
 ---
 
+## rf__encode()
+
+```c
+size_t rf__encode(const bruce_rf_code_t *code, int32_t *out_pulses, size_t max);
+```
+
+One frame of a remote's code, as on/off times for rf__transmit().
+
+For the codes Bruce decodes with RCSwitch: `rcswitch` names the protocol,
+or when 0 `protocol` does as a .sub file writes it ("Princeton",
+"Holtek_HT12", "RcSwitch_5"); `bits` and `code` are the key, `pulse_us`
+its TE (0: the protocol's own). Send it a few times, as a remote does.
+Returns how many times it wrote, 0 when the protocol isn't one of those
+or the frame doesn't fit `max`.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `code` | `const bruce_rf_code_t *` |  |
+| `out_pulses` | `int32_t *` |  |
+| `max` | `size_t` |  |
+
+### Returns
+
+`size_t`
+
+
+---
+
 ## rf__listen()
 
 ```c

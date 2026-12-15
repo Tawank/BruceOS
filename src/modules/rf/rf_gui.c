@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "core_sdk/app_config.h"
+#include "core_sdk/app_runner.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/display.h"
 #include "core_sdk/input.h"
@@ -39,6 +40,28 @@ static void rf_gui__message(bruce_dialog_kind_t type, const char *text) {
     rf_gui__repaint();
 }
 
+/* rf_remote puts the saved signal into a remote, or leaves it in its own
+ * file. Listening stops meanwhile, so its buttons can send. */
+static void rf_gui__to_remote(rf_gui_t *gui, const char *path) {
+    static const bruce_environment_variable_t gui_env[] = {{.name = "GUI", .value = "1"}};
+    char arg[80];
+    snprintf(arg, sizeof(arg), "import \"%s\"", path);
+    rf_model__pause(&gui->model);
+    int process = app_runner__run_with_environment("rf_remote", arg, BRUCE_LAUNCH_FOREGROUND, gui_env, 1);
+    if (process > 0) {
+        (void)process__wait((bruce_process_id_t)process, UINT32_MAX);
+        (void)display__await_redraw();
+    }
+    if (rf_model__resume(&gui->model) != BRUCE_OK) rf_gui__message(BRUCE_DIALOG_ERROR, "Could not listen again");
+    (void)input__flush();
+    rf_gui__repaint();
+    if (process <= 0) {
+        char text[96];
+        snprintf(text, sizeof(text), "Saved %s", path);
+        rf_gui__message(BRUCE_DIALOG_SUCCESS, text);
+    }
+}
+
 static void rf_gui__save(rf_gui_t *gui) {
     const rf_capture_t *capture = rf_model__selected(&gui->model);
     if (capture == NULL) {
@@ -47,9 +70,12 @@ static void rf_gui__save(rf_gui_t *gui) {
     }
     char path[64], text[96];
     bruce_result_t result = rf_sub__save(&capture->burst, path, sizeof(path));
-    if (result == BRUCE_OK) snprintf(text, sizeof(text), "Saved %s", path);
-    else snprintf(text, sizeof(text), "Saving failed: %s", result__to_string(result));
-    rf_gui__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, text);
+    if (result == BRUCE_OK) {
+        rf_gui__to_remote(gui, path);
+        return;
+    }
+    snprintf(text, sizeof(text), "Saving failed: %s", result__to_string(result));
+    rf_gui__message(BRUCE_DIALOG_ERROR, text);
 }
 
 #define RF_GUI_REPLAY_REPEAT 3 /* A captured burst may hold one press's frames, or only a few. */
