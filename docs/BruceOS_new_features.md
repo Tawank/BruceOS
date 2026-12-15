@@ -291,6 +291,8 @@ BruceOS can make HTTPS requests even on devices without PSRAM.
 
 Core also includes an HTML parser. The Browser app uses it to parse and render HTML pages, including on devices without PSRAM.
 
+The Browser also applies the page's CSS: linked stylesheets, `<style>` blocks and `style=""` attributes, with `@media`, `var()` and modern colors such as `oklch()`. It uses what a small screen can show: hidden elements, text and background colors, alignment, text size and bold. Rules are kept only while the page loads. Tables keep their columns, with smaller text when needed to fit the screen; a table too wide even then is shown as one card per row.
+
 Did I say that every function I mentioned in BruceOS is available on devices without PSRAM? (If you create a swap partition)
 
 <img src="assets/html_parser_https.jpg" alt="HTTPS and HTML parsing" width="600">

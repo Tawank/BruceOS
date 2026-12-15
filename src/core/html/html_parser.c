@@ -27,6 +27,38 @@ static bool html__is_space(char c) { return c == ' ' || c == '\t' || c == '\n' |
 
 static void html__feed_byte(bruce_html_parser_t *p, unsigned char c);
 
+static void html__emit_style_text(bruce_html_parser_t *p, size_t len) {
+    if (len == 0) return;
+    bruce_html_event_t event = {0};
+    event.type = BRUCE_HTML_EVENT_STYLE_TEXT;
+    event.text = p->text_buffer;
+    event.text_len = len;
+    html__emit(p, &event);
+    memmove(p->text_buffer, p->text_buffer + len, p->text_len - len);
+    p->text_len -= len;
+}
+
+/* Adds one byte of <style> content. A possible "</style" being matched stays
+ * in the buffer, so it can be dropped once the end tag is complete. */
+static void html__style_char(bruce_html_parser_t *p, char c) {
+    if (p->text_len >= sizeof(p->text_buffer)) html__emit_style_text(p, p->text_len - p->rawtext_match_pos);
+    p->text_buffer[p->text_len++] = c;
+}
+
+/* The end tag of a <script>/<style> was consumed by the raw-text matcher. */
+static void html__end_rawtext(bruce_html_parser_t *p) {
+    if (p->rawtext_report) {
+        html__emit_style_text(p, p->text_len);
+        p->rawtext_report = false;
+    }
+    if (!p->report_elements) return;
+    bruce_html_event_t event = {0};
+    event.type = BRUCE_HTML_EVENT_ELEMENT_END;
+    event.text = p->rawtext_end_tag;
+    event.text_len = p->rawtext_end_tag_len;
+    html__emit(p, &event);
+}
+
 void html__emit(bruce_html_parser_t *p, const bruce_html_event_t *event) { p->callback(event, p->context); }
 
 void html__flush_text(bruce_html_parser_t *p) {
@@ -97,6 +129,7 @@ static void html__feed_byte(bruce_html_parser_t *p, unsigned char c) {
             p->state = HTML_PS_MARKUP_DECL_SKIP;
         } else if (isalpha(c)) {
             p->tag_is_closing = false;
+            p->self_closing = false;
             p->tag_name_len = 0;
             p->tag_name[p->tag_name_len++] = (char)tolower(c);
             p->state = HTML_PS_TAG_NAME;
@@ -130,9 +163,12 @@ static void html__feed_byte(bruce_html_parser_t *p, unsigned char c) {
     case HTML_PS_BEFORE_ATTR_NAME:
         if (c == '>') {
             p->state = html__handle_tag_end(p);
-        } else if (c == '/' || html__is_space((char)c)) {
+        } else if (c == '/') {
+            p->self_closing = true;
+        } else if (html__is_space((char)c)) {
             /* skip */
         } else if (isalpha(c)) {
+            p->self_closing = false;
             p->attr_name_len = 0;
             p->attr_name[p->attr_name_len++] = (char)tolower(c);
             p->state = HTML_PS_ATTR_NAME;
@@ -149,6 +185,7 @@ static void html__feed_byte(bruce_html_parser_t *p, unsigned char c) {
             p->state = html__handle_tag_end(p);
         } else if (c == '/') {
             p->attr_name_len = 0;
+            p->self_closing = true;
             p->state = HTML_PS_BEFORE_ATTR_NAME;
         } else if (p->attr_name_len < sizeof(p->attr_name)) {
             p->attr_name[p->attr_name_len++] = (char)tolower(c);
@@ -253,8 +290,12 @@ static void html__feed_byte(bruce_html_parser_t *p, unsigned char c) {
             if (c == '>') {
                 p->state = HTML_PS_TEXT;
                 p->rawtext_closing = false;
+                html__end_rawtext(p);
             }
-        } else if (p->rawtext_match_pos == 0 && c == '<') {
+            break;
+        }
+        if (p->rawtext_report) html__style_char(p, (char)c);
+        if (p->rawtext_match_pos == 0 && c == '<') {
             p->rawtext_match_pos = 1;
         } else if (p->rawtext_match_pos == 1 && c == '/') {
             p->rawtext_match_pos = 2;
@@ -262,7 +303,11 @@ static void html__feed_byte(bruce_html_parser_t *p, unsigned char c) {
                    (size_t)(p->rawtext_match_pos - 2) < p->rawtext_end_tag_len &&
                    lc == p->rawtext_end_tag[p->rawtext_match_pos - 2]) {
             p->rawtext_match_pos++;
-            if ((size_t)(p->rawtext_match_pos - 2) == p->rawtext_end_tag_len) p->rawtext_closing = true;
+            if ((size_t)(p->rawtext_match_pos - 2) == p->rawtext_end_tag_len) {
+                p->rawtext_closing = true;
+                /* The end tag itself is not style text. */
+                if (p->rawtext_report) p->text_len -= p->rawtext_match_pos;
+            }
         } else {
             p->rawtext_match_pos = (c == '<') ? 1u : 0u;
         }
@@ -328,7 +373,29 @@ bruce_result_t html__parser_feed(bruce_html_parser_t *parser, const void *data, 
     if (data == NULL || len == 0) return BRUCE_OK;
     const unsigned char *bytes = data;
     for (size_t i = 0; i < len; ++i) html__feed_byte(parser, bytes[i]);
+    parser->paused = false;
     return BRUCE_OK;
+}
+
+bruce_result_t
+html__parser_feed_partial(bruce_html_parser_t *parser, const void *data, size_t len, size_t *out_used) {
+    if (parser == NULL || out_used == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    *out_used = 0;
+    if (data == NULL || len == 0) return BRUCE_OK;
+    const unsigned char *bytes = data;
+    size_t i = 0;
+    while (i < len && !parser->paused) html__feed_byte(parser, bytes[i++]);
+    parser->paused = false;
+    *out_used = i;
+    return BRUCE_OK;
+}
+
+void html__parser_pause(bruce_html_parser_t *parser) {
+    if (parser != NULL) parser->paused = true;
+}
+
+void html__parser_report_elements(bruce_html_parser_t *parser, bool enable) {
+    if (parser != NULL) parser->report_elements = enable;
 }
 
 bruce_result_t html__parser_finish(bruce_html_parser_t *parser) {
@@ -340,6 +407,11 @@ bruce_result_t html__parser_finish(bruce_html_parser_t *parser) {
         for (size_t i = 0; i < parser->entity_len; ++i) html__entity_output(parser, parser->entity_buffer[i]);
         parser->entity_len = 0;
         parser->state = parser->entity_return_state;
+    }
+    if (parser->rawtext_report) {
+        /* Ended inside <style>: what's buffered is style text, not page text. */
+        html__emit_style_text(parser, parser->text_len);
+        parser->rawtext_report = false;
     }
     html__flush_text(parser);
     return BRUCE_OK;

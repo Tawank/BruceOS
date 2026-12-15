@@ -1,4 +1,5 @@
 #include <string.h>
+#include <strings.h>
 
 #include "html_internal.h"
 
@@ -8,6 +9,26 @@
  * hands off here via html__handle_tag_end() once it has a full tag name and
  * attribute set. See html_parser.c for the tokenizer itself.
  */
+
+static bool html__attr_is(const bruce_html_parser_t *p, const char *name) {
+    size_t len = strlen(name);
+    return p->attr_name_len == len && memcmp(p->attr_name, name, len) == 0;
+}
+
+static void html__copy_attr(const bruce_html_parser_t *p, char *dest, size_t capacity, size_t *out_len) {
+    size_t len = p->attr_value_len < capacity - 1u ? p->attr_value_len : capacity - 1u;
+    memcpy(dest, p->attr_value, len);
+    dest[len] = '\0';
+    if (out_len != NULL) *out_len = len;
+}
+
+/* The attributes only element events report: class, style, and a <link>'s rel and media. */
+static void html__finalize_element_attr(bruce_html_parser_t *p) {
+    if (html__attr_is(p, "class")) html__copy_attr(p, p->class_value, sizeof(p->class_value), &p->class_len);
+    else if (html__attr_is(p, "style")) html__copy_attr(p, p->style_value, sizeof(p->style_value), &p->style_len);
+    else if (html__attr_is(p, "rel")) html__copy_attr(p, p->rel_value, sizeof(p->rel_value), NULL);
+    else if (html__attr_is(p, "media")) html__copy_attr(p, p->media_value, sizeof(p->media_value), NULL);
+}
 
 void html__finalize_attr(bruce_html_parser_t *p) {
     char *dest = NULL;
@@ -35,6 +56,8 @@ void html__finalize_attr(bruce_html_parser_t *p) {
         dest[p->attr_value_len] = '\0';
         *dest_len = p->attr_value_len;
         *dest_has = true;
+    } else if (p->report_elements) {
+        html__finalize_element_attr(p);
     }
     p->attr_name_len = 0;
     p->attr_value_len = 0;
@@ -113,10 +136,78 @@ static const char *html__rawtext_name_for(html_tag_id_t tag, size_t *out_len) {
     return NULL;
 }
 
+/* Elements that never have content or an end tag. */
+static bool html__is_void(const bruce_html_parser_t *p) {
+    static const char *const VOID_TAGS[] = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+    };
+    for (size_t i = 0; i < sizeof(VOID_TAGS) / sizeof(VOID_TAGS[0]); ++i) {
+        size_t len = strlen(VOID_TAGS[i]);
+        if (p->tag_name_len == len && memcmp(p->tag_name, VOID_TAGS[i], len) == 0) return true;
+    }
+    return false;
+}
+
+/* True when space-separated `list` holds `word`, ignoring case. */
+static bool html__has_word(const char *list, const char *word) {
+    size_t word_len = strlen(word);
+    const char *s = list;
+    while (*s != '\0') {
+        while (*s == ' ' || *s == '\t' || *s == '\n') s++;
+        const char *start = s;
+        while (*s != '\0' && *s != ' ' && *s != '\t' && *s != '\n') s++;
+        if ((size_t)(s - start) == word_len && strncasecmp(start, word, word_len) == 0) return true;
+    }
+    return false;
+}
+
+static void html__emit_element(bruce_html_parser_t *p, bruce_html_event_type_t type, bool is_void) {
+    html__flush_text(p);
+    bruce_html_event_t event = {0};
+    event.type = type;
+    event.text = p->tag_name;
+    event.text_len = p->tag_name_len;
+    if (type == BRUCE_HTML_EVENT_ELEMENT_START) {
+        event.value = is_void;
+        if (p->has_id) {
+            event.alt = p->id_value;
+            event.alt_len = p->id_len;
+        }
+        event.class_name = p->class_value;
+        event.class_name_len = p->class_len;
+        event.style = p->style_value;
+        event.style_len = p->style_len;
+        event.media = p->media_value;
+        event.media_len = strlen(p->media_value);
+    }
+    html__emit(p, &event);
+}
+
+static void html__emit_stylesheet(bruce_html_parser_t *p) {
+    if (!p->has_href || !html__has_word(p->rel_value, "stylesheet") || html__has_word(p->rel_value, "alternate")) {
+        return;
+    }
+    const char *url = html__resolve_or_pass_through(p, p->href_value);
+    if (url == NULL) return;
+    bruce_html_event_t event = {0};
+    event.type = BRUCE_HTML_EVENT_STYLESHEET;
+    event.text = url;
+    event.text_len = strlen(url);
+    event.media = p->media_value;
+    event.media_len = strlen(p->media_value);
+    html__emit(p, &event);
+}
+
 html_parser_state_t html__handle_tag_end(bruce_html_parser_t *p) {
     html_parser_state_t next = HTML_PS_TEXT;
     int heading_level = 0;
     bruce_html_landmark_t landmark;
+    bool is_void = !p->tag_is_closing && (p->self_closing || html__is_void(p));
+
+    if (p->report_elements && !p->tag_is_closing) {
+        html__emit_element(p, BRUCE_HTML_EVENT_ELEMENT_START, is_void);
+        if (p->tag_name_len == 4 && memcmp(p->tag_name, "link", 4) == 0) html__emit_stylesheet(p);
+    }
 
     if (!p->tag_is_closing) {
         if (p->has_id && p->id_len > 0) {
@@ -164,6 +255,8 @@ html_parser_state_t html__handle_tag_end(bruce_html_parser_t *p) {
             size_t rawtext_len = 0;
             const char *rawtext_name = html__rawtext_name_for(p->current_tag, &rawtext_len);
             if (rawtext_name != NULL) {
+                is_void = false; /* Its end tag is matched by the raw-text state, which reports it. */
+                p->rawtext_report = p->report_elements && p->current_tag == HTML_TAG_STYLE;
                 next = HTML_PS_RAWTEXT;
                 p->rawtext_end_tag = rawtext_name;
                 p->rawtext_end_tag_len = rawtext_len;
@@ -213,6 +306,17 @@ html_parser_state_t html__handle_tag_end(bruce_html_parser_t *p) {
         }
     }
 
+    if (p->report_elements && (p->tag_is_closing || is_void)) {
+        html__emit_element(p, BRUCE_HTML_EVENT_ELEMENT_END, false);
+    }
+
+    p->class_len = 0;
+    p->class_value[0] = '\0';
+    p->style_len = 0;
+    p->style_value[0] = '\0';
+    p->rel_value[0] = '\0';
+    p->media_value[0] = '\0';
+    p->self_closing = false;
     p->has_href = false;
     p->has_src = false;
     p->has_alt = false;

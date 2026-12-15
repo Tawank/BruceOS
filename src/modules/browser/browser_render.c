@@ -8,10 +8,14 @@
 #include "browser_layout.h"
 #include "core_sdk/config.h"
 #include "core_sdk/display.h"
+#include "core_sdk/memory.h"
 
 #define BROWSER_CONTENT_MARGIN 2
 #define BROWSER_CHROME_PADDING 5
 #define BROWSER_WORD_BUF_MAX 64
+/* Background blocks drawn per frame; more on screen at once are skipped. */
+#define BROWSER_RENDER_BLOCKS_MAX 64
+#define BROWSER_RENDER_BLOCK_RADIUS 3
 
 typedef struct {
     bruce_display_color_t primary;
@@ -85,6 +89,7 @@ typedef struct {
 
 static void browser_render__item_visitor(const browser_layout_token_t *token, void *context) {
     browser_render__item_search_t *search = context;
+    if (token->block) return;
     if (!search->found && token->item_index >= search->item_index) {
         search->y = token->y;
         search->found = true;
@@ -123,7 +128,7 @@ static void browser_render__add_row_link(browser_render_row_t *row, int link_ind
 
 static void browser_render__row_visitor(const browser_layout_token_t *token, void *context) {
     browser_render__row_search_t *search = context;
-    if (search->done) return;
+    if (search->done || token->block) return;
 
     if (search->direction > 0) {
         if (token->y <= search->after_y) return;
@@ -180,13 +185,12 @@ bool browser_render__find_row(
 
 typedef struct {
     int x, y; /* Content-local point. */
-    float font_scale;
     int link, image;
 } browser_render__hit_t;
 
 static void browser_render__hit_visitor(const browser_layout_token_t *token, void *context) {
     browser_render__hit_t *hit = context;
-    if (hit->y < token->y || hit->y >= token->y + token->line_height) return;
+    if (token->block || hit->y < token->y || hit->y >= token->y + token->line_height) return;
     if (token->image_index >= 0) {
         hit->image = token->image_index;
         return;
@@ -194,11 +198,9 @@ static void browser_render__hit_visitor(const browser_layout_token_t *token, voi
     if (token->link_index < 0) return;
     int16_t char_width, char_height;
     browser_render__metrics(&char_width, &char_height);
-    float scale = browser_layout__heading_scale(token->heading_level, hit->font_scale);
     /* A space's worth of slack each side, so a tap between two words of one link still counts. */
-    int slack = (int)((float)char_width * scale);
-    int width = (int)((float)token->text_len * (float)char_width * scale);
-    if (hit->x >= token->x - slack && hit->x < token->x + width + slack) hit->link = token->link_index;
+    int slack = (int)((float)char_width * token->scale);
+    if (hit->x >= token->x - slack && hit->x < token->x + token->width + slack) hit->link = token->link_index;
 }
 
 void browser_render__hit(
@@ -210,7 +212,6 @@ void browser_render__hit(
     browser_render__hit_t hit = {
         .x = x - BROWSER_CONTENT_MARGIN,
         .y = y - browser_render__chrome_height() + view->scroll_y,
-        .font_scale = view->font_scale,
         .link = -1,
         .image = -1,
     };
@@ -251,7 +252,7 @@ static void browser_render__draw_placeholder(
 
     int16_t char_width, char_height;
     browser_render__metrics(&char_width, &char_height);
-    int text_w = (int)strlen(text) * char_width;
+    int text_w = browser_layout__text_columns(text, strlen(text)) * char_width;
     int text_x = x + (w - text_w) / 2;
     if (text_x < x + 2) text_x = x + 2; /* Longer than the box: pin to the left edge, not off it. */
     (void)display__draw_string(text, text_x, y + h / 2 - char_height / 2);
@@ -298,35 +299,53 @@ static void browser_render__draw_image_token(
 static void browser_render__draw_text_token(
     const browser_render__draw_context_t *ctx, const browser_layout_token_t *token, int screen_y
 ) {
+    /* Without the characters that draw nothing: the font would show a box for them. */
     char word[BROWSER_WORD_BUF_MAX];
-    size_t len = token->text_len < sizeof(word) - 1u ? token->text_len : sizeof(word) - 1u;
-    memcpy(word, token->text, len);
+    size_t len = 0;
+    for (size_t i = 0; i < token->text_len && len < sizeof(word) - 4u;) {
+        size_t skip = browser_layout__invisible_len(token->text + i, token->text_len - i);
+        if (skip > 0) {
+            i += skip;
+            continue;
+        }
+        word[len++] = token->text[i++];
+    }
     word[len] = '\0';
 
-    float scale = browser_layout__heading_scale(token->heading_level, ctx->view->font_scale);
+    float scale = token->scale;
+    const browser_item_style_t *style = &ctx->doc->styles[token->style];
     bool selected = token->link_index >= 0 && token->link_index == ctx->view->selected_link;
     bruce_display_color_t fg = ctx->theme->text;
-    if (token->heading_level > 0) fg = ctx->theme->secondary;
+    if ((style->flags & BROWSER_STYLE_COLOR) != 0) fg = style->color;
+    else if (token->heading_level > 0) fg = ctx->theme->secondary;
     else if (token->link_index >= 0) fg = ctx->theme->primary;
-    if (selected) fg = ctx->theme->background;
 
     int x = BROWSER_CONTENT_MARGIN + token->x;
+    int16_t char_width, char_height;
+    browser_render__metrics(&char_width, &char_height);
+    int text_height = (int)lroundf((float)char_height * scale);
     if (selected) {
-        int16_t char_width, char_height;
-        browser_render__metrics(&char_width, &char_height);
+        fg = ctx->theme->background;
+        (void)display__fill_rect((int16_t)x, (int16_t)screen_y, (int16_t)token->width, (int16_t)text_height,
+                                 ctx->theme->primary);
+    } else if ((style->flags & BROWSER_STYLE_BACKGROUND) != 0) {
+        /* An inline background, such as a button-like link: one run under the word and its space. */
         (void)display__fill_rect(
-            (int16_t)x, (int16_t)screen_y, (int16_t)lroundf((float)len * (float)char_width * scale),
-            (int16_t)lroundf((float)char_height * scale), ctx->theme->primary
+            (int16_t)(x - 1), (int16_t)(screen_y - 1), (int16_t)(token->width + token->space_after + 2),
+            (int16_t)(text_height + 2), style->background
         );
     }
     (void)display__set_text_size(scale);
     (void)display__set_text_color(fg);
     (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
     (void)display__draw_string(word, x, screen_y);
+    /* The font has no bold face: draw it again one pixel right. */
+    if ((style->flags & BROWSER_STYLE_BOLD) != 0) (void)display__draw_string(word, (int16_t)(x + 1), screen_y);
 }
 
 static void browser_render__token_visitor(const browser_layout_token_t *token, void *context) {
     browser_render__draw_context_t *ctx = context;
+    if (token->block) return;
     int screen_y = ctx->y_top + (token->y - ctx->view->scroll_y);
     if (screen_y + token->line_height <= ctx->y_top || screen_y >= ctx->y_top + ctx->view_height) return;
 
@@ -381,6 +400,80 @@ static void browser_render__draw_chrome(
     (void)display__draw_string(shown, url_x, text_y);
 }
 
+typedef struct {
+    int16_t x, y, width, height; /* On screen. */
+    uint16_t color;
+    uint8_t depth;
+    bool square;
+} browser_render__block_t;
+
+typedef struct {
+    int y_top, view_height, scroll_y;
+    browser_render__block_t blocks[BROWSER_RENDER_BLOCKS_MAX];
+    size_t count;
+    const browser_document_t *doc;
+} browser_render__block_list_t;
+
+static void browser_render__block_visitor(const browser_layout_token_t *token, void *context) {
+    browser_render__block_list_t *list = context;
+    if (!token->block || list->count >= BROWSER_RENDER_BLOCKS_MAX) return;
+    int screen_y = list->y_top + token->y - list->scroll_y;
+    if (screen_y + token->line_height <= list->y_top || screen_y >= list->y_top + list->view_height) return;
+    /* Keep it on the screen's coordinates: a tall block may start far above it. */
+    int top = screen_y > list->y_top - 8 ? screen_y : list->y_top - 8;
+    int bottom = screen_y + token->line_height;
+    int limit = list->y_top + list->view_height + 8;
+    if (bottom > limit) bottom = limit;
+    list->blocks[list->count++] = (browser_render__block_t){
+        .x = (int16_t)(BROWSER_CONTENT_MARGIN + token->x),
+        .y = (int16_t)top,
+        .width = (int16_t)token->width,
+        .height = (int16_t)(bottom - top),
+        .color = list->doc->styles[token->style].background,
+        .depth = token->block_depth,
+        .square = token->square,
+    };
+}
+
+/* Fills the backgrounds of the blocks on screen, outer ones first. Blocks are
+ * reported when they end, so inner ones come first and are sorted here. */
+static void browser_render__draw_blocks(
+    const browser_document_t *doc, const browser_view_state_t *view, browser_image_cache_t *image_cache,
+    int char_width, int char_height
+) {
+    browser_render__block_list_t *list = memory__malloc(sizeof(*list));
+    if (list == NULL) return;
+    list->y_top = browser_render__chrome_height();
+    list->view_height = browser_render__view_height();
+    list->scroll_y = view->scroll_y;
+    list->count = 0;
+    list->doc = doc;
+    browser_layout__walk(
+        doc, browser_render__content_width(), char_width, char_height, view->font_scale, image_cache,
+        browser_render__block_visitor, list
+    );
+    for (size_t i = 1; i < list->count; ++i) {
+        browser_render__block_t block = list->blocks[i];
+        size_t j = i;
+        while (j > 0 && list->blocks[j - 1].depth > block.depth) {
+            list->blocks[j] = list->blocks[j - 1];
+            j--;
+        }
+        list->blocks[j] = block;
+    }
+    for (size_t i = 0; i < list->count; ++i) {
+        const browser_render__block_t *block = &list->blocks[i];
+        if (block->square) {
+            (void)display__fill_rect(block->x, block->y, block->width, block->height, block->color);
+        } else {
+            (void)display__fill_round_rect(
+                block->x, block->y, block->width, block->height, BROWSER_RENDER_BLOCK_RADIUS, block->color
+            );
+        }
+    }
+    memory__free(list);
+}
+
 bruce_result_t browser_render__draw(
     const browser_document_t *doc, const browser_view_state_t *view, const browser_history_t *history,
     browser_image_cache_t *image_cache
@@ -389,7 +482,7 @@ bruce_result_t browser_render__draw(
     if (result != BRUCE_OK) return result;
     browser_render__theme_t theme;
     browser_render__get_theme(&theme);
-    (void)display__fill_screen(theme.background);
+    (void)display__fill_screen(doc->has_page_background ? doc->page_background : theme.background);
 
     int16_t char_width, char_height;
     browser_render__metrics(&char_width, &char_height);
@@ -402,6 +495,7 @@ bruce_result_t browser_render__draw(
         .view_height = browser_render__view_height(),
     };
     if (ctx.view_height > 0) {
+        if (doc->block_count > 0) browser_render__draw_blocks(doc, view, image_cache, char_width, char_height);
         browser_layout__walk(
             doc, browser_render__content_width(), char_width, char_height, view->font_scale, image_cache,
             browser_render__token_visitor, &ctx

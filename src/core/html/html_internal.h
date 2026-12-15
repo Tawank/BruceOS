@@ -21,6 +21,9 @@
 #define HTML_ENTITY_NAME_MAX 16
 #define HTML_TEXT_CHUNK_MAX 128
 #define HTML_TITLE_MAX 128
+/* rel="..." and media="..." of a <link>: only short values matter. */
+#define HTML_REL_MAX 48
+#define HTML_MEDIA_MAX 96
 
 typedef enum {
     HTML_TAG_UNKNOWN = 0,
@@ -112,6 +115,20 @@ struct bruce_html_parser {
     char id_value[HTML_ATTR_VALUE_MAX];
     size_t id_len;
     bool has_id;
+    /* Kept only while report_elements is on (see html__parser_report_elements()). */
+    char class_value[HTML_ATTR_VALUE_MAX];
+    size_t class_len;
+    char style_value[HTML_ATTR_VALUE_MAX];
+    size_t style_len;
+    char rel_value[HTML_REL_MAX];
+    char media_value[HTML_MEDIA_MAX];
+    /* The tag ended with "/>". */
+    bool self_closing;
+
+    /* html__parser_report_elements() turned element events on. */
+    bool report_elements;
+    /* html__parser_pause() was called from the callback; html__parser_feed_partial() stops. */
+    bool paused;
 
     /* <script>/<style> raw-content skip: incremental case-insensitive match
      * against "</" + rawtext_end_tag. */
@@ -119,6 +136,8 @@ struct bruce_html_parser {
     size_t rawtext_end_tag_len;
     size_t rawtext_match_pos;
     bool rawtext_closing;
+    /* <style> content is reported as BRUCE_HTML_EVENT_STYLE_TEXT (report_elements only). */
+    bool rawtext_report;
 
     int comment_dash_count;
 

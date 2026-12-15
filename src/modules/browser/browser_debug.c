@@ -24,6 +24,12 @@ static const char *browser_debug__kind_name(uint8_t kind) {
     case BROWSER_ITEM_IMAGE: return "IMAGE";
     case BROWSER_ITEM_LINE_BREAK: return "BREAK";
     case BROWSER_ITEM_PARAGRAPH_BREAK: return "PARA_BREAK";
+    case BROWSER_ITEM_BLOCK_START: return "BLOCK";
+    case BROWSER_ITEM_BLOCK_END: return "BLOCK_END";
+    case BROWSER_ITEM_TABLE_START: return "TABLE";
+    case BROWSER_ITEM_TABLE_ROW: return "ROW";
+    case BROWSER_ITEM_TABLE_CELL: return "CELL";
+    case BROWSER_ITEM_TABLE_END: return "TABLE_END";
     default: return "?";
     }
 }
@@ -43,6 +49,13 @@ static void browser_debug__dump_items(const browser_document_t *doc) {
             "[browser_debug]   item[%3zu] %-10s heading=%d link=%d image=%d", i, browser_debug__kind_name(item->kind),
             item->heading_level, item->link_index, item->image_index
         );
+        if (item->style != 0) {
+            const browser_item_style_t *style = &doc->styles[item->style];
+            printf(
+                " style=%u(flags=0x%02x color=0x%04x bg=0x%04x scale=%.1f)", item->style, style->flags, style->color,
+                style->background, style->scale_half / 2.0
+            );
+        }
         if (item->kind == BROWSER_ITEM_TEXT) {
             printf(" text=\"%.*s\"", (int)item->text_len, doc->text_pool + item->text_offset);
         }
@@ -64,7 +77,12 @@ typedef struct {
 
 static void browser_debug__layout_visitor(const browser_layout_token_t *token, void *context) {
     browser_debug__layout_ctx_t *ctx = context;
-    if (token->image_index >= 0) {
+    if (token->block) {
+        printf(
+            "[browser_debug]   token[%3zu] BLOCK  x=%-4d y=%-5d h=%-3d w=%d depth=%u style=%u\n", ctx->index, token->x,
+            token->y, token->line_height, token->width, token->block_depth, token->style
+        );
+    } else if (token->image_index >= 0) {
         printf(
             "[browser_debug]   token[%3zu] IMAGE  x=%-4d y=%-5d h=%-3d image_index=%d\n", ctx->index, token->x,
             token->y, token->line_height, token->image_index

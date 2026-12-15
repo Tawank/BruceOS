@@ -11,6 +11,7 @@
 #define BROWSER_INITIAL_LINK_CAP 16u
 #define BROWSER_INITIAL_IMAGE_CAP 8u
 #define BROWSER_INITIAL_ANCHOR_CAP 8u
+#define BROWSER_INITIAL_STYLE_CAP 8u
 
 bruce_result_t browser_document__create(browser_document_t **out_doc) {
     if (out_doc == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
@@ -28,6 +29,13 @@ bruce_result_t browser_document__create(browser_document_t **out_doc) {
         return BRUCE_ERR_NO_MEMORY;
     }
     doc->item_cap = BROWSER_INITIAL_ITEM_CAP;
+    doc->styles = memory__calloc(BROWSER_INITIAL_STYLE_CAP, sizeof(*doc->styles));
+    if (doc->styles == NULL) {
+        browser_document__destroy(doc);
+        return BRUCE_ERR_NO_MEMORY;
+    }
+    doc->style_cap = BROWSER_INITIAL_STYLE_CAP;
+    doc->style_count = 1; /* styles[0]: the default look. */
     doc->main_item_index = -1;
     doc->article_item_index = -1;
     doc->nav_item_index = -1;
@@ -43,6 +51,7 @@ void browser_document__destroy(browser_document_t *doc) {
     if (doc->images != NULL) (void)memory__external_free(doc->images);
     if (doc->anchors != NULL) (void)memory__external_free(doc->anchors);
     memory__free(doc->items);
+    memory__free(doc->styles);
     memory__free(doc);
 }
 
@@ -53,7 +62,7 @@ void browser_document__destroy(browser_document_t *doc) {
  * core/http/http.c's own http__external_body_reserve() -- each growth step
  * allocates a new, bigger one and copies the old one across. A no-op
  * returning true when the existing allocation already fits. */
-static bool browser_document__ext_reserve(
+bool browser_ext__reserve(
     const void **data, size_t *capacity, size_t used, size_t extra, size_t initial, size_t hard_max
 ) {
     size_t required = used + extra;
@@ -83,6 +92,9 @@ void browser_document__reset(browser_document_t *doc) {
     doc->link_count = 0;
     doc->image_count = 0;
     doc->anchor_count = 0;
+    doc->style_count = 1;
+    doc->block_count = 0;
+    doc->has_page_background = false;
     doc->main_item_index = -1;
     doc->article_item_index = -1;
     doc->nav_item_index = -1;
@@ -129,7 +141,7 @@ static browser_item_t *browser_document__new_item(browser_document_t *doc) {
         return NULL;
     }
     browser_item_t *item = &doc->items[doc->item_count++];
-    *item = (browser_item_t){.kind = (uint8_t)BROWSER_ITEM_TEXT, .link_index = -1, .image_index = -1};
+    *item = (browser_item_t){.kind = (uint8_t)BROWSER_ITEM_TEXT, .link_index = -1, .image_index = -1, .style = 0};
     return item;
 }
 
@@ -200,7 +212,7 @@ static void browser_document__retarget_anchors(browser_document_t *doc, size_t o
 }
 
 void browser_document__add_text(
-    browser_document_t *doc, const char *text, size_t len, int heading_level, int link_index
+    browser_document_t *doc, const char *text, size_t len, int heading_level, int link_index, uint8_t style
 ) {
     if (doc == NULL || text == NULL || len == 0) return;
     size_t old_item_count = doc->item_count;
@@ -229,7 +241,7 @@ void browser_document__add_text(
             doc->footer_item_index = (int)doc->item_count;
         browser_document__retarget_anchors(doc, old_item_count);
     }
-    if (!browser_document__ext_reserve(
+    if (!browser_ext__reserve(
             (const void **)&doc->text_pool, &doc->text_pool_cap, doc->text_pool_len, len,
             BROWSER_INITIAL_TEXT_CAP, BROWSER_MAX_TEXT_BYTES
         )) {
@@ -249,7 +261,55 @@ void browser_document__add_text(
     item->text_len = (uint16_t)len;
     item->heading_level = (int8_t)heading_level;
     item->link_index = (int16_t)link_index;
+    item->style = style;
     doc->text_pool_len += len;
+}
+
+uint8_t browser_document__intern_style(browser_document_t *doc, const browser_item_style_t *style) {
+    if (doc == NULL || style == NULL) return 0;
+    for (size_t i = 0; i < doc->style_count; ++i) {
+        if (memcmp(&doc->styles[i], style, sizeof(*style)) == 0) return (uint8_t)i;
+    }
+    if (doc->style_count >= doc->style_cap &&
+        !browser_document__grow((void **)&doc->styles, &doc->style_cap, sizeof(*doc->styles), BROWSER_MAX_STYLES)) {
+        return 0;
+    }
+    doc->styles[doc->style_count] = *style;
+    return (uint8_t)doc->style_count++;
+}
+
+void browser_document__add_block(browser_document_t *doc, bool start, uint8_t style) {
+    if (doc == NULL) return;
+    if (!start && doc->item_count > 0 && doc->items[doc->item_count - 1].kind == BROWSER_ITEM_BLOCK_START) {
+        doc->item_count--; /* Nothing was drawn inside it: drop the empty block. */
+        doc->block_count--;
+        return;
+    }
+    browser_item_t *item = browser_document__new_item(doc);
+    if (item == NULL) return;
+    item->kind = (uint8_t)(start ? BROWSER_ITEM_BLOCK_START : BROWSER_ITEM_BLOCK_END);
+    item->style = style;
+    if (start) doc->block_count++;
+}
+
+void browser_document__add_table_item(browser_document_t *doc, browser_item_kind_t kind, uint8_t style) {
+    if (doc == NULL) return;
+    browser_item_t *item = NULL;
+    if (kind != BROWSER_ITEM_TABLE_START && doc->item_count > 0) {
+        /* The break that ended the cell before is no content of it: reuse its slot. */
+        browser_item_t *last = &doc->items[doc->item_count - 1];
+        if (last->kind == BROWSER_ITEM_LINE_BREAK || last->kind == BROWSER_ITEM_PARAGRAPH_BREAK) item = last;
+    }
+    if (item == NULL) item = browser_document__new_item(doc);
+    if (item == NULL) return;
+    *item = (browser_item_t){.kind = (uint8_t)kind, .link_index = -1, .image_index = -1, .style = style};
+    if ((doc->styles[style].flags & BROWSER_STYLE_BACKGROUND) != 0) doc->block_count++; /* Drawn like a block. */
+}
+
+void browser_document__set_page_background(browser_document_t *doc, uint16_t color) {
+    if (doc == NULL) return;
+    doc->page_background = color;
+    doc->has_page_background = true;
 }
 
 int browser_document__add_link(browser_document_t *doc, const char *url) {
@@ -258,7 +318,7 @@ int browser_document__add_link(browser_document_t *doc, const char *url) {
     memset(&link, 0, sizeof(link));
     snprintf(link.url, sizeof(link.url), "%s", url);
 
-    if (!browser_document__ext_reserve(
+    if (!browser_ext__reserve(
             (const void **)&doc->links, &doc->link_cap, doc->link_count * sizeof(link), sizeof(link),
             BROWSER_INITIAL_LINK_CAP * sizeof(link), (size_t)BROWSER_MAX_LINKS * sizeof(link)
         )) {
@@ -278,7 +338,7 @@ void browser_document__add_image(browser_document_t *doc, const char *url, const
     /* Built in a local first, then committed with one external_write() below
      * -- external storage can't be filled in place field-by-field the way
      * &doc->images[i] used to be, since a write there needs a fully-formed
-     * value up front (see browser_document__ext_reserve()'s comment). */
+     * value up front (see browser_ext__reserve()'s comment). */
     browser_image_ref_t image;
     memset(&image, 0, sizeof(image));
     snprintf(image.url, sizeof(image.url), "%s", url);
@@ -288,7 +348,7 @@ void browser_document__add_image(browser_document_t *doc, const char *url, const
         image.alt[alt_len] = '\0';
     }
 
-    if (!browser_document__ext_reserve(
+    if (!browser_ext__reserve(
             (const void **)&doc->images, &doc->image_cap, doc->image_count * sizeof(image), sizeof(image),
             BROWSER_INITIAL_IMAGE_CAP * sizeof(image), (size_t)BROWSER_MAX_IMAGES * sizeof(image)
         )) {
@@ -313,7 +373,7 @@ void browser_document__add_anchor(browser_document_t *doc, const char *name, siz
     if (len >= sizeof(anchor.name)) len = sizeof(anchor.name) - 1u;
     memcpy(anchor.name, name, len);
     anchor.name[len] = '\0';
-    if (!browser_document__ext_reserve(
+    if (!browser_ext__reserve(
             (const void **)&doc->anchors, &doc->anchor_cap, doc->anchor_count * sizeof(anchor), sizeof(anchor),
             BROWSER_INITIAL_ANCHOR_CAP * sizeof(anchor), (size_t)BROWSER_MAX_ANCHORS * sizeof(anchor)
         )) {
@@ -359,6 +419,11 @@ void browser_document__add_break(browser_document_t *doc, bool paragraph) {
      * one on, keeping paragraph (the stronger gap) if either call asked for
      * it. */
     browser_item_t *last = &doc->items[doc->item_count - 1];
+    /* Its top edge already starts a fresh line. */
+    if (last->kind == BROWSER_ITEM_BLOCK_START || last->kind == BROWSER_ITEM_TABLE_START ||
+        last->kind == BROWSER_ITEM_TABLE_ROW || last->kind == BROWSER_ITEM_TABLE_CELL) {
+        return;
+    }
     if (last->kind == BROWSER_ITEM_LINE_BREAK || last->kind == BROWSER_ITEM_PARAGRAPH_BREAK) {
         if (paragraph) last->kind = (uint8_t)BROWSER_ITEM_PARAGRAPH_BREAK;
         return;

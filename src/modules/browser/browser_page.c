@@ -1,9 +1,14 @@
 #include "browser_page.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "browser_css.h"
+#include "browser_style.h"
+#include "core_sdk/config.h"
+#include "core_sdk/display.h"
 #include "core_sdk/html.h"
 #include "core_sdk/http.h"
 #include "core_sdk/memory.h"
@@ -14,6 +19,13 @@
  * input is checked again quickly on a slow device. */
 #define BROWSER_PAGE_READ_CHUNK 1024u
 #define BROWSER_PAGE_READS_PER_STEP 8
+/* External stylesheets fetched per page, and the size of each. */
+#define BROWSER_PAGE_MAX_SHEETS 4
+#define BROWSER_PAGE_MAX_SHEET_BYTES (256u * 1024u)
+/* Author colors closer than this contrast ratio to what they sit on are
+ * replaced, so text stays readable on Bruce's dark theme. */
+#define BROWSER_PAGE_MIN_CONTRAST 2.0f
+#define BROWSER_PAGE_MIN_THEME_CONTRAST 3.0f
 
 /* Longest indent marker browser_page__add_list_marker() will build, sized for
  * BROWSER_PAGE_MAX_INDENT levels of "  " plus "- " -- comfortably under this
@@ -28,8 +40,20 @@
 typedef struct {
     browser_document_t *doc;
     bruce_html_parser_t *parser;
+    /* Both NULL when CSS couldn't be set up: the page then shows unstyled. */
+    browser_css_t *css;
+    browser_style_t *style;
     int current_link;
     int current_heading;
+    bool skip_style; /* Inside a <style> whose media doesn't apply. */
+    /* Open <table>s: only the outermost one is laid out as a table, the
+     * ones inside its cells flow as text. */
+    int table_depth;
+    bool table_row_open; /* The outermost table has a row to put cells in. */
+    /* Theme colors as 0xRRGGBB, for the readability checks. */
+    uint32_t theme_background, theme_text, theme_link, theme_heading;
+    char sheets[BROWSER_PAGE_MAX_SHEETS][BROWSER_URL_MAX];
+    size_t sheet_count;
 } browser_page_event_state_t;
 
 struct browser_page_load {
@@ -37,9 +61,200 @@ struct browser_page_load {
     bruce_http_job_id_t job;
     size_t received;
     int status_code;
-    bool done;
-    bruce_result_t result; /* Once done. */
+    bool html_done;              /* The HTML response is over... */
+    bruce_result_t html_result;  /* ...with this result. */
+    bool done;                   /* Everything is parsed. */
+    bruce_result_t result;       /* Once done. */
+
+    /* HTML read but not parsed yet: the parser paused at a stylesheet. External memory. */
+    const char *hold;
+    size_t hold_len, hold_pos, hold_cap;
+
+    size_t sheet_next; /* Next of state.sheets to fetch. */
+    bruce_http_job_id_t css_job;
+    bool css_active;
 };
+
+/* ---- Colors ------------------------------------------------------------------------ */
+
+static uint32_t browser_page__rgb888(bruce_display_color_t color) {
+    uint32_t r = (color >> 11) & 0x1Fu, g = (color >> 5) & 0x3Fu, b = color & 0x1Fu;
+    return (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
+}
+
+static bruce_display_color_t browser_page__rgb565(uint32_t rgb) {
+    return display__color565((uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb);
+}
+
+static float browser_page__luminance(uint32_t rgb) {
+    float r = (float)((rgb >> 16) & 0xFFu) / 255.0f;
+    float g = (float)((rgb >> 8) & 0xFFu) / 255.0f;
+    float b = (float)(rgb & 0xFFu) / 255.0f;
+    return 0.2126f * powf(r, 2.2f) + 0.7152f * powf(g, 2.2f) + 0.0722f * powf(b, 2.2f);
+}
+
+static float browser_page__contrast(uint32_t a, uint32_t b) {
+    float la = browser_page__luminance(a), lb = browser_page__luminance(b);
+    return la > lb ? (la + 0.05f) / (lb + 0.05f) : (lb + 0.05f) / (la + 0.05f);
+}
+
+/* The look of text at the current position: the page's CSS, made readable. */
+static uint8_t browser_page__text_style(browser_page_event_state_t *state) {
+    if (state->style == NULL) return 0;
+    const browser_style_computed_t *c = browser_style__current(state->style);
+    browser_item_style_t style = {0};
+    uint32_t under = c->text_background != 0 ? c->text_background : c->backdrop;
+    uint32_t under_rgb = under != 0 ? under & 0xFFFFFFu : state->theme_background;
+    uint32_t color = c->color != 0 ? c->color & 0xFFFFFFu : 0;
+    if (c->color != 0 && browser_page__contrast(color, under_rgb) < BROWSER_PAGE_MIN_CONTRAST) color = 0;
+    if (c->color == 0 || color == 0) {
+        /* The theme's color, unless the page's background makes it unreadable. */
+        uint32_t theme = state->current_heading > 0 ? state->theme_heading
+                         : state->current_link >= 0 ? state->theme_link
+                                                    : state->theme_text;
+        if (under != 0 && browser_page__contrast(theme, under_rgb) < BROWSER_PAGE_MIN_THEME_CONTRAST) {
+            color = browser_page__luminance(under_rgb) > 0.18f ? 0x000000u : 0xFFFFFFu;
+            style.flags |= BROWSER_STYLE_COLOR;
+        }
+    } else {
+        style.flags |= BROWSER_STYLE_COLOR;
+    }
+    if ((style.flags & BROWSER_STYLE_COLOR) != 0) style.color = browser_page__rgb565(color);
+    if (c->text_background != 0) {
+        style.flags |= BROWSER_STYLE_BACKGROUND;
+        style.background = browser_page__rgb565(c->text_background & 0xFFFFFFu);
+    }
+    if (c->bold) style.flags |= BROWSER_STYLE_BOLD;
+    if (c->align == BROWSER_CSS_ALIGN_CENTER) style.flags |= BROWSER_STYLE_CENTER;
+    else if (c->align == BROWSER_CSS_ALIGN_RIGHT) style.flags |= BROWSER_STYLE_RIGHT;
+    if (c->font_author) {
+        /* 16 px is the normal size 2; the screen has room for 1 to 4. */
+        long half = lroundf(c->font_px / 4.0f);
+        style.scale_half = (uint8_t)(half < 2 ? 2 : half > 8 ? 8 : half);
+    }
+    return browser_document__intern_style(state->doc, &style);
+}
+
+/* ---- Elements ---------------------------------------------------------------------- */
+
+/* Undoes what browser_page__open_element() added for an element that closes.
+ * `implicit`: closed by another tag, so core_sdk/html.h didn't end its paragraph. */
+static void browser_page__close_entry(
+    browser_page_event_state_t *state, const browser_style_entry_t *entry, bool implicit
+) {
+    if (entry->computed.hidden) return;
+    if (entry->table && --state->table_depth == 0) {
+        browser_document__add_table_item(state->doc, BROWSER_ITEM_TABLE_END, 0);
+        return;
+    }
+    if (entry->block_open) browser_document__add_block(state->doc, false, 0);
+    if (entry->break_added) browser_document__add_break(state->doc, false);
+    else if (implicit && entry->computed.display == BROWSER_CSS_DISPLAY_BLOCK) {
+        /* As core_sdk/html.h would have: a gap after a paragraph, a plain line break after the rest (<li>, <td>, ...). */
+        browser_document__add_break(state->doc, entry->tag == browser_css__hash("p", 1));
+    }
+}
+
+/* Closes `count` elements; the last one is the element the end tag names, if `named`. */
+static void browser_page__close_elements(browser_page_event_state_t *state, size_t count, bool named) {
+    for (size_t i = 0; i < count; ++i) {
+        browser_style_entry_t entry = browser_style__pop(state->style);
+        browser_page__close_entry(state, &entry, !(named && i + 1 == count));
+    }
+}
+
+static bool browser_page__is_tag(const bruce_html_event_t *event, const char *tag) {
+    size_t len = strlen(tag);
+    return event->text_len == len && memcmp(event->text, tag, len) == 0;
+}
+
+/* The look of a table, row or cell item: its background. */
+static uint8_t browser_page__background_style(browser_page_event_state_t *state, const browser_style_computed_t *c) {
+    browser_item_style_t style = {0};
+    if (c->background != 0) {
+        style.flags = BROWSER_STYLE_BACKGROUND;
+        style.background = browser_page__rgb565(c->background & 0xFFFFFFu);
+    }
+    return browser_document__intern_style(state->doc, &style);
+}
+
+/* Adds the item of a table element; false when it isn't part of the outermost table's structure. */
+static bool browser_page__open_table_part(browser_page_event_state_t *state, browser_style_entry_t *entry) {
+    uint32_t tag = entry->tag;
+    if (tag == browser_css__hash("table", 5)) {
+        entry->table = true;
+        if (state->table_depth++ > 0) return false;
+        browser_document__add_break(state->doc, false);
+        browser_document__add_table_item(
+            state->doc, BROWSER_ITEM_TABLE_START, browser_page__background_style(state, &entry->computed)
+        );
+        state->table_row_open = false;
+        return true;
+    }
+    if (state->table_depth != 1) return false;
+    bool cell = tag == browser_css__hash("td", 2) || tag == browser_css__hash("th", 2);
+    if (tag == browser_css__hash("tr", 2) || (cell && !state->table_row_open)) {
+        browser_document__add_table_item(
+            state->doc, BROWSER_ITEM_TABLE_ROW, cell ? 0 : browser_page__background_style(state, &entry->computed)
+        );
+        state->table_row_open = true;
+    }
+    if (cell) {
+        browser_item_style_t style = state->doc->styles[browser_page__background_style(state, &entry->computed)];
+        if (tag == browser_css__hash("th", 2)) style.flags |= BROWSER_STYLE_HEADER;
+        browser_document__add_table_item(
+            state->doc, BROWSER_ITEM_TABLE_CELL, browser_document__intern_style(state->doc, &style)
+        );
+    }
+    return cell || tag == browser_css__hash("tr", 2) || tag == browser_css__hash("thead", 5) ||
+           tag == browser_css__hash("tbody", 5) || tag == browser_css__hash("tfoot", 5);
+}
+
+static void browser_page__open_element(browser_page_event_state_t *state, const bruce_html_event_t *event) {
+    if (browser_page__is_tag(event, "style")) {
+        /* A <style media="print"> and the like is not for this screen. */
+        state->skip_style = !browser_css__media_matches(state->css, event->media, event->media_len);
+        browser_css__begin_sheet(state->css);
+    }
+    browser_page__close_elements(
+        state, browser_style__implicit_closes(state->style, event->text, event->text_len), false
+    );
+    browser_style_entry_t *entry = browser_style__push(state->style, event);
+    const browser_style_computed_t *c = &entry->computed;
+    if (c->hidden) return;
+    if (browser_style__is_page_element(entry->tag)) {
+        if (c->background != 0) {
+            browser_document__set_page_background(state->doc, browser_page__rgb565(c->background & 0xFFFFFFu));
+        }
+        return;
+    }
+    if (browser_page__open_table_part(state, entry)) return;
+    /* A block starts on a new line; core_sdk/html.h only breaks where one ends. */
+    if (c->display == BROWSER_CSS_DISPLAY_BLOCK) browser_document__add_break(state->doc, false);
+    if (c->background != 0 && c->display == BROWSER_CSS_DISPLAY_BLOCK) {
+        browser_item_style_t block = {
+            .flags = BROWSER_STYLE_BACKGROUND, .background = browser_page__rgb565(c->background & 0xFFFFFFu)
+        };
+        browser_document__add_block(state->doc, true, browser_document__intern_style(state->doc, &block));
+        entry->block_open = true;
+    }
+    entry->break_added = entry->needs_break;
+}
+
+static void browser_page__close_element(browser_page_event_state_t *state, const bruce_html_event_t *event) {
+    if (browser_page__is_tag(event, "style")) browser_css__end_sheet(state->css);
+    browser_page__close_elements(state, browser_style__closes(state->style, event->text, event->text_len), true);
+}
+
+static void browser_page__add_stylesheet(browser_page_event_state_t *state, const bruce_html_event_t *event) {
+    if (state->sheet_count >= BROWSER_PAGE_MAX_SHEETS || event->text_len >= BROWSER_URL_MAX) return;
+    if (!browser_css__media_matches(state->css, event->media, event->media_len)) return;
+    char *url = state->sheets[state->sheet_count++];
+    memcpy(url, event->text, event->text_len);
+    url[event->text_len] = '\0';
+    /* Fetch it before parsing on, so what follows is drawn with it. */
+    html__parser_pause(state->parser);
+}
 
 /* <li> nesting depth (BRUCE_HTML_EVENT_LIST_ITEM_START's `value`) is 1 for a
  * top-level item, so it isn't indented; a nested list's items get a leading
@@ -59,25 +274,34 @@ static void browser_page__add_list_marker(browser_document_t *doc, int depth) {
     for (int i = 0; i < 2 * indent - 1 && n < sizeof(marker) - 3u; ++i) marker[n++] = ' ';
     marker[n++] = '-';
     marker[n++] = ' ';
-    browser_document__add_text(doc, marker, n, 0, -1);
+    browser_document__add_text(doc, marker, n, 0, -1, 0);
 }
 
 static void browser_page__on_event(const bruce_html_event_t *event, void *context) {
     browser_page_event_state_t *state = context;
     switch (event->type) {
-    case BRUCE_HTML_EVENT_TITLE:
-        browser_document__set_title(state->doc, event->text, event->text_len);
-        break;
+    case BRUCE_HTML_EVENT_TITLE: browser_document__set_title(state->doc, event->text, event->text_len); return;
+    case BRUCE_HTML_EVENT_ELEMENT_START: browser_page__open_element(state, event); return;
+    case BRUCE_HTML_EVENT_ELEMENT_END: browser_page__close_element(state, event); return;
+    case BRUCE_HTML_EVENT_STYLE_TEXT:
+        if (!state->skip_style) browser_css__feed(state->css, event->text, event->text_len);
+        return;
+    case BRUCE_HTML_EVENT_STYLESHEET: browser_page__add_stylesheet(state, event); return;
+    case BRUCE_HTML_EVENT_LINK_END: state->current_link = -1; return;
+    case BRUCE_HTML_EVENT_HEADING_END: state->current_heading = 0; return;
+    default: break;
+    }
+    /* Everything else is content: none of it shows inside a display:none element. */
+    if (state->style != NULL && browser_style__current(state->style)->hidden) return;
+    switch (event->type) {
     case BRUCE_HTML_EVENT_TEXT:
         browser_document__add_text(
-            state->doc, event->text, event->text_len, state->current_heading, state->current_link
+            state->doc, event->text, event->text_len, state->current_heading, state->current_link,
+            browser_page__text_style(state)
         );
         break;
     case BRUCE_HTML_EVENT_LINK_START:
         state->current_link = browser_document__add_link(state->doc, event->text);
-        break;
-    case BRUCE_HTML_EVENT_LINK_END:
-        state->current_link = -1;
         break;
     case BRUCE_HTML_EVENT_IMAGE:
         /* Images are always block-level in this renderer: force them onto
@@ -94,9 +318,6 @@ static void browser_page__on_event(const bruce_html_event_t *event, void *contex
          * source markup ran it straight on from preceding loose text. */
         browser_document__add_break(state->doc, true);
         state->current_heading = event->value;
-        break;
-    case BRUCE_HTML_EVENT_HEADING_END:
-        state->current_heading = 0;
         break;
     case BRUCE_HTML_EVENT_LINE_BREAK:
         browser_document__add_break(state->doc, false);
@@ -133,6 +354,7 @@ static void browser_page__on_event(const bruce_html_event_t *event, void *contex
         browser_document__add_break(state->doc, false);
         browser_page__add_list_marker(state->doc, event->value);
         break;
+    default: break;
     }
 }
 
@@ -147,9 +369,26 @@ static void browser_page__finish(browser_page_load_t *load) {
     if (load->done) return;
     load->done = true;
     (void)html__parser_finish(load->state.parser);
+    /* Close what the page left open, so every block has its end. */
+    if (load->state.style != NULL) {
+        browser_page__close_elements(&load->state, browser_style__open_count(load->state.style), false);
+    }
     /* The document won't grow again until the next navigation resets it --
      * release whatever doubling-growth slack the items array still holds. */
     browser_document__shrink_to_fit(load->state.doc);
+}
+
+static void browser_page__set_theme(browser_page_event_state_t *state) {
+    state->theme_background = browser_page__rgb888(config__get_color_background());
+    state->theme_text = browser_page__rgb888(config__get_color_text());
+    state->theme_link = browser_page__rgb888(config__get_color_primary());
+    state->theme_heading = browser_page__rgb888(config__get_color_secondary());
+}
+
+static void browser_page__free_state(browser_page_event_state_t *state) {
+    if (state->parser != NULL) html__parser_destroy(state->parser);
+    browser_style__destroy(state->style);
+    browser_css__destroy(state->css);
 }
 
 bruce_result_t
@@ -159,14 +398,23 @@ browser_page__load_start(const char *url, browser_document_t *doc, browser_page_
     browser_document__reset(doc);
     browser_document__set_url(doc, url);
 
-    browser_page_load_t *load = memory__malloc(sizeof(*load));
+    browser_page_load_t *load = memory__calloc(1, sizeof(*load));
     if (load == NULL) return BRUCE_ERR_NO_MEMORY;
-    *load = (browser_page_load_t){.state = {.doc = doc, .current_link = -1}};
-    bruce_result_t result =
-        html__parser_create(url, browser_page__on_event, &load->state, &load->state.parser);
+    load->state.doc = doc;
+    load->state.current_link = -1;
+    bruce_result_t result = html__parser_create(url, browser_page__on_event, &load->state, &load->state.parser);
     if (result != BRUCE_OK) {
         memory__free(load);
         return result;
+    }
+    /* Without CSS the page still loads, just unstyled. */
+    if (browser_css__create(display__width(), display__height(), &load->state.css) == BRUCE_OK &&
+        browser_style__create(load->state.css, &load->state.style) == BRUCE_OK) {
+        html__parser_report_elements(load->state.parser, true);
+        browser_page__set_theme(&load->state);
+    } else {
+        browser_css__destroy(load->state.css);
+        load->state.css = NULL;
     }
 
     const char *headers[] = {"User-Agent", BROWSER_PAGE_USER_AGENT};
@@ -180,7 +428,7 @@ browser_page__load_start(const char *url, browser_document_t *doc, browser_page_
     };
     result = http__request_start(&request, &load->job);
     if (result != BRUCE_OK) {
-        html__parser_destroy(load->state.parser);
+        browser_page__free_state(&load->state);
         memory__free(load);
         return result;
     }
@@ -188,40 +436,129 @@ browser_page__load_start(const char *url, browser_document_t *doc, browser_page_
     return BRUCE_OK;
 }
 
+/* Keeps HTML that can't be parsed yet. Past the limit the page is cut short. */
+static void browser_page__hold(browser_page_load_t *load, const char *data, size_t len) {
+    if (!browser_ext__reserve(
+            (const void **)&load->hold, &load->hold_cap, load->hold_len, len, 4096u, BROWSER_PAGE_MAX_RESPONSE_BYTES
+        ) ||
+        memory__external_memcpy(load->hold, load->hold_len, data, len) != BRUCE_OK) {
+        load->state.doc->truncated = true;
+        return;
+    }
+    load->hold_len += len;
+}
+
+/* Parses as much of `data` as the parser takes, holding the rest. */
+static void browser_page__parse(browser_page_load_t *load, const char *data, size_t len) {
+    size_t used = 0;
+    (void)html__parser_feed_partial(load->state.parser, data, len, &used);
+    if (used < len) browser_page__hold(load, data + used, len - used);
+}
+
+/* Reads one piece of the HTML response. While a stylesheet loads it is only
+ * held: that keeps the HTML request moving, so on a board with a single HTTP
+ * worker the stylesheet request behind it still gets its turn. */
+static bool browser_page__read_html(browser_page_load_t *load, char *chunk, bool hold_only) {
+    if (hold_only && load->hold_len + BROWSER_PAGE_READ_CHUNK > BROWSER_PAGE_MAX_RESPONSE_BYTES) return false;
+    size_t len = 0;
+    bruce_result_t result =
+        http__request_read(load->job, chunk, BROWSER_PAGE_READ_CHUNK, &len, &load->status_code);
+    if (result == BRUCE_OK && len > 0) {
+        load->received += len;
+        if (hold_only) browser_page__hold(load, chunk, len);
+        else browser_page__parse(load, chunk, len);
+        return true;
+    }
+    if (result == BRUCE_ERR_BUSY) return false;
+    load->html_done = true;
+    load->html_result = result;
+    return true;
+}
+
+static void browser_page__end_sheet(browser_page_load_t *load) {
+    if (load->css_active) http__request_cancel(load->css_job);
+    load->css_active = false;
+    browser_css__end_sheet(load->state.css);
+}
+
+static void browser_page__start_sheet(browser_page_load_t *load) {
+    const char *url = load->state.sheets[load->sheet_next++];
+    const char *headers[] = {"User-Agent", BROWSER_PAGE_USER_AGENT};
+    bruce_http_request_t request = {
+        .url = url,
+        .method = "GET",
+        .headers = headers,
+        .header_count = 1,
+        .max_response_bytes = BROWSER_PAGE_MAX_SHEET_BYTES,
+        .stream = true,
+    };
+    if (http__request_start(&request, &load->css_job) != BRUCE_OK) return; /* Skipped: the page shows without it. */
+    load->css_active = true;
+    browser_css__begin_sheet(load->state.css);
+}
+
+static bool browser_page__read_sheet(browser_page_load_t *load, char *chunk) {
+    size_t len = 0;
+    int status = 0;
+    bruce_result_t result = http__request_read(load->css_job, chunk, BROWSER_PAGE_READ_CHUNK, &len, &status);
+    if (result == BRUCE_ERR_BUSY) return false;
+    if (result != BRUCE_OK || len == 0 || status >= 400) {
+        if (result != BRUCE_OK || len == 0) load->css_active = false; /* The job is over and forgotten. */
+        browser_page__end_sheet(load);
+        return true;
+    }
+    browser_css__feed(load->state.css, chunk, len);
+    return true;
+}
+
+/* One piece of work; false when it is waiting on the network. */
+static bool browser_page__work(browser_page_load_t *load, char *chunk) {
+    if (load->css_active) {
+        bool progress = browser_page__read_sheet(load, chunk);
+        if (!load->html_done && browser_page__read_html(load, chunk, true)) progress = true;
+        return progress;
+    }
+    if (load->sheet_next < load->state.sheet_count) {
+        browser_page__start_sheet(load);
+        return true;
+    }
+    if (load->hold_pos < load->hold_len) {
+        size_t len = load->hold_len - load->hold_pos;
+        if (len > BROWSER_PAGE_READ_CHUNK) len = BROWSER_PAGE_READ_CHUNK;
+        size_t used = 0;
+        (void)html__parser_feed_partial(load->state.parser, load->hold + load->hold_pos, len, &used);
+        load->hold_pos += used;
+        if (load->hold_pos >= load->hold_len) load->hold_pos = load->hold_len = 0;
+        return true;
+    }
+    if (load->html_done) {
+        load->result = load->html_result;
+        browser_page__finish(load);
+        return true;
+    }
+    return browser_page__read_html(load, chunk, false);
+}
+
 bruce_result_t
 browser_page__load_step(browser_page_load_t *load, int *out_status_code, size_t *out_received) {
     if (load == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
-    bruce_result_t result = load->done ? load->result : BRUCE_ERR_BUSY;
     char chunk[BROWSER_PAGE_READ_CHUNK];
     for (int i = 0; i < BROWSER_PAGE_READS_PER_STEP && !load->done; ++i) {
-        size_t len = 0;
-        result = http__request_read(load->job, chunk, sizeof(chunk), &len, &load->status_code);
-        if (result == BRUCE_OK && len > 0) {
-            result = html__parser_feed(load->state.parser, chunk, len);
-            load->received += len;
-            if (result == BRUCE_OK) {
-                result = BRUCE_ERR_BUSY;
-                continue;
-            }
-            http__request_cancel(load->job);
-        }
-        if (result != BRUCE_ERR_BUSY) {
-            load->result = result;
-            browser_page__finish(load);
-        }
-        break;
+        if (!browser_page__work(load, chunk)) break;
     }
     if (out_status_code != NULL) *out_status_code = load->status_code;
     if (out_received != NULL) *out_received = load->received;
-    return result;
+    return load->done ? load->result : BRUCE_ERR_BUSY;
 }
 
 void browser_page__load_end(browser_page_load_t *load) {
     if (load == NULL) return;
+    if (load->css_active) http__request_cancel(load->css_job);
     if (!load->done) {
         http__request_cancel(load->job);
         browser_page__finish(load);
     }
-    html__parser_destroy(load->state.parser);
+    browser_page__free_state(&load->state);
+    if (load->hold != NULL) (void)memory__external_free(load->hold);
     memory__free(load);
 }

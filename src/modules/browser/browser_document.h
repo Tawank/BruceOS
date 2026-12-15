@@ -46,15 +46,28 @@
 #define BROWSER_MAX_LINKS 256u
 #define BROWSER_MAX_IMAGES 64u
 #define BROWSER_MAX_ANCHORS 128u
+/* Distinct text styles one page may use; past it text gets the default style. */
+#define BROWSER_MAX_STYLES 255u
 
 typedef enum {
     BROWSER_ITEM_TEXT,
     BROWSER_ITEM_IMAGE,
     BROWSER_ITEM_LINE_BREAK,
     BROWSER_ITEM_PARAGRAPH_BREAK,
+    /* A block with a CSS background starts (its color is the item's style
+     * background) and ends; text in between is drawn on that background. */
+    BROWSER_ITEM_BLOCK_START,
+    BROWSER_ITEM_BLOCK_END,
+    /* A table: rows and cells start where these items are and end at the
+     * next row, cell or table end. The items' style holds their background
+     * and the cell's alignment. Tables inside a cell are flattened into it. */
+    BROWSER_ITEM_TABLE_START,
+    BROWSER_ITEM_TABLE_ROW,
+    BROWSER_ITEM_TABLE_CELL,
+    BROWSER_ITEM_TABLE_END,
 } browser_item_kind_t;
 
-/* Packed to 10 bytes (down from 24 as plain `int`/`size_t` fields) -- this is
+/* Packed to 12 bytes (down from 24 as plain `int`/`size_t` fields) -- this is
  * the one array that's never moved off the internal heap (see the comment
  * above), and BROWSER_MAX_ITEMS=1024 of them is otherwise the single largest
  * internal-RAM consumer the browser module has. Every field's range is
@@ -68,11 +81,29 @@ typedef struct {
     int16_t image_index;   /* BROWSER_ITEM_IMAGE only; index into images[]. */
     uint16_t text_offset;  /* BROWSER_ITEM_TEXT: byte offset into text_pool. */
     uint16_t text_len;
+    uint8_t style;         /* Index into styles[]; 0 is the default look. */
 } browser_item_t;
 
 _Static_assert(BROWSER_MAX_TEXT_BYTES - 1 <= 0xFFFFu, "text_offset/text_len no longer fit uint16_t");
 _Static_assert(BROWSER_MAX_LINKS <= 0x7FFFu, "link_index no longer fits int16_t");
 _Static_assert(BROWSER_MAX_IMAGES <= 0x7FFFu, "image_index no longer fits int16_t");
+_Static_assert(BROWSER_MAX_STYLES <= 0xFFu, "style no longer fits uint8_t");
+
+#define BROWSER_STYLE_COLOR (1u << 0)      /* `color` replaces the theme's text, link or heading color. */
+#define BROWSER_STYLE_BACKGROUND (1u << 1) /* `background` is drawn behind the text, or fills a block. */
+#define BROWSER_STYLE_BOLD (1u << 2)
+#define BROWSER_STYLE_CENTER (1u << 3)
+#define BROWSER_STYLE_RIGHT (1u << 4)
+#define BROWSER_STYLE_HEADER (1u << 5) /* On a table cell: a <th>. */
+
+/* How one run of text, or a block, looks: the page's CSS reduced to what the
+ * screen can show. Most pages use only a handful of these. */
+typedef struct {
+    uint16_t color;      /* RGB565, with BROWSER_STYLE_COLOR. */
+    uint16_t background; /* RGB565, with BROWSER_STYLE_BACKGROUND. */
+    uint8_t flags;       /* BROWSER_STYLE_* */
+    uint8_t scale_half;  /* Text size the page asked for, as display__set_text_size() x2; 0 for the default. */
+} browser_item_style_t;
 
 typedef struct {
     char url[BROWSER_URL_MAX];
@@ -107,6 +138,15 @@ typedef struct {
     browser_item_t *items;
     size_t item_count;
     size_t item_cap;
+
+    /* Read on every draw like items, so also on the internal heap. styles[0]
+     * is the default look. */
+    browser_item_style_t *styles;
+    size_t style_count;
+    size_t style_cap;
+    size_t block_count; /* BROWSER_ITEM_BLOCK_START items. */
+    bool has_page_background;
+    uint16_t page_background; /* RGB565: the <html>/<body> background, with has_page_background. */
 
     const browser_link_t *links; /* Externally backed -- see the comment above. */
     size_t link_count;
@@ -148,7 +188,29 @@ void browser_document__set_title(browser_document_t *doc, const char *title, siz
  * before this one (one intervening break allowed) is folded into it instead
  * of appended separately -- see browser_document__fold_repeated_text() in the
  * .c file. */
-void browser_document__add_text(browser_document_t *doc, const char *text, size_t len, int heading_level, int link_index);
+void browser_document__add_text(
+    browser_document_t *doc, const char *text, size_t len, int heading_level, int link_index, uint8_t style
+);
+
+/* Returns the index of `style` in doc->styles, adding it if new; 0 (the
+ * default) once BROWSER_MAX_STYLES are in use. */
+uint8_t browser_document__intern_style(browser_document_t *doc, const browser_item_style_t *style);
+
+/* Starts or ends a block drawn on `style`'s background. */
+void browser_document__add_block(browser_document_t *doc, bool start, uint8_t style);
+
+void browser_document__set_page_background(browser_document_t *doc, uint16_t color);
+
+/* Adds a BROWSER_ITEM_TABLE_* item. */
+void browser_document__add_table_item(browser_document_t *doc, browser_item_kind_t kind, uint8_t style);
+
+/* Grows an external-memory array (see memory__external_malloc()) to hold at
+ * least `used + extra` bytes, keeping the `used` bytes already in it. Starts
+ * at `initial` bytes and never exceeds `hard_max`. Shared by the browser's
+ * other external arrays. */
+bool browser_ext__reserve(
+    const void **data, size_t *capacity, size_t used, size_t extra, size_t initial, size_t hard_max
+);
 
 /* Registers a link target and returns its index for use as add_text()'s
  * `link_index`, or -1 once BROWSER_MAX_LINKS is reached (the surrounding text

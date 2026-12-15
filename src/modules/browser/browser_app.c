@@ -132,7 +132,7 @@ static void browser_app__finish_load(
         browser_document__set_title(state->doc, "Error", 5);
         char message[96];
         snprintf(message, sizeof(message), "Could not %s: %s", failed_to, result__to_string(result));
-        browser_document__add_text(state->doc, message, strlen(message), 0, -1);
+        browser_document__add_text(state->doc, message, strlen(message), 0, -1, 0);
     } else if (status_code < 200 || status_code >= 300) {
         char note[32];
         snprintf(note, sizeof(note), "HTTP %d", status_code);

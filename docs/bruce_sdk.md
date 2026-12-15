@@ -12524,6 +12524,18 @@ typedef enum {
     BRUCE_HTML_EVENT_PARAGRAPH_BREAK,/* End of a block element such as <p>, <div>, or a <ul>/<ol>. */
     BRUCE_HTML_EVENT_LANDMARK_START, /* <main>/<article>/<nav>/<footer> open; `value` is a bruce_html_landmark_t. */
     BRUCE_HTML_EVENT_LIST_ITEM_START,/* <li> open; `value` is its <ul>/<ol> nesting depth (1 = not nested). */
+    /* The events below come only after html__parser_report_elements(). */
+    BRUCE_HTML_EVENT_ELEMENT_START,  /* Any start tag. `text` is the lowercase tag name, `class_name`
+                                       * and `style` its class and style attributes, `alt` its id and
+                                       * `media` its media attribute (each may be empty). `value` is 1
+                                       * for an element with no end tag
+                                       * (<img>, <br>, "<x/>"): its ELEMENT_END follows straight away.
+                                       * Comes before the tag's other events. */
+    BRUCE_HTML_EVENT_ELEMENT_END,    /* Any end tag, matched or not. `text` is the lowercase tag name. Comes
+                                       * after the tag's other events. */
+    BRUCE_HTML_EVENT_STYLE_TEXT,     /* A piece of a <style> element's CSS; the pieces arrive in order. */
+    BRUCE_HTML_EVENT_STYLESHEET,     /* <link rel="stylesheet">: `text` is the resolved URL, `media`
+                                       * its media attribute (may be empty). */
 } bruce_html_event_type_t;
 ```
 
@@ -12556,6 +12568,14 @@ typedef struct {
     const char *alt;
     size_t alt_len;
     int value;
+    /* BRUCE_HTML_EVENT_ELEMENT_START only; empty otherwise. */
+    const char *class_name;
+    size_t class_name_len;
+    const char *style;
+    size_t style_len;
+    /* BRUCE_HTML_EVENT_ELEMENT_START and BRUCE_HTML_EVENT_STYLESHEET; empty otherwise. */
+    const char *media;
+    size_t media_len;
 } bruce_html_event_t;
 ```
 
@@ -12634,6 +12654,86 @@ across calls.
 ### Returns
 
 `bruce_result_t`
+
+
+---
+
+## html__parser_report_elements()
+
+```c
+void html__parser_report_elements(bruce_html_parser_t *parser, bool enable);
+```
+
+Turns element and style events on or off.
+
+Off by default. On, the parser also reports every start and end tag, the
+text of <style> elements and <link rel="stylesheet"> URLs (see
+BRUCE_HTML_EVENT_ELEMENT_START and the events after it), so a caller can
+apply CSS. Long attribute values are cut to 400 bytes.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `parser` | `bruce_html_parser_t *` | Parser to change. |
+| `enable` | `bool` | True to report the events. |
+
+### Returns
+
+`void`
+
+
+---
+
+## html__parser_feed_partial()
+
+```c
+bruce_result_t
+html__parser_feed_partial(bruce_html_parser_t *parser, const void *data, size_t len, size_t *out_used);
+```
+
+Feeds HTML bytes, stopping early if the callback calls html__parser_pause().
+
+Works like html__parser_feed(), but when the event callback calls
+html__parser_pause() the parser stops right after the byte that caused
+that event. Feed the remaining bytes (from `data + *out_used`) later, for
+example once a stylesheet has been fetched.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `parser` | `bruce_html_parser_t *` | Parser to feed. |
+| `data` | `const void *` | HTML bytes to parse. |
+| `len` | `size_t` | Number of bytes in data. |
+| `out_used` | `size_t *` | Receives how many bytes were parsed; less than len only when paused. |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## html__parser_pause()
+
+```c
+void html__parser_pause(bruce_html_parser_t *parser);
+```
+
+Asks html__parser_feed_partial() to stop after the current event.
+
+Call it from the event callback. html__parser_feed() ignores it.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `parser` | `bruce_html_parser_t *` | The parser whose callback is running. |
+
+### Returns
+
+`void`
 
 
 ---
