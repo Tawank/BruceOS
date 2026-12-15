@@ -365,7 +365,7 @@ static void desktop__build(desktop_t *desktop) {
     desktop->width = display__screen_width();
     desktop->height = display__screen_height();
     desktop->epaper = display__is_epaper();
-    bool touch = input__has_touch();
+    bool touch = input__has_touchscreen(); /* Finger-sized; a mouse points precisely. */
     desktop->work_height = desktop->height - (touch ? 26 : 20) * scale;
     desktop->title_height = (touch ? 20 : 15) * scale;
     desktop->title_button = (touch ? 22 : 16) * scale;

@@ -312,6 +312,14 @@ bool input__has_touch(void) {
 #endif
 }
 
+bool input__has_touchscreen(void) {
+#if CONFIG_BRUCE_TOUCH_ENABLED
+    return true;
+#else
+    return false;
+#endif
+}
+
 _Static_assert(sizeof(bruce_input_event_t) == 32, "bruce_input_event_t size is part of the app ABI");
 
 #define INPUT__SWIPE_PX 30

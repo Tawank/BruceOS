@@ -624,12 +624,12 @@ bruce_result_t dialog__gui_choice(
     bool search = o->query != NULL;
     bool grid = o->layout == BRUCE_DIALOG_LAYOUT_GRID && !compact;
     bool has_title = title != NULL && title[0] != '\0';
-    /* Touchscreens get finger-sized rows, a tap picks a choice, a drag
-     * scrolls, and the selection only shows once a navigation key is used.
-     * A preview tile takes touches too, but keeps its small rows. */
+    /* With touch or a mouse a tap picks a choice, a drag scrolls, and the
+     * selection only shows once a navigation key is used. Rows are
+     * finger-sized on a touchscreen only, and not in a preview tile. */
     bool touch = input__has_touch();
     int list_row_h = DIALOG__CHAR_H * text_size + 2 * scale;
-    if (touch && !compact && list_row_h < DIALOG__TOUCH_ROW_H * scale) list_row_h = DIALOG__TOUCH_ROW_H * scale;
+    if (input__has_touchscreen() && !compact && list_row_h < DIALOG__TOUCH_ROW_H * scale) list_row_h = DIALOG__TOUCH_ROW_H * scale;
     int title_h = bars || has_title ? char_h + 4 * scale : 0;
     int footer_h = bars && !compact ? char_h + 4 * scale : 0;
     int message_h = search                                                  ? char_h + 4 * scale

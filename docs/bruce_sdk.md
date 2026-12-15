@@ -14558,6 +14558,21 @@ True if the device has a touchscreen, or a mouse is attached (BRUCE_INPUT_TOUCH 
 
 ---
 
+## input__has_touchscreen()
+
+```c
+bool input__has_touchscreen(void);
+```
+
+True if the device has a touchscreen: size what is tapped for a finger (taller rows, bigger buttons). A mouse alone points precisely, so input__has_touch() is true with it but this is not.
+
+### Returns
+
+`bool`
+
+
+---
+
 ## input__has_keyboard()
 
 ```c

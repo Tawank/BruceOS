@@ -212,6 +212,13 @@ bool input__check(int32_t code, bool consume);
 /** @brief True if the device has a touchscreen, or a mouse is attached (BRUCE_INPUT_TOUCH events). */
 bool input__has_touch(void);
 
+/**
+ * @brief True if the device has a touchscreen: size what is tapped for a
+ * finger (taller rows, bigger buttons). A mouse alone points precisely, so
+ * input__has_touch() is true with it but this is not.
+ */
+bool input__has_touchscreen(void);
+
 /** @brief True if the device has a keyboard (letter and arrow keys), not just a few buttons. */
 bool input__has_keyboard(void);
 

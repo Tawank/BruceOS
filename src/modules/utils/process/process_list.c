@@ -43,7 +43,7 @@ static process_list_layout_t process_list__layout(void) {
     (void)display__get_font_metrics(&char_w, &char_h);
     process_list_layout_t l = {.char_w = char_w, .char_h = char_h, .bar_h = char_h + 3};
     l.row_h = l.bar_h;
-    if (input__has_touch() && l.row_h < PROCESS_LIST__TOUCH_ROW_H) l.row_h = PROCESS_LIST__TOUCH_ROW_H;
+    if (input__has_touchscreen() && l.row_h < PROCESS_LIST__TOUCH_ROW_H) l.row_h = PROCESS_LIST__TOUCH_ROW_H;
     int w = display__width();
     l.button_y = l.bar_h + 3;
     l.preview_w = (w - 3 * PROCESS_LIST__PAD) * 2 / 3;
