@@ -60,7 +60,7 @@ typedef struct {
     char signal_title[RF_VIEWS_LINE_MAX];
     char signal_detail[RF_VIEWS_LINE_MAX];
     char last[RF_VIEWS_LINE_MAX];
-    char captures_title[24];
+    char captures_title[48];
     char captures[RF_MODEL_CAPTURES][RF_VIEWS_LINE_MAX];
     int32_t press_x; /* A drag on the signal pans it. */
     int32_t drag_x;

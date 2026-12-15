@@ -206,6 +206,7 @@ static const char *rf_model__merge(rf_model_t *model, const bruce_rf_burst_t *bu
     model->captures[0].burst = *burst;
     model->captures[0].repeats = 1;
     model->captures[0].last_ms = burst->time_ms;
+    model->captures[0].marked = false;
     /* The same entry stays picked, unless it was the newest. */
     if (model->capture_selected > 0 && model->capture_selected + 1 < model->capture_count) model->capture_selected++;
     news->capture = true;
@@ -244,6 +245,12 @@ const rf_capture_t *rf_model__selected(const rf_model_t *model) {
 
 void rf_model__select_capture(rf_model_t *model, size_t index) {
     if (index < model->capture_count) model->capture_selected = index;
+}
+
+size_t rf_model__marked_count(const rf_model_t *model) {
+    size_t count = 0;
+    for (size_t i = 0; i < model->capture_count; ++i) count += model->captures[i].marked;
+    return count;
 }
 
 void rf_model__format_khz(uint32_t khz, char *out, size_t size) {

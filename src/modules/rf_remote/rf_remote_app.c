@@ -379,8 +379,9 @@ static bool rf_remote_app__new_path(char *path, size_t size) {
     }
 }
 
-/* Moves the signal in `signal_path` into `remote_path`, a new remote when
- * it doesn't exist, naming its button; `out_index` gets where it went. */
+/* Moves the signals in `signal_path` into `remote_path`, a new remote when
+ * it doesn't exist, naming their buttons; `out_index` gets where the first
+ * went. */
 static bruce_result_t rf_remote_app__move_in(const char *signal_path, const char *remote_path, size_t *out_index) {
     rf_remote_t *remote = memory__calloc(1, sizeof(*remote));
     if (remote == NULL) return BRUCE_ERR_NO_MEMORY;
@@ -390,8 +391,17 @@ static bruce_result_t rf_remote_app__move_in(const char *signal_path, const char
     size_t before = remote->count;
     if (result == BRUCE_OK) result = rf_remote__add_file(remote, signal_path);
     if (result == BRUCE_OK) {
-        rf_remote_signal_t *signal = &remote->signals[before];
-        (void)rf_remote_app__ask_name("Name this button", signal->name, sizeof(signal->name));
+        for (size_t i = before; i < remote->count; ++i) {
+            rf_remote_signal_t *signal = &remote->signals[i];
+            char title[32];
+            if (remote->count - before > 1) {
+                snprintf(title, sizeof(title), "Name button %u of %u", (unsigned)(i - before + 1),
+                         (unsigned)(remote->count - before));
+            } else {
+                snprintf(title, sizeof(title), "Name this button");
+            }
+            (void)rf_remote_app__ask_name(title, signal->name, sizeof(signal->name));
+        }
         result = rf_remote__save(remote, remote_path);
     }
     if (result == BRUCE_OK) (void)storage__remove(signal_path);
@@ -401,8 +411,8 @@ static bruce_result_t rf_remote_app__move_in(const char *signal_path, const char
     return result;
 }
 
-/* "rf_remote import <file>", from the scanner's Save: the signal goes to a
- * new remote or one there is, or stays in its own file. */
+/* "rf_remote import <file>", from the scanner's Save: its signals go to a
+ * new remote or one there is, or stay in their own file. */
 static bruce_result_t rf_remote_app__import(const char *signal_path) {
     const bruce_dialog_choice_t choices[] = {
         {.label = "Add to a remote", .icon_name = "plus"},

@@ -30,6 +30,7 @@ typedef struct {
     char told[BRUCE_NOTIFICATION_TEXT_MAX];
     uint64_t spectrum_ms;
     bool spectrum_stale;
+    char select_lines[RF_MODEL_CAPTURES][RF_VIEWS_LINE_MAX]; /* The select list's, off the small stack. */
 } rf_gui_t;
 
 static void rf_gui__repaint(void) { lv_obj_invalidate(lv_screen_active()); }
@@ -76,6 +77,77 @@ static void rf_gui__save(rf_gui_t *gui) {
     }
     snprintf(text, sizeof(text), "Saving failed: %s", result__to_string(result));
     rf_gui__message(BRUCE_DIALOG_ERROR, text);
+}
+
+/* The selected captures into one file, as a remote's buttons. */
+static void rf_gui__save_selected(rf_gui_t *gui) {
+    rf_model_t *model = &gui->model;
+    const bruce_rf_burst_t *bursts[RF_MODEL_CAPTURES];
+    size_t count = 0;
+    /* Oldest first: the order they were pressed in. */
+    for (size_t i = model->capture_count; i-- > 0;) {
+        if (model->captures[i].marked) bursts[count++] = &model->captures[i].burst;
+    }
+    if (count == 0) {
+        rf_gui__message(BRUCE_DIALOG_INFO, "No signals selected");
+        return;
+    }
+    char path[64], text[96];
+    bruce_result_t result = rf_sub__save_many(bursts, count, path, sizeof(path));
+    if (result != BRUCE_OK) {
+        snprintf(text, sizeof(text), "Saving failed: %s", result__to_string(result));
+        rf_gui__message(BRUCE_DIALOG_ERROR, text);
+        return;
+    }
+    for (size_t i = 0; i < model->capture_count; ++i) model->captures[i].marked = false;
+    rf_views__refresh(&gui->views, RF_PANEL_CAPTURES);
+    rf_gui__to_remote(gui, path);
+}
+
+static void rf_gui__toggle_mark(rf_gui_t *gui, size_t index) {
+    if (index >= gui->model.capture_count) return;
+    gui->model.captures[index].marked = !gui->model.captures[index].marked;
+    rf_views__refresh(&gui->views, RF_PANEL_CAPTURES);
+}
+
+/* The captures with a switch each, to pick several to save at once. */
+static void rf_gui__select(rf_gui_t *gui) {
+    rf_model_t *model = &gui->model;
+    size_t selected = model->capture_selected;
+    for (;;) {
+        size_t count = model->capture_count, marked = rf_model__marked_count(model);
+        bruce_dialog_choice_t choices[RF_MODEL_CAPTURES + 3];
+        for (size_t i = 0; i < count; ++i) {
+            rf_model__describe(&model->captures[i], gui->select_lines[i], sizeof(gui->select_lines[i]));
+            choices[i] = (bruce_dialog_choice_t){
+                .label = gui->select_lines[i],
+                .icon_name = model->captures[i].marked ? "toggle-switch" : "toggle-switch-off",
+            };
+        }
+        char save[32];
+        snprintf(save, sizeof(save), "Save selected (%u)", (unsigned)marked);
+        size_t n = count, save_at = count, all_at, back_at;
+        if (marked > 0) choices[n++] = (bruce_dialog_choice_t){.label = save, .icon_name = "content-save"};
+        all_at = n;
+        choices[n++] = (bruce_dialog_choice_t){.label = marked == count ? "Clear all" : "Select all"};
+        back_at = n;
+        choices[n++] = (bruce_dialog_choice_t){.label = "Back"};
+        bruce_result_t result = dialog__choice_ex("Select signals", NULL, choices, n, &selected, BRUCE_DIALOG_WINDOW);
+        if (result != BRUCE_OK || selected == back_at) break;
+        if (selected < count) {
+            model->captures[selected].marked = !model->captures[selected].marked;
+        } else if (selected == all_at) {
+            for (size_t i = 0; i < count; ++i) model->captures[i].marked = marked != count;
+        } else if (marked > 0 && selected == save_at) {
+            (void)input__flush();
+            rf_gui__repaint();
+            rf_gui__save_selected(gui);
+            return;
+        }
+    }
+    (void)input__flush();
+    rf_gui__repaint();
+    rf_views__refresh(&gui->views, RF_PANEL_CAPTURES);
 }
 
 #define RF_GUI_REPLAY_REPEAT 3 /* A captured burst may hold one press's frames, or only a few. */
@@ -144,7 +216,10 @@ static void rf_gui__set_show_raw(rf_gui_t *gui, bool show_raw) {
  * panels on screen (follow and view to the spectrum, zoom to the signal),
  * and replay and save once there is a signal. */
 static void rf_gui__menu(rf_gui_t *gui) {
-    enum { NEXT_TAB, FOLLOW, VIEW, RAW, REPLAY, SAVE, ZOOM_IN, ZOOM_OUT, WHOLE, EXIT, BACK, ENTRIES };
+    enum { NEXT_TAB, FOLLOW, VIEW, RAW, REPLAY, SAVE, SELECT, SAVE_SELECTED, ZOOM_IN, ZOOM_OUT, WHOLE, EXIT, BACK, ENTRIES };
+    size_t marked = rf_model__marked_count(&gui->model);
+    char save_selected[32];
+    snprintf(save_selected, sizeof(save_selected), "Save selected (%u)", (unsigned)marked);
     const bruce_dialog_choice_t all[ENTRIES] = {
         [NEXT_TAB] = {.label = "Next tab", .value = "tab"},
         [FOLLOW] = {.label = gui->model.follow ? "Stop following" : "Follow strongest", .value = "follow"},
@@ -152,6 +227,8 @@ static void rf_gui__menu(rf_gui_t *gui) {
         [RAW] = {.label = gui->model.show_raw ? "Decoded signals only" : "Show raw signals", .value = "raw"},
         [REPLAY] = {.label = "Replay signal", .value = "replay"},
         [SAVE] = {.label = "Save .sub", .value = "save"},
+        [SELECT] = {.label = "Select signals", .value = "select"},
+        [SAVE_SELECTED] = {.label = save_selected, .value = "save_selected"},
         [ZOOM_IN] = {.label = "Zoom in", .value = "in"},
         [ZOOM_OUT] = {.label = "Zoom out", .value = "out"},
         [WHOLE] = {.label = "Whole signal", .value = "fit"},
@@ -163,7 +240,7 @@ static void rf_gui__menu(rf_gui_t *gui) {
     bool captured = rf_model__selected(&gui->model) != NULL;
     const bool shown[ENTRIES] = {
         [NEXT_TAB] = true, [FOLLOW] = spectrum,   [VIEW] = spectrum,   [RAW] = true,      [REPLAY] = captured,
-        [SAVE] = captured, [ZOOM_IN] = signal,    [ZOOM_OUT] = signal, [WHOLE] = signal, [EXIT] = true,
+        [SAVE] = captured, [SELECT] = captured, [SAVE_SELECTED] = marked > 0, [ZOOM_IN] = signal,    [ZOOM_OUT] = signal, [WHOLE] = signal, [EXIT] = true,
         [BACK] = true,
     };
     bruce_dialog_choice_t choices[ENTRIES];
@@ -192,6 +269,8 @@ static void rf_gui__menu(rf_gui_t *gui) {
     case RAW: rf_gui__set_show_raw(gui, !gui->model.show_raw); break;
     case REPLAY: rf_gui__replay(gui); break;
     case SAVE: rf_gui__save(gui); break;
+    case SELECT: rf_gui__select(gui); break;
+    case SAVE_SELECTED: rf_gui__save_selected(gui); break;
     case ZOOM_IN: rf_views__zoom(&gui->views, true); break;
     case ZOOM_OUT: rf_views__zoom(&gui->views, false); break;
     case WHOLE: rf_views__fit(&gui->views); break;
@@ -247,6 +326,7 @@ static void rf_gui__key(rf_gui_t *gui, const bruce_input_event_t *event) {
     else if (!key && code == 'f') rf_gui__set_follow(gui, !gui->model.follow);
     else if (!key && code == 'w') rf_gui__set_waterfall(gui, !gui->views.waterfall);
     else if (!key && code == 's') rf_gui__save(gui);
+    else if (!key && code == ' ') rf_gui__toggle_mark(gui, gui->model.capture_selected);
     else if (!key && code == 'r') rf_gui__replay(gui);
     else if (code == BRUCE_INPUT_CODE_SELECT || code == BRUCE_INPUT_CODE_BUTTON_A || code == '\r') rf_gui__menu(gui);
 }

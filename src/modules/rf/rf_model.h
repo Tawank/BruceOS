@@ -16,6 +16,7 @@ typedef struct {
     bruce_rf_burst_t burst;
     uint16_t repeats; /* The same signal again soon after: a held button. */
     uint64_t last_ms;
+    bool marked; /* Picked to be saved with others. */
 } rf_capture_t;
 
 typedef struct {
@@ -73,6 +74,7 @@ bruce_result_t rf_model__set_sweeping(rf_model_t *model, bool sweeping);
 uint32_t rf_model__khz(const rf_model_t *model);
 const rf_capture_t *rf_model__selected(const rf_model_t *model);
 void rf_model__select_capture(rf_model_t *model, size_t index);
+size_t rf_model__marked_count(const rf_model_t *model);
 
 /* One line about `capture`: "433.920 Princeton 4455C3 x3". */
 void rf_model__describe(const rf_capture_t *capture, char *out, size_t size);

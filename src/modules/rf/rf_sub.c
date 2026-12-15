@@ -49,8 +49,11 @@ size_t rf_sub__format(const bruce_rf_burst_t *burst, char *out, size_t size) {
     return ok ? used : 0;
 }
 
-static bruce_result_t rf_sub__new_path(const bruce_rf_burst_t *burst, char *out_path, size_t path_size) {
-    const char *name = burst->decoded && burst->code.rcswitch != 0 ? burst->code.protocol : "raw";
+/* Named after the one burst's protocol, or "signals" for several. */
+static bruce_result_t rf_sub__new_path(const bruce_rf_burst_t *const *bursts, size_t count, char *out_path,
+                                       size_t path_size) {
+    const bruce_rf_burst_t *burst = bursts[0];
+    const char *name = count > 1 ? "signals" : burst->decoded && burst->code.rcswitch != 0 ? burst->code.protocol : "raw";
     (void)storage__mkdir(RF_SUB_DIR);
     bool exists = true;
     for (int n = 1; exists && n < 1000; ++n) {
@@ -71,12 +74,24 @@ static bruce_result_t rf_sub__write(const char *path, const char *text, size_t l
     return result == BRUCE_OK ? closed : result;
 }
 
-bruce_result_t rf_sub__save(const bruce_rf_burst_t *burst, char *out_path, size_t path_size) {
-    char *text = memory__malloc(RF_SUB_MAX);
+bruce_result_t rf_sub__save_many(const bruce_rf_burst_t *const *bursts, size_t count, char *out_path, size_t path_size) {
+    if (count == 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    size_t size = RF_SUB_MAX * count;
+    char *text = memory__malloc(size);
     if (text == NULL) return BRUCE_ERR_NO_MEMORY;
-    size_t length = rf_sub__format(burst, text, RF_SUB_MAX);
-    bruce_result_t result = length == 0 ? BRUCE_ERR_RESOURCE_LIMIT : rf_sub__new_path(burst, out_path, path_size);
+    size_t length = 0;
+    bruce_result_t result = BRUCE_OK;
+    for (size_t i = 0; i < count && result == BRUCE_OK; ++i) {
+        size_t added = rf_sub__format(bursts[i], text + length, size - length);
+        if (added == 0) result = BRUCE_ERR_RESOURCE_LIMIT;
+        length += added;
+    }
+    if (result == BRUCE_OK) result = rf_sub__new_path(bursts, count, out_path, path_size);
     if (result == BRUCE_OK) result = rf_sub__write(out_path, text, length);
     memory__free(text);
     return result;
+}
+
+bruce_result_t rf_sub__save(const bruce_rf_burst_t *burst, char *out_path, size_t path_size) {
+    return rf_sub__save_many(&burst, 1, out_path, path_size);
 }

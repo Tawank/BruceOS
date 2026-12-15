@@ -511,13 +511,22 @@ static void rf_views__update_text(rf_views_t *views) {
         snprintf(views->row_dbm[i], sizeof(views->row_dbm[i]), "%4d", model->dbm[i]);
     }
     rf_views__update_signal_text(views);
-    snprintf(views->captures_title, sizeof(views->captures_title),
-             model->capture_count == 0 ? "No captures yet" : "Captures (%u)", (unsigned)model->capture_count);
+    size_t marked = rf_model__marked_count(model);
+    char *title = views->captures_title;
+    size_t title_size = sizeof(views->captures_title);
+    unsigned count = (unsigned)model->capture_count;
+    if (count == 0) snprintf(title, title_size, "No captures yet");
+    else if (marked == 0) snprintf(title, title_size, "Captures (%u)", count);
+    else snprintf(title, title_size, "Captures (%u, %u selected)", count, (unsigned)marked);
+    char line[RF_VIEWS_LINE_MAX];
     for (size_t i = 0; i < model->capture_count; ++i) {
-        rf_model__describe(&model->captures[i], views->captures[i], sizeof(views->captures[i]));
+        rf_model__describe(&model->captures[i], line, sizeof(line));
+        snprintf(views->captures[i], sizeof(views->captures[i]), "%s%.*s", model->captures[i].marked ? "* " : "",
+                 (int)(sizeof(views->captures[i]) - 3), line);
     }
+    if (model->capture_count > 0) rf_model__describe(&model->captures[0], line, sizeof(line));
     snprintf(views->last, sizeof(views->last), "Last: %.*s", (int)(sizeof(views->last) - 7),
-             model->capture_count > 0 ? views->captures[0] : "none yet");
+             model->capture_count > 0 ? line : "none yet");
 }
 
 void rf_views__show(rf_views_t *views) {
