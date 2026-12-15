@@ -58,7 +58,7 @@ set(BRUCE_SELFTEST_SOURCES
 
 # BLE scanning's host-stack backend: NimBLE on every BLE-only target (see
 # boards/*/sdkconfig.defaults.esp32s3), Bluedroid where Classic BT HID host
-# (bluetooth_hid.c) also needs it. Mirrors the same choice in ESP-IDF's own
+# (bluetooth_hid_host.c) also needs it. Mirrors the same choice in ESP-IDF's own
 # esp_hid/CMakeLists.txt.
 if(CONFIG_BT_NIMBLE_ENABLED)
     set(BRUCE_BLUETOOTH_BACKEND_SRC "core/bluetooth/bluetooth_nimble.c")
@@ -95,8 +95,8 @@ idf_component_register(SRCS
                     "core/base64/base64.c"
                     "core/bluetooth/bluetooth.c"
                     "${BRUCE_BLUETOOTH_BACKEND_SRC}"
-                    "core/bluetooth/bluetooth_hid.c"
-                    "core/bluetooth/bluetooth_keyboard.c"
+                    "core/bluetooth/bluetooth_hid_host.c"
+                    "core/bluetooth/bluetooth_hid_device.c"
                     "core/cellular/cellular.c"
                     "core/cellular/cmux.c"
                     "core/clock/clock.c"
@@ -216,7 +216,7 @@ idf_component_register(SRCS
                     "modules/bnu/bnu_compress_app.c"
                     "modules/bnu/bnu_archive_app.c"
                     "modules/bluetooth/bluetooth_app.c"
-                    "modules/bluetooth_hid/bluetooth_hid_app.c"
+                    "modules/bluetooth_hid_host/bluetooth_hid_host_app.c"
                     "hal/hal.c"
                     "hal/hal_battery.c"
                     "hal/hal_charger.c"
@@ -749,10 +749,10 @@ target_include_directories(bruce_sdk_builtin_bluetooth_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/bluetooth")
 
-add_library(bruce_sdk_builtin_bluetooth_hid_check OBJECT "modules/bluetooth_hid/bluetooth_hid_app.c")
-target_include_directories(bruce_sdk_builtin_bluetooth_hid_check PRIVATE
+add_library(bruce_sdk_builtin_bluetooth_hid_host_check OBJECT "modules/bluetooth_hid_host/bluetooth_hid_host_app.c")
+target_include_directories(bruce_sdk_builtin_bluetooth_hid_host_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
-                           "${CMAKE_CURRENT_LIST_DIR}/modules/bluetooth_hid")
+                           "${CMAKE_CURRENT_LIST_DIR}/modules/bluetooth_hid_host")
 
 add_library(bruce_sdk_builtin_ir_check OBJECT
             "modules/ir/ir_app.c"
@@ -1009,7 +1009,7 @@ set(BRUCE_ARGS_SDK_CHECK_TARGETS
     bruce_sdk_builtin_wifi_check
     bruce_sdk_builtin_webui_check
     bruce_sdk_builtin_bluetooth_check
-    bruce_sdk_builtin_bluetooth_hid_check
+    bruce_sdk_builtin_bluetooth_hid_host_check
     bruce_sdk_builtin_ir_check
     bruce_sdk_builtin_nrf24_check
     bruce_sdk_builtin_rf_check

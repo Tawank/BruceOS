@@ -136,7 +136,7 @@ CONFIG_ELF_LOADER_ESPIDF_SYMBOLS=n
 # the M5 Cardputer's wiring.
 
 # Host stack (Bluedroid vs NimBLE) is chosen per target below: esp32 keeps
-# Bluedroid for Classic BT HID host support (bluetooth_hid.c); every BLE-only
+# Bluedroid for Classic BT HID host support (bluetooth_hid_host.c); every BLE-only
 # target (esp32s3 and onward) uses NimBLE instead, since Bluedroid's dual-mode
 # footprint buys nothing there -- see sdkconfig.defaults.esp32/.esp32s3.
 CONFIG_BT_ENABLED=y

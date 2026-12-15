@@ -14,7 +14,8 @@
 #include "core_sdk/args.h"         // IWYU pragma: export
 #include "core_sdk/base64.h"       // IWYU pragma: export
 #include "core_sdk/bluetooth.h"    // IWYU pragma: export
-#include "core_sdk/bluetooth_hid.h" // IWYU pragma: export
+#include "core_sdk/bluetooth_hid_device.h" // IWYU pragma: export
+#include "core_sdk/bluetooth_hid_host.h" // IWYU pragma: export
 #include "core_sdk/cellular.h"     // IWYU pragma: export
 #include "core_sdk/clipboard.h"    // IWYU pragma: export
 #include "core_sdk/clock.h"        // IWYU pragma: export
@@ -30,6 +31,7 @@
 #include "core_sdk/haptic.h"       // IWYU pragma: export
 #include "core_sdk/motion.h"       // IWYU pragma: export
 #include "core_sdk/hash.h"         // IWYU pragma: export
+#include "core_sdk/hid.h"          // IWYU pragma: export
 #include "core_sdk/http.h"         // IWYU pragma: export
 #include "core_sdk/i2c.h"          // IWYU pragma: export
 #include "core_sdk/icon.h"         // IWYU pragma: export

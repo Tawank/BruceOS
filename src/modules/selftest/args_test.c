@@ -6,7 +6,7 @@
 #include "args.h"
 #include "core_sdk/app_runner.h"
 #include "modules/bluetooth/bluetooth_app.h"
-#include "modules/bluetooth_hid/bluetooth_hid_app.h"
+#include "modules/bluetooth_hid_host/bluetooth_hid_host_app.h"
 #include "modules/bnu/bnu_app.h"
 #include "modules/clock/clock_app.h"
 #include "modules/config/config_app.h"
@@ -86,7 +86,7 @@ static bool selftest__args_module_help(void) {
     typedef int (*entry_t)(int argc, char **argv);
     static const entry_t entries[] = {
         bluetooth_app_main,
-        bluetooth_hid_app_main,
+        bluetooth_hid_host_app_main,
         bnu_pwd_app_main,
         bnu_shutdown_app_main,
         bnu_reboot_app_main,

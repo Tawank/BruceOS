@@ -8,28 +8,30 @@
 #include "core_sdk/result.h"
 
 /**
- * @brief Bluetooth keyboard and gamepad connections.
+ * @brief Bruce uses a Bluetooth keyboard or gamepad (Classic Bluetooth: the original ESP32).
+ *
+ * The other way around, Bruce as one: bluetooth_hid_device.h.
  */
 
 typedef enum {
-    BRUCE_BLUETOOTH_HID_UNKNOWN = 0,
-    BRUCE_BLUETOOTH_HID_KEYBOARD,
-    BRUCE_BLUETOOTH_HID_GAMEPAD,
-} bluetooth_hid__usage_t;
+    BRUCE_BLUETOOTH_HID_HOST_UNKNOWN = 0,
+    BRUCE_BLUETOOTH_HID_HOST_KEYBOARD,
+    BRUCE_BLUETOOTH_HID_HOST_GAMEPAD,
+} bluetooth_hid_host__usage_t;
 
 typedef struct {
     uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN];
     int8_t rssi;
-    bluetooth_hid__usage_t usage;
+    bluetooth_hid_host__usage_t usage;
     char name[BRUCE_BLUETOOTH_NAME_MAX + 1];
-} bluetooth_hid__device_t;
+} bluetooth_hid_host__device_t;
 
 /**
  * @brief Whether Classic Bluetooth HID is available on this target.
  *
  * Only targets with a Classic-capable radio support it.
  */
-bool bluetooth_hid__is_supported(void);
+bool bluetooth_hid_host__is_supported(void);
 
 /**
  * @brief Scans for nearby Classic Bluetooth HID devices.
@@ -42,7 +44,7 @@ bool bluetooth_hid__is_supported(void);
  * @param capacity Number of entries devices can hold.
  * @param timeout_ms Scan duration in milliseconds.
  */
-int bluetooth_hid__scan(bluetooth_hid__device_t *devices, size_t capacity, uint32_t timeout_ms);
+int bluetooth_hid_host__scan(bluetooth_hid_host__device_t *devices, size_t capacity, uint32_t timeout_ms);
 
 /**
  * @brief Connects to a Classic Bluetooth HID device.
@@ -51,17 +53,17 @@ int bluetooth_hid__scan(bluetooth_hid__device_t *devices, size_t capacity, uint3
  * @param timeout_ms Connection timeout in milliseconds.
  */
 bruce_result_t
-bluetooth_hid__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint32_t timeout_ms);
+bluetooth_hid_host__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint32_t timeout_ms);
 
 /**
  * @brief Disconnects the currently connected Classic Bluetooth HID device, if any.
  */
-bruce_result_t bluetooth_hid__disconnect(void);
+bruce_result_t bluetooth_hid_host__disconnect(void);
 
 /**
  * @brief Whether a Classic Bluetooth HID device is currently connected.
  */
-bool bluetooth_hid__is_connected(void);
+bool bluetooth_hid_host__is_connected(void);
 
 /**
  * @brief Returns the currently connected HID device's identity.
@@ -69,4 +71,4 @@ bool bluetooth_hid__is_connected(void);
  * @param out_device Receives the connected device's identity.
  * @permission bt
  */
-bruce_result_t bluetooth_hid__connected_device(bluetooth_hid__device_t *out_device);
+bruce_result_t bluetooth_hid_host__connected_device(bluetooth_hid_host__device_t *out_device);

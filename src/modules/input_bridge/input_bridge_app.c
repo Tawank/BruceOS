@@ -5,7 +5,7 @@
 #include <string.h>
 
 #include "core_sdk/app_runner.h"
-#include "core_sdk/bluetooth_keyboard.h"
+#include "core_sdk/bluetooth_hid_device.h"
 #include "core_sdk/config.h"
 #include "core_sdk/device.h"
 #include "core_sdk/dialog.h"
@@ -17,8 +17,8 @@
 #include "core_sdk/usb.h"
 
 #define INPUT_BRIDGE__TITLE "Input Bridge"
-#define INPUT_BRIDGE__SHIFT (BRUCE_USB_HID_MOD_LSHIFT | BRUCE_USB_HID_MOD_RSHIFT)
-#define INPUT_BRIDGE__CTRL (BRUCE_USB_HID_MOD_LCTRL | BRUCE_USB_HID_MOD_RCTRL)
+#define INPUT_BRIDGE__SHIFT (BRUCE_HID_MOD_LSHIFT | BRUCE_HID_MOD_RSHIFT)
+#define INPUT_BRIDGE__CTRL (BRUCE_HID_MOD_LCTRL | BRUCE_HID_MOD_RCTRL)
 #define INPUT_BRIDGE__ESCAPE 0x29 /* HID usage. */
 #define INPUT_BRIDGE__FIRST_MODIFIER 0xe0 /* HID usages 0xe0..0xe7 are the modifier keys. */
 #define INPUT_BRIDGE__MAX_KEYS 26
@@ -92,26 +92,26 @@ static bool s_bluetooth;
 /* The connected device didn't take the last mouse or gamepad report. */
 static bool s_mouse_refused, s_gamepad_refused;
 /* The gamepad plugged into Bruce. */
-static bluetooth_keyboard__gamepad_t s_gamepad;
+static hid__gamepad_t s_gamepad;
 
 /* ---- USB or Bluetooth -------------------------------------------------------- */
 
-static bool input_bridge__connected(void) { return s_bluetooth ? bluetooth_keyboard__connected() : usb__connected(); }
+static bool input_bridge__connected(void) { return s_bluetooth ? bluetooth_hid_device__connected() : usb__connected(); }
 
 /* Holds the keys down until the next report; none (NULL) releases them. */
 static bruce_result_t input_bridge__report(uint8_t modifiers, const uint8_t keys[6]) {
-    return s_bluetooth ? bluetooth_keyboard__report(modifiers, keys) : usb__hid_keyboard(modifiers, keys);
+    return s_bluetooth ? bluetooth_hid_device__keyboard(modifiers, keys) : usb__hid_keyboard(modifiers, keys);
 }
 
 static bruce_result_t input_bridge__mouse(uint8_t buttons, int dx, int dy, int wheel) {
     if (!s_bluetooth) return usb__hid_mouse(buttons, dx, dy, wheel);
-    bruce_result_t result = bluetooth_keyboard__mouse(buttons, dx, dy, wheel);
+    bruce_result_t result = bluetooth_hid_device__mouse(buttons, dx, dy, wheel);
     s_mouse_refused = result == BRUCE_ERR_UNSUPPORTED;
     return result;
 }
 
 static void input_bridge__send_gamepad(void) {
-    s_gamepad_refused = bluetooth_keyboard__gamepad(&s_gamepad) == BRUCE_ERR_UNSUPPORTED;
+    s_gamepad_refused = bluetooth_hid_device__gamepad(&s_gamepad) == BRUCE_ERR_UNSUPPORTED;
 }
 
 /* Takes a gamepad's event into s_gamepad; false if it is something else's. */
@@ -131,11 +131,11 @@ static bool input_bridge__gamepad(const bruce_input_event_t *event) {
     uint16_t button = 0;
     uint8_t direction = 0;
     switch (code) {
-        case BRUCE_INPUT_CODE_UP: direction = BRUCE_BLUETOOTH_GAMEPAD_UP; break;
-        case BRUCE_INPUT_CODE_RIGHT: direction = BRUCE_BLUETOOTH_GAMEPAD_RIGHT; break;
-        case BRUCE_INPUT_CODE_DOWN: direction = BRUCE_BLUETOOTH_GAMEPAD_DOWN; break;
-        case BRUCE_INPUT_CODE_LEFT: direction = BRUCE_BLUETOOTH_GAMEPAD_LEFT; break;
-        case BRUCE_INPUT_CODE_HOME: button = BRUCE_BLUETOOTH_GAMEPAD_HOME; break;
+        case BRUCE_INPUT_CODE_UP: direction = BRUCE_HID_GAMEPAD_UP; break;
+        case BRUCE_INPUT_CODE_RIGHT: direction = BRUCE_HID_GAMEPAD_RIGHT; break;
+        case BRUCE_INPUT_CODE_DOWN: direction = BRUCE_HID_GAMEPAD_DOWN; break;
+        case BRUCE_INPUT_CODE_LEFT: direction = BRUCE_HID_GAMEPAD_LEFT; break;
+        case BRUCE_INPUT_CODE_HOME: button = BRUCE_HID_GAMEPAD_HOME; break;
         default:
             if (code < BRUCE_INPUT_CODE_BUTTON_A || code > BRUCE_INPUT_CODE_BUTTON_THUMB_R) return false;
             button = (uint16_t)(1u << (code - BRUCE_INPUT_CODE_BUTTON_A));
@@ -266,7 +266,7 @@ static bool input_bridge__menu(uint8_t *modifiers, bool typing) {
             .out_poll_complete = &changed,
         };
         const char *title = state.connected ? INPUT_BRIDGE__TITLE
-                            : s_bluetooth ? "Pair with " BRUCE_BLUETOOTH_KEYBOARD_NAME
+                            : s_bluetooth ? "Pair with " BRUCE_BLUETOOTH_HID_DEVICE_NAME
                                           : INPUT_BRIDGE__TITLE ": waiting for a computer";
         bruce_result_t result = dialog__choice_ex(title, NULL, choices, exit + 1, &selected, &options);
         if (result == BRUCE_ERR_CANCELLED) return typing;
@@ -278,7 +278,7 @@ static bool input_bridge__menu(uint8_t *modifiers, bool typing) {
             continue;
         }
         if (selected == forget) {
-            result = bluetooth_keyboard__forget();
+            result = bluetooth_hid_device__forget();
             (void)dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, INPUT_BRIDGE__TITLE,
                                   result == BRUCE_OK ? "Forgotten. Remove Bruce on the other device too"
                                                      : input_bridge__error(result));
@@ -319,7 +319,7 @@ static bool input_bridge__key(const bruce_input_event_t *event, uint8_t *out_mod
     } else if (event->code >= 0x01 && event->code <= 0x1a && event->code != '\b' && event->code != '\t' &&
                event->code != '\n') {
         *out_key = (uint8_t)(0x04 + event->code - 1); /* Ctrl+A..Z */
-        modifiers |= BRUCE_USB_HID_MOD_LCTRL;
+        modifiers |= BRUCE_HID_MOD_LCTRL;
     } else {
         if (event->code <= 0 || event->code > '~' || !usb__hid_text_key((char)event->code, &shift, out_key)) return false;
         /* The character says whether the computer needs Shift; the T-Deck's '1' doesn't. */
@@ -362,7 +362,7 @@ static uint32_t input_bridge__draw(input_bridge__pad_t *pad, bool connected, con
     (void)display__set_text_size((float)scale);
     (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
     (void)display__set_text_color(config__get_color_primary());
-    const char *status = s_bluetooth ? (connected ? "Connected over Bluetooth" : "Pair with " BRUCE_BLUETOOTH_KEYBOARD_NAME)
+    const char *status = s_bluetooth ? (connected ? "Connected over Bluetooth" : "Pair with " BRUCE_BLUETOOTH_HID_DEVICE_NAME)
                                      : (connected ? "Connected to the computer" : "Waiting for a computer");
     (void)display__draw_centre_string(status, (int16_t)centre, (int16_t)y);
     (void)display__set_text_color(config__get_color_text());
@@ -452,7 +452,7 @@ static bruce_result_t input_bridge__touch(input_bridge__pad_t *pad, const bruce_
 static void input_bridge__release_all(void) {
     (void)input_bridge__report(0, NULL);
     (void)input_bridge__mouse(0, 0, 0, 0);
-    static const bluetooth_keyboard__gamepad_t released;
+    static const hid__gamepad_t released;
     if (memcmp(&s_gamepad, &released, sizeof(released)) != 0) {
         s_gamepad = released;
         input_bridge__send_gamepad();
@@ -569,11 +569,11 @@ static bruce_result_t input_bridge__run(void) {
 }
 
 static bruce_result_t input_bridge__run_bluetooth(void) {
-    bruce_result_t result = bluetooth_keyboard__start();
+    bruce_result_t result = bluetooth_hid_device__start();
     if (result != BRUCE_OK) return result;
     (void)device__prevent_sleep(true); /* Asleep, it would lose the connection. */
     result = input_bridge__run();
-    bluetooth_keyboard__stop();
+    bluetooth_hid_device__stop();
     (void)device__prevent_sleep(false);
     return result;
 }
@@ -590,7 +590,7 @@ static bruce_result_t input_bridge__run_usb(void) {
 /* Asks only when the board can do both. False to leave. */
 static bool input_bridge__choose(void) {
     bool usb = usb__mode_supported(BRUCE_USB_MODE_HID);
-    s_bluetooth = bluetooth_keyboard__is_supported();
+    s_bluetooth = bluetooth_hid_device__is_supported();
     if (!usb || !s_bluetooth) return true;
     static const bruce_dialog_choice_t choices[] = {
         {.label = "Bluetooth", .icon_name = "bluetooth"}, {.label = "USB", .icon_name = "usb"}, {.label = "Back"},

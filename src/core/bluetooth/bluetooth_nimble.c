@@ -2,7 +2,7 @@
  * CONFIG_BT_NIMBLE_ENABLED is on (see src/CMakeLists.txt) -- every BLE-only
  * target (no Classic Bluetooth radio, so no use for Bluedroid's dual-mode
  * footprint). See bluetooth_bluedroid.c for the Bluedroid backend used on
- * targets that also need Classic Bluetooth HID host support (bluetooth_hid.c).
+ * targets that also need Classic Bluetooth HID host support (bluetooth_hid_host.c).
  * Both implement the exact same bluetooth__stack_init()/bluetooth__scan_ble()
  * contract declared in bluetooth_internal.h / core_sdk/bluetooth.h, so
  * bluetooth.c's facade and every caller of bluetooth__scan_ble() are
@@ -167,7 +167,7 @@ static void bluetooth__on_sync(void) {
     int error = ble_hs_util_ensure_addr(0);
     if (error != 0) ESP_LOGW(TAG, "no usable BLE identity address: %d", error);
     if (ble_hs_id_infer_auto(0, &s_own_addr_type) != 0) s_own_addr_type = BLE_OWN_ADDR_PUBLIC;
-    bluetooth_keyboard__synced();
+    bluetooth_hid_device__synced();
     if (s_events != NULL) xEventGroupSetBits(s_events, BLUETOOTH__SYNC_DONE_BIT);
 }
 
@@ -228,7 +228,7 @@ bruce_result_t bluetooth__stack_init(void) {
 
     ble_hs_cfg.reset_cb = bluetooth__on_reset;
     ble_hs_cfg.sync_cb = bluetooth__on_sync;
-    bluetooth_keyboard__register();
+    bluetooth_hid_device__register();
 
     nimble_port_freertos_init(bluetooth__host_task);
 

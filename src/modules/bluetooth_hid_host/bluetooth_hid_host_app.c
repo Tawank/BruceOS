@@ -1,10 +1,10 @@
-#include "bluetooth_hid_app.h"
+#include "bluetooth_hid_host_app.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "args.h"
-#include "core_sdk/bluetooth_hid.h"
+#include "core_sdk/bluetooth_hid_host.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/display.h"
 #include "core_sdk/memory.h"
@@ -13,13 +13,13 @@
 #include "core_sdk/runtime.h"
 #include "core_sdk/stdio.h"
 
-#define BLUETOOTH_HID_APP__MAX_RESULTS 24
+#define BLUETOOTH_HID_HOST_APP__MAX_RESULTS 24
 
-/* bluetooth_hid__scan() blocks for the whole scan window (10s here); paint a
+/* bluetooth_hid_host__scan() blocks for the whole scan window (10s here); paint a
  * status screen first so the display isn't left blank for that whole
  * stretch, matching image_viewer_app's "Loading..." screen. Best-effort:
  * scanning still proceeds even if a draw call fails. */
-static void bluetooth_hid_app__show_scanning(void) {
+static void bluetooth_hid_host_app__show_scanning(void) {
     if (display__begin_frame() != BRUCE_OK) return;
     (void)display__fill_screen(BRUCE_COLOR_BLACK);
     (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
@@ -29,7 +29,7 @@ static void bluetooth_hid_app__show_scanning(void) {
     (void)display__present();
 }
 
-static bool bluetooth_hid_app__parse_address(const char *text, uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN]) {
+static bool bluetooth_hid_host_app__parse_address(const char *text, uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN]) {
     unsigned int bytes[BRUCE_BLUETOOTH_ADDRESS_LEN];
     int consumed = 0;
     if (text == NULL ||
@@ -51,13 +51,13 @@ static bool bluetooth_hid_app__parse_address(const char *text, uint8_t address[B
     return true;
 }
 
-static const char *bluetooth_hid_app__usage_name(bluetooth_hid__usage_t usage) {
-    if (usage == BRUCE_BLUETOOTH_HID_KEYBOARD) return "keyboard";
-    if (usage == BRUCE_BLUETOOTH_HID_GAMEPAD) return "gamepad";
+static const char *bluetooth_hid_host_app__usage_name(bluetooth_hid_host__usage_t usage) {
+    if (usage == BRUCE_BLUETOOTH_HID_HOST_KEYBOARD) return "keyboard";
+    if (usage == BRUCE_BLUETOOTH_HID_HOST_GAMEPAD) return "gamepad";
     return "HID";
 }
 
-static int bluetooth_hid_app__stay_active(void) {
+static int bluetooth_hid_host_app__stay_active(void) {
     bruce_process_snapshot_t snapshot;
     bruce_result_t status = process__snapshot(process__current_id(), &snapshot);
     if (status != BRUCE_OK) return status;
@@ -65,15 +65,15 @@ static int bluetooth_hid_app__stay_active(void) {
         bruce_result_t background = process__to_background();
         if (background != BRUCE_OK) return background;
     }
-    while (bluetooth_hid__is_connected()) {
+    while (bluetooth_hid_host__is_connected()) {
         if (runtime__sleep(250) == BRUCE_ERR_CANCELLED) break;
     }
-    (void)bluetooth_hid__disconnect();
+    (void)bluetooth_hid_host__disconnect();
     return 0;
 }
 
-static int bluetooth_hid_app__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], bool gui) {
-    bruce_result_t result = bluetooth_hid__connect(address, 15000);
+static int bluetooth_hid_host_app__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], bool gui) {
+    bruce_result_t result = bluetooth_hid_host__connect(address, 15000);
     if (result != BRUCE_OK) {
         if (gui) {
             char message[64];
@@ -93,12 +93,12 @@ static int bluetooth_hid_app__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDR
     } else {
         stdio__printf("Connected. Bluetooth HID input adapter is running in the background.\n");
     }
-    return bluetooth_hid_app__stay_active();
+    return bluetooth_hid_host_app__stay_active();
 }
 
-static int bluetooth_hid_app__scan_terminal(void) {
-    bluetooth_hid__device_t devices[BLUETOOTH_HID_APP__MAX_RESULTS];
-    int count = bluetooth_hid__scan(devices, BLUETOOTH_HID_APP__MAX_RESULTS, 10000);
+static int bluetooth_hid_host_app__scan_terminal(void) {
+    bluetooth_hid_host__device_t devices[BLUETOOTH_HID_HOST_APP__MAX_RESULTS];
+    int count = bluetooth_hid_host__scan(devices, BLUETOOTH_HID_HOST_APP__MAX_RESULTS, 10000);
     if (count < 0) {
         stdio__printf("Classic Bluetooth HID scan failed: %d\n", count);
         return count;
@@ -113,7 +113,7 @@ static int bluetooth_hid_app__scan_terminal(void) {
             devices[i].address[4],
             devices[i].address[5],
             devices[i].rssi,
-            bluetooth_hid_app__usage_name(devices[i].usage),
+            bluetooth_hid_host_app__usage_name(devices[i].usage),
             devices[i].name[0] != '\0' ? devices[i].name : "(unnamed)"
         );
     }
@@ -123,12 +123,12 @@ static int bluetooth_hid_app__scan_terminal(void) {
 /* devices/labels/choices are heap-allocated (rather than kept as ~6 KB of
  * combined locals) so this fits comfortably in the app's small process
  * stack; see memory__malloc()'s process-scoped allocator in core_sdk/memory.h. */
-static int bluetooth_hid_app__scan_and_connect_gui(void) {
-    bluetooth_hid__device_t *devices = memory__calloc(BLUETOOTH_HID_APP__MAX_RESULTS, sizeof(*devices));
+static int bluetooth_hid_host_app__scan_and_connect_gui(void) {
+    bluetooth_hid_host__device_t *devices = memory__calloc(BLUETOOTH_HID_HOST_APP__MAX_RESULTS, sizeof(*devices));
     if (devices == NULL) return BRUCE_ERR_NO_MEMORY;
 
-    bluetooth_hid_app__show_scanning();
-    int count = bluetooth_hid__scan(devices, BLUETOOTH_HID_APP__MAX_RESULTS, 10000);
+    bluetooth_hid_host_app__show_scanning();
+    int count = bluetooth_hid_host__scan(devices, BLUETOOTH_HID_HOST_APP__MAX_RESULTS, 10000);
     if (count < 0) {
         char message[64];
         snprintf(message, sizeof(message), "Classic HID scan failed: %s", result__to_string(count));
@@ -155,7 +155,7 @@ static int bluetooth_hid_app__scan_and_connect_gui(void) {
             sizeof(labels[i]),
             "%s (%s, %d dBm)",
             devices[i].name[0] != '\0' ? devices[i].name : "(unnamed)",
-            bluetooth_hid_app__usage_name(devices[i].usage),
+            bluetooth_hid_host_app__usage_name(devices[i].usage),
             devices[i].rssi
         );
         choices[i].label = labels[i];
@@ -168,15 +168,15 @@ static int bluetooth_hid_app__scan_and_connect_gui(void) {
         "Classic Bluetooth HID", "Select a controller", choices, (size_t)count, &selected,
         BRUCE_DIALOG_WINDOW
     );
-    int result = choice == BRUCE_OK ? bluetooth_hid_app__connect(devices[selected].address, true) : 0;
+    int result = choice == BRUCE_OK ? bluetooth_hid_host_app__connect(devices[selected].address, true) : 0;
     memory__free(labels);
     memory__free(choices);
     memory__free(devices);
     return result;
 }
 
-static int bluetooth_hid_app__gui(void) {
-    if (!bluetooth_hid__is_supported()) {
+static int bluetooth_hid_host_app__gui(void) {
+    if (!bluetooth_hid_host__is_supported()) {
         (void)dialog__message(
             BRUCE_DIALOG_WARNING, "Bluetooth HID", "Classic Bluetooth is unavailable on this target."
         );
@@ -189,12 +189,12 @@ static int bluetooth_hid_app__gui(void) {
     size_t selected = 0;
     if (dialog__choice_ex("Bluetooth HID", "Keyboards and gamepads", choices, 2, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK)
         return 0;
-    if (strcmp(choices[selected].value, "disconnect") == 0) return bluetooth_hid__disconnect();
-    return bluetooth_hid_app__scan_and_connect_gui();
+    if (strcmp(choices[selected].value, "disconnect") == 0) return bluetooth_hid_host__disconnect();
+    return bluetooth_hid_host_app__scan_and_connect_gui();
 }
 
-int bluetooth_hid_app_main(int argc, char **argv) {
-    if (runtime__is_gui_requested()) { return bluetooth_hid_app__gui(); }
+int bluetooth_hid_host_app_main(int argc, char **argv) {
+    if (runtime__is_gui_requested()) { return bluetooth_hid_host_app__gui(); }
 
     ArgParser *root = ap_new_parser();
     if (root == NULL) return BRUCE_ERR_NO_MEMORY;
@@ -218,7 +218,7 @@ int bluetooth_hid_app_main(int argc, char **argv) {
         ap_free(root);
         return result;
     }
-    if (!bluetooth_hid__is_supported()) {
+    if (!bluetooth_hid_host__is_supported()) {
         ap_free(root);
         stdio__printf("Classic Bluetooth HID is unsupported on this target.\n");
         return BRUCE_ERR_UNSUPPORTED;
@@ -228,24 +228,24 @@ int bluetooth_hid_app_main(int argc, char **argv) {
     ArgParser *command = ap_get_cmd_parser(root);
     if (command == NULL || command == scan) {
         ap_free(root);
-        result = bluetooth_hid_app__scan_terminal();
+        result = bluetooth_hid_host_app__scan_terminal();
     } else if (command == connect) {
         uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN];
-        if (!bluetooth_hid_app__parse_address(ap_get_arg(connect, "address"), address)) {
+        if (!bluetooth_hid_host_app__parse_address(ap_get_arg(connect, "address"), address)) {
             ap_print_help(connect);
             result = BRUCE_ERR_INVALID_ARGUMENT;
             ap_free(root);
         } else {
             ap_free(root);
-            result = bluetooth_hid_app__connect(address, false);
+            result = bluetooth_hid_host_app__connect(address, false);
         }
     } else if (command == disconnect) {
         ap_free(root);
-        result = bluetooth_hid__disconnect();
+        result = bluetooth_hid_host__disconnect();
     } else {
         ap_free(root);
         stdio__printf(
-            "Classic Bluetooth HID: %s\n", bluetooth_hid__is_connected() ? "connected" : "disconnected"
+            "Classic Bluetooth HID: %s\n", bluetooth_hid_host__is_connected() ? "connected" : "disconnected"
         );
         result = BRUCE_OK;
     }

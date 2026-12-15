@@ -1,7 +1,7 @@
 /* Bluedroid backend for BLE advertisement scanning. Compiled in only when
  * CONFIG_BT_NIMBLE_ENABLED is off (see src/CMakeLists.txt) -- currently the
  * original ESP32 target, which also needs Bluedroid for Classic Bluetooth
- * HID host support (bluetooth_hid.c). See bluetooth_nimble.c for the NimBLE
+ * HID host support (bluetooth_hid_host.c). See bluetooth_nimble.c for the NimBLE
  * backend used on every BLE-only target. Both implement the exact same
  * bluetooth__stack_init()/bluetooth__scan_ble() contract declared in
  * bluetooth_internal.h / core_sdk/bluetooth.h, so bluetooth.c's facade and

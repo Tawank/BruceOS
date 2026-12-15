@@ -23,7 +23,7 @@
 #include "modules/apps/apps_app.h"
 #include "modules/archive/archive_app.h"
 #include "modules/bluetooth/bluetooth_app.h"
-#include "modules/bluetooth_hid/bluetooth_hid_app.h"
+#include "modules/bluetooth_hid_host/bluetooth_hid_host_app.h"
 #include "modules/bnu/bnu_app.h"
 #include "modules/bootanimation/bootanimation_app.h"
 #include "modules/bparted/bparted_app.h"
@@ -151,7 +151,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
 
     /* Radio - Bluetooth, infrared, NRF24, and other device buses. */
     {"bluetooth",            "Scan and manage Bluetooth devices",                         "Radio",   bluetooth_app_main,           0,     false},
-    {"bluetooth_hid_app",    "Use Bruce as a Bluetooth HID peripheral",                   "Radio",   bluetooth_hid_app_main,       0,     false},
+    {"bluetooth_hid_host",   "Connect a Bluetooth keyboard or gamepad to Bruce",          "Radio",   bluetooth_hid_host_app_main,  0,     false},
     {"device_bus",           "Inspect device buses",                                      "Radio",   device_bus_app_main,          3072,  false},
     {"hal",                  "List the board's hardware devices and their state",          "Radio",   hal_app_main,                 3072,  false},
     {"gps",                  "Show the GPS position",                                     "Radio",   gps_app_main,                 0,     false},

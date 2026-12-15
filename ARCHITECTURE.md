@@ -1193,11 +1193,11 @@ deduplicates devices by address, and returns Core-independent result records in
 descending RSSI order. Bluetooth APIs require `bt`; built-in apps receive that
 permission implicitly.
 
-Classic HID hosting is exposed separately through `bluetooth_hid__*`. It is
+Classic HID hosting is exposed separately through `bluetooth_hid_host__*`. It is
 available only when the SoC and build support Classic Bluetooth and otherwise
 returns `BRUCE_ERR_UNSUPPORTED` (notably on ESP32-S3). One Classic HID keyboard
 or gamepad may be connected at a time. The connection belongs to the process that
-opened it and closes during process cleanup. The `bluetooth_hid_app` built-in can
+opened it and closes during process cleanup. The `bluetooth_hid_host` built-in can
 remain in the background while its device feeds the foreground app.
 
 Keyboard boot reports become key press/release events, including normalized
@@ -1207,8 +1207,8 @@ the public input vocabulary. Descriptor-specific report layouts that do not
 match that common format are not guessed. All accepted HID reports enter Bruce
 only through `input__inject()`; modules never receive ESP-IDF Bluetooth handles.
 
-The other way around, `bluetooth_keyboard__*` makes Bruce a Bluetooth LE
-keyboard, mouse and gamepad on NimBLE targets (`core/bluetooth/bluetooth_keyboard.c`). Its GATT
+The other way around, `bluetooth_hid_device__*` makes Bruce a Bluetooth LE
+keyboard, mouse and gamepad on NimBLE targets (`core/bluetooth/bluetooth_hid_device.c`). Its GATT
 services are added when the stack starts, since the host takes none later, but
 Bruce only advertises between start and stop, for the one process that started
 it. Pairing needs no code. NimBLE holds the pairings in RAM; Core copies them to

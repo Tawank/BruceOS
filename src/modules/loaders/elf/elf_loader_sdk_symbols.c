@@ -39,8 +39,8 @@
 #include "core_sdk/audio.h"
 #include "core_sdk/base64.h"
 #include "core_sdk/bluetooth.h"
-#include "core_sdk/bluetooth_hid.h"
-#include "core_sdk/bluetooth_keyboard.h"
+#include "core_sdk/bluetooth_hid_host.h"
+#include "core_sdk/bluetooth_hid_device.h"
 #include "core_sdk/clipboard.h"
 #include "core_sdk/clock.h"
 #include "core_sdk/compress.h"
@@ -2431,20 +2431,20 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(bluetooth__scan_start),
     ESP_ELFSYM_EXPORT(bluetooth__scan_poll),
     ESP_ELFSYM_EXPORT(bluetooth__scan_cancel),
-    ESP_ELFSYM_EXPORT(bluetooth_hid__is_supported),
-    ESP_ELFSYM_EXPORT(bluetooth_hid__scan),
-    ESP_ELFSYM_EXPORT(bluetooth_hid__connect),
-    ESP_ELFSYM_EXPORT(bluetooth_hid__disconnect),
-    ESP_ELFSYM_EXPORT(bluetooth_hid__is_connected),
-    ESP_ELFSYM_EXPORT(bluetooth_hid__connected_device),
-    ESP_ELFSYM_EXPORT(bluetooth_keyboard__is_supported),
-    ESP_ELFSYM_EXPORT(bluetooth_keyboard__start),
-    ESP_ELFSYM_EXPORT(bluetooth_keyboard__stop),
-    ESP_ELFSYM_EXPORT(bluetooth_keyboard__connected),
-    ESP_ELFSYM_EXPORT(bluetooth_keyboard__report),
-    ESP_ELFSYM_EXPORT(bluetooth_keyboard__mouse),
-    ESP_ELFSYM_EXPORT(bluetooth_keyboard__gamepad),
-    ESP_ELFSYM_EXPORT(bluetooth_keyboard__forget),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_host__is_supported),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_host__scan),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_host__connect),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_host__disconnect),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_host__is_connected),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_host__connected_device),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__is_supported),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__start),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__stop),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__connected),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__keyboard),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__mouse),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__gamepad),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__forget),
 
     /* Infrared */
     ESP_ELFSYM_EXPORT(ir__transmit_raw),

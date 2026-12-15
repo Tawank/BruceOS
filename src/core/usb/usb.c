@@ -112,7 +112,7 @@ bruce_result_t usb__set_boot_mode(bruce_usb_mode_t mode) {
 bool usb__hid_text_key(char c, uint8_t *out_modifiers, uint8_t *out_key) {
     bool shift = false;
     if (!hid_text__key(c, out_key, &shift)) return false;
-    if (out_modifiers != NULL) *out_modifiers = shift ? BRUCE_USB_HID_MOD_LSHIFT : 0;
+    if (out_modifiers != NULL) *out_modifiers = shift ? BRUCE_HID_MOD_LSHIFT : 0;
     return true;
 }
 

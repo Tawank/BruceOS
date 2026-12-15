@@ -1,4 +1,4 @@
-#include "core_sdk/bluetooth_hid.h"
+#include "core_sdk/bluetooth_hid_host.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,22 +19,22 @@
 #include "freertos/semphr.h"
 #endif
 
-#define BLUETOOTH_HID__DEFAULT_TIMEOUT_MS 10000
-#define BLUETOOTH_HID__MAX_TIMEOUT_MS 30000
+#define BLUETOOTH_HID_HOST__DEFAULT_TIMEOUT_MS 10000
+#define BLUETOOTH_HID_HOST__MAX_TIMEOUT_MS 30000
 
 static hid_keyboard_t s_keyboard;
 static hid_gamepad_state_t s_gamepad;
 
-void bluetooth_hid__reset_input_state(void) {
+void bluetooth_hid_host__reset_input_state(void) {
     memset(&s_keyboard, 0, sizeof(s_keyboard));
     memset(&s_gamepad, 0, sizeof(s_gamepad));
 }
 
-bruce_result_t bluetooth_hid__translate_keyboard_report(const uint8_t *data, size_t length) {
+bruce_result_t bluetooth_hid_host__translate_keyboard_report(const uint8_t *data, size_t length) {
     return hid_keyboard__report(&s_keyboard, data, length);
 }
 
-bruce_result_t bluetooth_hid__translate_gamepad_report(const uint8_t *data, size_t length) {
+bruce_result_t bluetooth_hid_host__translate_gamepad_report(const uint8_t *data, size_t length) {
     /* Common HID gamepad report: X, Y, RX, RY, hat, then 16 button bits.
      * Descriptor-specific layouts are deliberately not guessed. */
     if (data == NULL || length < 7) return BRUCE_ERR_INVALID_ARGUMENT;
@@ -54,25 +54,25 @@ bruce_result_t bluetooth_hid__translate_gamepad_report(const uint8_t *data, size
 
 #if SOC_BT_CLASSIC_SUPPORTED && CONFIG_BT_CLASSIC_ENABLED && CONFIG_BT_HID_HOST_ENABLED
 
-#define BLUETOOTH_HID__SCAN_DONE_BIT BIT0
-#define BLUETOOTH_HID__OPEN_DONE_BIT BIT1
-#define BLUETOOTH_HID__CLOSE_DONE_BIT BIT2
-#define BLUETOOTH_HID__START_DONE_BIT BIT3
-#define BLUETOOTH_HID__MAX_RESULTS 64
+#define BLUETOOTH_HID_HOST__SCAN_DONE_BIT BIT0
+#define BLUETOOTH_HID_HOST__OPEN_DONE_BIT BIT1
+#define BLUETOOTH_HID_HOST__CLOSE_DONE_BIT BIT2
+#define BLUETOOTH_HID_HOST__START_DONE_BIT BIT3
+#define BLUETOOTH_HID_HOST__MAX_RESULTS 64
 
 typedef struct {
     esp_hidh_dev_t *dev;
     bruce_resource_id_t resource;
     bruce_process_id_t owner;
     size_t refs;
-    bluetooth_hid__device_t snapshot;
+    bluetooth_hid_host__device_t snapshot;
     bool keyboard_supported;
     uint8_t keyboard_map;
     uint16_t keyboard_report_id;
     bool gamepad_supported;
     uint8_t gamepad_map;
     uint16_t gamepad_report_id;
-} bluetooth_hid__connection_t;
+} bluetooth_hid_host__connection_t;
 
 static StaticSemaphore_t s_operation_mutex_storage;
 static SemaphoreHandle_t s_operation_mutex;
@@ -81,15 +81,15 @@ static portMUX_TYPE s_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static portMUX_TYPE s_state_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_hidh_initialized;
 static esp_err_t s_open_status;
-static bluetooth_hid__device_t *s_scan_devices;
+static bluetooth_hid_host__device_t *s_scan_devices;
 static size_t s_scan_capacity;
 static size_t s_scan_count;
 static bool s_scanning;
-static bluetooth_hid__connection_t *s_pending_connection;
-static bluetooth_hid__connection_t *s_connection;
+static bluetooth_hid_host__connection_t *s_pending_connection;
+static bluetooth_hid_host__connection_t *s_connection;
 static esp_hidh_dev_t *s_wait_close_dev;
 
-static void bluetooth_hid__connection_unref(bluetooth_hid__connection_t *connection) {
+static void bluetooth_hid_host__connection_unref(bluetooth_hid_host__connection_t *connection) {
     bool destroy = false;
     portENTER_CRITICAL(&s_state_mux);
     if (connection != NULL && connection->refs > 0) {
@@ -100,7 +100,7 @@ static void bluetooth_hid__connection_unref(bluetooth_hid__connection_t *connect
     if (destroy) free(connection);
 }
 
-static void bluetooth_hid__operation_lock(void) {
+static void bluetooth_hid_host__operation_lock(void) {
     if (s_operation_mutex == NULL) {
         portENTER_CRITICAL(&s_init_mux);
         if (s_operation_mutex == NULL)
@@ -110,21 +110,21 @@ static void bluetooth_hid__operation_lock(void) {
     xSemaphoreTake(s_operation_mutex, portMAX_DELAY);
 }
 
-static void bluetooth_hid__operation_unlock(void) { xSemaphoreGive(s_operation_mutex); }
+static void bluetooth_hid_host__operation_unlock(void) { xSemaphoreGive(s_operation_mutex); }
 
-static bluetooth_hid__usage_t bluetooth_hid__map_usage(esp_hid_usage_t usage) {
-    if (usage == ESP_HID_USAGE_KEYBOARD) return BRUCE_BLUETOOTH_HID_KEYBOARD;
-    if (usage == ESP_HID_USAGE_GAMEPAD || usage == ESP_HID_USAGE_JOYSTICK) return BRUCE_BLUETOOTH_HID_GAMEPAD;
-    return BRUCE_BLUETOOTH_HID_UNKNOWN;
+static bluetooth_hid_host__usage_t bluetooth_hid_host__map_usage(esp_hid_usage_t usage) {
+    if (usage == ESP_HID_USAGE_KEYBOARD) return BRUCE_BLUETOOTH_HID_HOST_KEYBOARD;
+    if (usage == ESP_HID_USAGE_GAMEPAD || usage == ESP_HID_USAGE_JOYSTICK) return BRUCE_BLUETOOTH_HID_HOST_GAMEPAD;
+    return BRUCE_BLUETOOTH_HID_HOST_UNKNOWN;
 }
 
-static void bluetooth_hid__copy_name(char *destination, size_t size, const uint8_t *source, size_t length) {
+static void bluetooth_hid_host__copy_name(char *destination, size_t size, const uint8_t *source, size_t length) {
     size_t copy_length = length < size - 1 ? length : size - 1;
     if (source != NULL && copy_length > 0) memcpy(destination, source, copy_length);
     destination[copy_length] = '\0';
 }
 
-static void bluetooth_hid__gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *parameter) {
+static void bluetooth_hid_host__gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_cb_param_t *parameter) {
     if (event == ESP_BT_GAP_DISC_RES_EVT) {
         uint32_t cod_value = 0;
         int8_t rssi = -128;
@@ -150,8 +150,8 @@ static void bluetooth_hid__gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_
             }
         }
         esp_hid_usage_t usage = esp_hid_usage_from_cod(cod_value);
-        bluetooth_hid__usage_t mapped_usage = bluetooth_hid__map_usage(usage);
-        if (mapped_usage == BRUCE_BLUETOOTH_HID_UNKNOWN) return;
+        bluetooth_hid_host__usage_t mapped_usage = bluetooth_hid_host__map_usage(usage);
+        if (mapped_usage == BRUCE_BLUETOOTH_HID_HOST_UNKNOWN) return;
 
         portENTER_CRITICAL(&s_state_mux);
         if (!s_scanning || s_scan_devices == NULL || s_scan_capacity == 0) {
@@ -174,13 +174,13 @@ static void bluetooth_hid__gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_
         s_scan_devices[index].rssi = rssi;
         s_scan_devices[index].usage = mapped_usage;
         if (name != NULL)
-            bluetooth_hid__copy_name(
+            bluetooth_hid_host__copy_name(
                 s_scan_devices[index].name, sizeof(s_scan_devices[index].name), name, name_length
             );
         portEXIT_CRITICAL(&s_state_mux);
     } else if (event == ESP_BT_GAP_DISC_STATE_CHANGED_EVT &&
                parameter->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STOPPED) {
-        xEventGroupSetBits(s_events, BLUETOOTH_HID__SCAN_DONE_BIT);
+        xEventGroupSetBits(s_events, BLUETOOTH_HID_HOST__SCAN_DONE_BIT);
     } else if (event == ESP_BT_GAP_CFM_REQ_EVT) {
         (void)esp_bt_gap_ssp_confirm_reply(parameter->cfm_req.bda, true);
     } else if (event == ESP_BT_GAP_KEY_NOTIF_EVT) {
@@ -196,23 +196,23 @@ static void bluetooth_hid__gap_callback(esp_bt_gap_cb_event_t event, esp_bt_gap_
 }
 
 static void
-bluetooth_hid__event_callback(void *argument, esp_event_base_t base, int32_t id, void *event_data) {
+bluetooth_hid_host__event_callback(void *argument, esp_event_base_t base, int32_t id, void *event_data) {
     (void)argument;
     (void)base;
     esp_hidh_event_data_t *parameter = event_data;
     switch ((esp_hidh_event_t)id) {
         case ESP_HIDH_START_EVENT:
             s_open_status = parameter->start.status;
-            xEventGroupSetBits(s_events, BLUETOOTH_HID__START_DONE_BIT);
+            xEventGroupSetBits(s_events, BLUETOOTH_HID_HOST__START_DONE_BIT);
             break;
         case ESP_HIDH_OPEN_EVENT:
             portENTER_CRITICAL(&s_state_mux);
-            bluetooth_hid__connection_t *opened = s_pending_connection;
+            bluetooth_hid_host__connection_t *opened = s_pending_connection;
             bool matched_open = opened != NULL && (opened->dev == NULL || opened->dev == parameter->open.dev);
             if (matched_open && parameter->open.status == ESP_OK) {
                 opened->dev = parameter->open.dev;
                 s_pending_connection = NULL;
-                bluetooth_hid__reset_input_state();
+                bluetooth_hid_host__reset_input_state();
             } else if (opened == NULL || opened->dev != parameter->open.dev) {
                 opened = NULL;
             }
@@ -222,14 +222,14 @@ bluetooth_hid__event_callback(void *argument, esp_event_base_t base, int32_t id,
                 if (address != NULL) memcpy(opened->snapshot.address, address, ESP_BD_ADDR_LEN);
                 const char *name = esp_hidh_dev_name_get(parameter->open.dev);
                 if (name != NULL)
-                    bluetooth_hid__copy_name(
+                    bluetooth_hid_host__copy_name(
                         opened->snapshot.name,
                         sizeof(opened->snapshot.name),
                         (const uint8_t *)name,
                         strlen(name)
                     );
                 opened->snapshot.usage =
-                    bluetooth_hid__map_usage(esp_hidh_dev_usage_get(parameter->open.dev));
+                    bluetooth_hid_host__map_usage(esp_hidh_dev_usage_get(parameter->open.dev));
                 size_t report_count = 0;
                 esp_hid_report_item_t *reports = NULL;
                 if (esp_hidh_dev_reports_get(parameter->open.dev, &report_count, &reports) == ESP_OK) {
@@ -257,14 +257,14 @@ bluetooth_hid__event_callback(void *argument, esp_event_base_t base, int32_t id,
             }
             if (matched_open) {
                 s_open_status = parameter->open.status;
-                xEventGroupSetBits(s_events, BLUETOOTH_HID__OPEN_DONE_BIT);
+                xEventGroupSetBits(s_events, BLUETOOTH_HID_HOST__OPEN_DONE_BIT);
             }
             break;
         case ESP_HIDH_INPUT_EVENT: {
             bool keyboard = false;
             bool gamepad = false;
             portENTER_CRITICAL(&s_state_mux);
-            bluetooth_hid__connection_t *active = s_connection;
+            bluetooth_hid_host__connection_t *active = s_connection;
             if (active != NULL && active->dev == parameter->input.dev) {
                 keyboard = active->keyboard_supported && active->keyboard_map == parameter->input.map_index &&
                            active->keyboard_report_id == parameter->input.report_id;
@@ -274,9 +274,9 @@ bluetooth_hid__event_callback(void *argument, esp_event_base_t base, int32_t id,
             portEXIT_CRITICAL(&s_state_mux);
             if (keyboard) {
                 (void
-                )bluetooth_hid__translate_keyboard_report(parameter->input.data, parameter->input.length);
+                )bluetooth_hid_host__translate_keyboard_report(parameter->input.data, parameter->input.length);
             } else if (gamepad) {
-                (void)bluetooth_hid__translate_gamepad_report(parameter->input.data, parameter->input.length);
+                (void)bluetooth_hid_host__translate_gamepad_report(parameter->input.data, parameter->input.length);
             }
             break;
         }
@@ -300,26 +300,26 @@ bluetooth_hid__event_callback(void *argument, esp_event_base_t base, int32_t id,
             portEXIT_CRITICAL(&s_state_mux);
             if (was_active || waited) {
                 uint8_t keyboard_release[8] = {0};
-                (void)bluetooth_hid__translate_keyboard_report(keyboard_release, sizeof(keyboard_release));
+                (void)bluetooth_hid_host__translate_keyboard_report(keyboard_release, sizeof(keyboard_release));
                 hid_gamepad__inject(&s_gamepad, &(const hid_gamepad_state_t){0}, true);
-                bluetooth_hid__reset_input_state();
+                bluetooth_hid_host__reset_input_state();
             }
             (void)esp_hidh_dev_free(parameter->close.dev);
-            if (waited) xEventGroupSetBits(s_events, BLUETOOTH_HID__CLOSE_DONE_BIT);
+            if (waited) xEventGroupSetBits(s_events, BLUETOOTH_HID_HOST__CLOSE_DONE_BIT);
             break;
         }
         default: break;
     }
 }
 
-static bruce_result_t bluetooth_hid__init(void) {
+static bruce_result_t bluetooth_hid_host__init(void) {
     bruce_result_t result = bluetooth__stack_init();
     if (result != BRUCE_OK) return result;
     if (s_hidh_initialized) return BRUCE_OK;
 
     if (s_events == NULL) s_events = xEventGroupCreate();
     if (s_events == NULL) return BRUCE_ERR_NO_MEMORY;
-    if (esp_bt_gap_register_callback(bluetooth_hid__gap_callback) != ESP_OK) return BRUCE_ERR_IO;
+    if (esp_bt_gap_register_callback(bluetooth_hid_host__gap_callback) != ESP_OK) return BRUCE_ERR_IO;
 
     esp_bt_io_cap_t capability = ESP_BT_IO_CAP_IO;
     esp_bt_pin_code_t unused_pin = {0};
@@ -328,28 +328,28 @@ static bruce_result_t bluetooth_hid__init(void) {
     (void)esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
 
     esp_hidh_config_t config = {
-        .callback = bluetooth_hid__event_callback,
+        .callback = bluetooth_hid_host__event_callback,
         .event_stack_size = 4096,
         .callback_arg = NULL,
     };
-    xEventGroupClearBits(s_events, BLUETOOTH_HID__START_DONE_BIT);
+    xEventGroupClearBits(s_events, BLUETOOTH_HID_HOST__START_DONE_BIT);
     if (esp_hidh_init(&config) != ESP_OK) return BRUCE_ERR_IO;
     EventBits_t bits =
-        xEventGroupWaitBits(s_events, BLUETOOTH_HID__START_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(5000));
-    if ((bits & BLUETOOTH_HID__START_DONE_BIT) == 0) return BRUCE_ERR_TIMEOUT;
+        xEventGroupWaitBits(s_events, BLUETOOTH_HID_HOST__START_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(5000));
+    if ((bits & BLUETOOTH_HID_HOST__START_DONE_BIT) == 0) return BRUCE_ERR_TIMEOUT;
     if (s_open_status != ESP_OK) return BRUCE_ERR_IO;
     s_hidh_initialized = true;
     return BRUCE_OK;
 }
 
-static int bluetooth_hid__compare_rssi(const void *left, const void *right) {
-    const bluetooth_hid__device_t *a = left;
-    const bluetooth_hid__device_t *b = right;
+static int bluetooth_hid_host__compare_rssi(const void *left, const void *right) {
+    const bluetooth_hid_host__device_t *a = left;
+    const bluetooth_hid_host__device_t *b = right;
     return (int)b->rssi - (int)a->rssi;
 }
 
-static void bluetooth_hid__connection_cleanup(void *context) {
-    bluetooth_hid__connection_t *connection = context;
+static void bluetooth_hid_host__connection_cleanup(void *context) {
+    bluetooth_hid_host__connection_t *connection = context;
     if (connection == NULL) return;
     portENTER_CRITICAL(&s_state_mux);
     esp_hidh_dev_t *dev = connection->dev;
@@ -359,19 +359,19 @@ static void bluetooth_hid__connection_cleanup(void *context) {
     s_wait_close_dev = dev;
     portEXIT_CRITICAL(&s_state_mux);
     if (dev != NULL) {
-        xEventGroupClearBits(s_events, BLUETOOTH_HID__CLOSE_DONE_BIT);
+        xEventGroupClearBits(s_events, BLUETOOTH_HID_HOST__CLOSE_DONE_BIT);
         if (esp_hidh_dev_close(dev) == ESP_OK) {
             (void)xEventGroupWaitBits(
-                s_events, BLUETOOTH_HID__CLOSE_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(5000)
+                s_events, BLUETOOTH_HID_HOST__CLOSE_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(5000)
             );
         }
     }
-    bluetooth_hid__connection_unref(connection);
+    bluetooth_hid_host__connection_unref(connection);
 }
 
 #endif
 
-bool bluetooth_hid__is_supported(void) {
+bool bluetooth_hid_host__is_supported(void) {
 #if SOC_BT_CLASSIC_SUPPORTED && CONFIG_BT_CLASSIC_ENABLED && CONFIG_BT_HID_HOST_ENABLED
     return true;
 #else
@@ -379,27 +379,27 @@ bool bluetooth_hid__is_supported(void) {
 #endif
 }
 
-int bluetooth_hid__scan(bluetooth_hid__device_t *devices, size_t capacity, uint32_t timeout_ms) {
+int bluetooth_hid_host__scan(bluetooth_hid_host__device_t *devices, size_t capacity, uint32_t timeout_ms) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
     if (permission != BRUCE_OK) return permission;
     if (capacity > 0 && devices == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
 #if SOC_BT_CLASSIC_SUPPORTED && CONFIG_BT_CLASSIC_ENABLED && CONFIG_BT_HID_HOST_ENABLED
-    if (timeout_ms == 0) timeout_ms = BLUETOOTH_HID__DEFAULT_TIMEOUT_MS;
-    if (timeout_ms > BLUETOOTH_HID__MAX_TIMEOUT_MS) return BRUCE_ERR_INVALID_ARGUMENT;
-    bluetooth_hid__operation_lock();
-    bruce_result_t initialized = bluetooth_hid__init();
+    if (timeout_ms == 0) timeout_ms = BLUETOOTH_HID_HOST__DEFAULT_TIMEOUT_MS;
+    if (timeout_ms > BLUETOOTH_HID_HOST__MAX_TIMEOUT_MS) return BRUCE_ERR_INVALID_ARGUMENT;
+    bluetooth_hid_host__operation_lock();
+    bruce_result_t initialized = bluetooth_hid_host__init();
     if (initialized != BRUCE_OK) {
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__operation_unlock();
         return initialized;
     }
-    size_t scan_capacity = capacity < BLUETOOTH_HID__MAX_RESULTS ? capacity : BLUETOOTH_HID__MAX_RESULTS;
+    size_t scan_capacity = capacity < BLUETOOTH_HID_HOST__MAX_RESULTS ? capacity : BLUETOOTH_HID_HOST__MAX_RESULTS;
     portENTER_CRITICAL(&s_state_mux);
     s_scan_devices = devices;
     s_scan_capacity = scan_capacity;
     s_scan_count = 0;
     s_scanning = true;
     portEXIT_CRITICAL(&s_state_mux);
-    xEventGroupClearBits(s_events, BLUETOOTH_HID__SCAN_DONE_BIT);
+    xEventGroupClearBits(s_events, BLUETOOTH_HID_HOST__SCAN_DONE_BIT);
     uint8_t inquiry_length = (uint8_t)((timeout_ms + 1279) / 1280);
     esp_err_t error = esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, inquiry_length, 0);
     if (error != ESP_OK) {
@@ -409,16 +409,16 @@ int bluetooth_hid__scan(bluetooth_hid__device_t *devices, size_t capacity, uint3
         s_scan_capacity = 0;
         s_scan_count = 0;
         portEXIT_CRITICAL(&s_state_mux);
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__operation_unlock();
         return error == ESP_ERR_INVALID_STATE ? BRUCE_ERR_BUSY : BRUCE_ERR_IO;
     }
     EventBits_t bits = xEventGroupWaitBits(
-        s_events, BLUETOOTH_HID__SCAN_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(timeout_ms + 2000)
+        s_events, BLUETOOTH_HID_HOST__SCAN_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(timeout_ms + 2000)
     );
-    if ((bits & BLUETOOTH_HID__SCAN_DONE_BIT) == 0) {
+    if ((bits & BLUETOOTH_HID_HOST__SCAN_DONE_BIT) == 0) {
         if (esp_bt_gap_cancel_discovery() == ESP_OK) {
             bits =
-                xEventGroupWaitBits(s_events, BLUETOOTH_HID__SCAN_DONE_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
+                xEventGroupWaitBits(s_events, BLUETOOTH_HID_HOST__SCAN_DONE_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
         }
     }
     portENTER_CRITICAL(&s_state_mux);
@@ -428,9 +428,9 @@ int bluetooth_hid__scan(bluetooth_hid__device_t *devices, size_t capacity, uint3
     s_scan_capacity = 0;
     s_scan_count = 0;
     portEXIT_CRITICAL(&s_state_mux);
-    bluetooth_hid__operation_unlock();
-    if ((bits & BLUETOOTH_HID__SCAN_DONE_BIT) == 0) return BRUCE_ERR_TIMEOUT;
-    if (count > 1) qsort(devices, (size_t)count, sizeof(*devices), bluetooth_hid__compare_rssi);
+    bluetooth_hid_host__operation_unlock();
+    if ((bits & BLUETOOTH_HID_HOST__SCAN_DONE_BIT) == 0) return BRUCE_ERR_TIMEOUT;
+    if (count > 1) qsort(devices, (size_t)count, sizeof(*devices), bluetooth_hid_host__compare_rssi);
     return count;
 #else
     (void)devices;
@@ -441,42 +441,42 @@ int bluetooth_hid__scan(bluetooth_hid__device_t *devices, size_t capacity, uint3
 }
 
 bruce_result_t
-bluetooth_hid__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint32_t timeout_ms) {
+bluetooth_hid_host__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint32_t timeout_ms) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
     if (permission != BRUCE_OK) return permission;
     if (address == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
 #if SOC_BT_CLASSIC_SUPPORTED && CONFIG_BT_CLASSIC_ENABLED && CONFIG_BT_HID_HOST_ENABLED
-    if (timeout_ms == 0) timeout_ms = BLUETOOTH_HID__DEFAULT_TIMEOUT_MS;
-    if (timeout_ms > BLUETOOTH_HID__MAX_TIMEOUT_MS) return BRUCE_ERR_INVALID_ARGUMENT;
-    bluetooth_hid__operation_lock();
-    bruce_result_t initialized = bluetooth_hid__init();
+    if (timeout_ms == 0) timeout_ms = BLUETOOTH_HID_HOST__DEFAULT_TIMEOUT_MS;
+    if (timeout_ms > BLUETOOTH_HID_HOST__MAX_TIMEOUT_MS) return BRUCE_ERR_INVALID_ARGUMENT;
+    bluetooth_hid_host__operation_lock();
+    bruce_result_t initialized = bluetooth_hid_host__init();
     if (initialized != BRUCE_OK) {
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__operation_unlock();
         return initialized;
     }
     portENTER_CRITICAL(&s_state_mux);
     bool busy = s_connection != NULL || s_pending_connection != NULL;
     portEXIT_CRITICAL(&s_state_mux);
     if (busy) {
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__operation_unlock();
         return BRUCE_ERR_BUSY;
     }
-    bluetooth_hid__connection_t *connection = calloc(1, sizeof(*connection));
+    bluetooth_hid_host__connection_t *connection = calloc(1, sizeof(*connection));
     if (connection == NULL) {
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__operation_unlock();
         return BRUCE_ERR_NO_MEMORY;
     }
     connection->owner = process__current_id();
     connection->refs = 1;
-    xEventGroupClearBits(s_events, BLUETOOTH_HID__OPEN_DONE_BIT);
+    xEventGroupClearBits(s_events, BLUETOOTH_HID_HOST__OPEN_DONE_BIT);
     s_open_status = ESP_FAIL;
     portENTER_CRITICAL(&s_state_mux);
     s_pending_connection = connection;
     portEXIT_CRITICAL(&s_state_mux);
-    connection->resource = process_registry__resource_register(bluetooth_hid__connection_cleanup, connection);
+    connection->resource = process_registry__resource_register(bluetooth_hid_host__connection_cleanup, connection);
     if (connection->resource == BRUCE_RESOURCE_ID_INVALID) {
-        bluetooth_hid__connection_cleanup(connection);
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__connection_cleanup(connection);
+        bluetooth_hid_host__operation_unlock();
         return BRUCE_ERR_RESOURCE_LIMIT;
     }
     esp_hidh_dev_t *opened_dev = esp_hidh_dev_open((uint8_t *)address, ESP_HID_TRANSPORT_BT, 0);
@@ -485,20 +485,20 @@ bluetooth_hid__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint3
         if (s_pending_connection == connection) s_pending_connection = NULL;
         portEXIT_CRITICAL(&s_state_mux);
         (void)process_registry__resource_release(connection->resource);
-        bluetooth_hid__connection_unref(connection);
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__connection_unref(connection);
+        bluetooth_hid_host__operation_unlock();
         return BRUCE_ERR_IO;
     }
     portENTER_CRITICAL(&s_state_mux);
     if (connection->dev == NULL) connection->dev = opened_dev;
     portEXIT_CRITICAL(&s_state_mux);
     EventBits_t bits = xEventGroupWaitBits(
-        s_events, BLUETOOTH_HID__OPEN_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(timeout_ms)
+        s_events, BLUETOOTH_HID_HOST__OPEN_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(timeout_ms)
     );
-    if ((bits & BLUETOOTH_HID__OPEN_DONE_BIT) == 0) {
+    if ((bits & BLUETOOTH_HID_HOST__OPEN_DONE_BIT) == 0) {
         (void)process_registry__resource_release(connection->resource);
-        bluetooth_hid__connection_cleanup(connection);
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__connection_cleanup(connection);
+        bluetooth_hid_host__operation_unlock();
         return BRUCE_ERR_TIMEOUT;
     }
     portENTER_CRITICAL(&s_state_mux);
@@ -506,11 +506,11 @@ bluetooth_hid__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint3
     portEXIT_CRITICAL(&s_state_mux);
     if (s_open_status != ESP_OK || !connected) {
         (void)process_registry__resource_release(connection->resource);
-        bluetooth_hid__connection_cleanup(connection);
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__connection_cleanup(connection);
+        bluetooth_hid_host__operation_unlock();
         return BRUCE_ERR_IO;
     }
-    bluetooth_hid__operation_unlock();
+    bluetooth_hid_host__operation_unlock();
     return BRUCE_OK;
 #else
     (void)timeout_ms;
@@ -518,13 +518,13 @@ bluetooth_hid__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint3
 #endif
 }
 
-bruce_result_t bluetooth_hid__disconnect(void) {
+bruce_result_t bluetooth_hid_host__disconnect(void) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
     if (permission != BRUCE_OK) return permission;
 #if SOC_BT_CLASSIC_SUPPORTED && CONFIG_BT_CLASSIC_ENABLED && CONFIG_BT_HID_HOST_ENABLED
-    bluetooth_hid__operation_lock();
+    bluetooth_hid_host__operation_lock();
     portENTER_CRITICAL(&s_state_mux);
-    bluetooth_hid__connection_t *connection = s_connection;
+    bluetooth_hid_host__connection_t *connection = s_connection;
     esp_hidh_dev_t *dev = connection != NULL ? connection->dev : NULL;
     if (connection != NULL && dev != NULL) {
         connection->refs++;
@@ -534,32 +534,32 @@ bruce_result_t bluetooth_hid__disconnect(void) {
     s_wait_close_dev = dev;
     portEXIT_CRITICAL(&s_state_mux);
     if (connection == NULL || dev == NULL) {
-        bluetooth_hid__operation_unlock();
+        bluetooth_hid_host__operation_unlock();
         return BRUCE_OK;
     }
-    xEventGroupClearBits(s_events, BLUETOOTH_HID__CLOSE_DONE_BIT);
+    xEventGroupClearBits(s_events, BLUETOOTH_HID_HOST__CLOSE_DONE_BIT);
     esp_err_t error = esp_hidh_dev_close(dev);
     EventBits_t closed = 0;
     if (error == ESP_OK) {
         closed = xEventGroupWaitBits(
-            s_events, BLUETOOTH_HID__CLOSE_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(5000)
+            s_events, BLUETOOTH_HID_HOST__CLOSE_DONE_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(5000)
         );
     }
-    if (error == ESP_OK && (closed & BLUETOOTH_HID__CLOSE_DONE_BIT) != 0 &&
+    if (error == ESP_OK && (closed & BLUETOOTH_HID_HOST__CLOSE_DONE_BIT) != 0 &&
         connection->owner == process__current_id() &&
         process_registry__resource_release(connection->resource) == BRUCE_OK) {
-        bluetooth_hid__connection_unref(connection);
+        bluetooth_hid_host__connection_unref(connection);
     }
-    bluetooth_hid__connection_unref(connection);
-    bluetooth_hid__operation_unlock();
+    bluetooth_hid_host__connection_unref(connection);
+    bluetooth_hid_host__operation_unlock();
     if (error != ESP_OK) return BRUCE_ERR_IO;
-    return (closed & BLUETOOTH_HID__CLOSE_DONE_BIT) != 0 ? BRUCE_OK : BRUCE_ERR_TIMEOUT;
+    return (closed & BLUETOOTH_HID_HOST__CLOSE_DONE_BIT) != 0 ? BRUCE_OK : BRUCE_ERR_TIMEOUT;
 #else
     return BRUCE_ERR_UNSUPPORTED;
 #endif
 }
 
-bool bluetooth_hid__is_connected(void) {
+bool bluetooth_hid_host__is_connected(void) {
 #if SOC_BT_CLASSIC_SUPPORTED && CONFIG_BT_CLASSIC_ENABLED && CONFIG_BT_HID_HOST_ENABLED
     portENTER_CRITICAL(&s_state_mux);
     bool connected = s_connection != NULL && s_connection->dev != NULL;
@@ -570,7 +570,7 @@ bool bluetooth_hid__is_connected(void) {
 #endif
 }
 
-bruce_result_t bluetooth_hid__connected_device(bluetooth_hid__device_t *out_device) {
+bruce_result_t bluetooth_hid_host__connected_device(bluetooth_hid_host__device_t *out_device) {
     if (out_device == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
     if (permission != BRUCE_OK) return permission;

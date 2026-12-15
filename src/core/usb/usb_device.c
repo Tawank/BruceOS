@@ -432,7 +432,7 @@ bruce_result_t usb__hid_type(const char *text) {
         uint8_t usage = 0;
         bool shift = false;
         if (!hid_text__key(*text, &usage, &shift)) continue;
-        bruce_result_t result = usb__hid_key_tap(shift ? BRUCE_USB_HID_MOD_LSHIFT : 0, usage);
+        bruce_result_t result = usb__hid_key_tap(shift ? BRUCE_HID_MOD_LSHIFT : 0, usage);
         if (result != BRUCE_OK) return result;
     }
     return BRUCE_OK;

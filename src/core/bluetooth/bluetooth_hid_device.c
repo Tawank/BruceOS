@@ -3,7 +3,7 @@
  * is several times the size and needs sdkconfig options that existing
  * per-board sdkconfig files would keep switched off. */
 
-#include "core_sdk/bluetooth_keyboard.h"
+#include "core_sdk/bluetooth_hid_device.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -29,17 +29,17 @@
 #include "services/gatt/ble_svc_gatt.h"
 #include "store/config/ble_store_config.h"
 
-#define BLUETOOTH_KEYBOARD__APPEARANCE 0x03C1
-#define BLUETOOTH_KEYBOARD__HID_SERVICE 0x1812
-#define BLUETOOTH_KEYBOARD__SEND_MS 1000
-#define BLUETOOTH_KEYBOARD__SEND_STEP_MS 10
-#define BLUETOOTH_KEYBOARD__NVS_NAMESPACE "bt_keyboard"
-#define BLUETOOTH_KEYBOARD__NVS_KEY "bonds"
-#define BLUETOOTH_KEYBOARD__BONDS CONFIG_BT_NIMBLE_MAX_BONDS
+#define BLUETOOTH_HID_DEVICE__APPEARANCE 0x03C1
+#define BLUETOOTH_HID_DEVICE__HID_SERVICE 0x1812
+#define BLUETOOTH_HID_DEVICE__SEND_MS 1000
+#define BLUETOOTH_HID_DEVICE__SEND_STEP_MS 10
+#define BLUETOOTH_HID_DEVICE__NVS_NAMESPACE "bt_keyboard" /* Its old name: pairings stay. */
+#define BLUETOOTH_HID_DEVICE__NVS_KEY "bonds"
+#define BLUETOOTH_HID_DEVICE__BONDS CONFIG_BT_NIMBLE_MAX_BONDS
 /* Both sides' keys per bond, and what each device subscribed to. */
-#define BLUETOOTH_KEYBOARD__RECORDS (2 * BLUETOOTH_KEYBOARD__BONDS + CONFIG_BT_NIMBLE_MAX_CCCDS)
+#define BLUETOOTH_HID_DEVICE__RECORDS (2 * BLUETOOTH_HID_DEVICE__BONDS + CONFIG_BT_NIMBLE_MAX_CCCDS)
 
-static const char *const TAG = "bt_keyboard";
+static const char *const TAG = "bt_hid_device";
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static bruce_process_id_t s_owner = BRUCE_PROCESS_ID_INVALID; /* The process that is the keyboard. */
@@ -53,7 +53,7 @@ static volatile bool s_forgetting; /* Pairings can't be taken from the radio whi
 typedef struct {
     const void *data;
     uint16_t size;
-} bluetooth_keyboard__value_t;
+} bluetooth_hid_device__value_t;
 
 /* Report 1: modifiers, a reserved byte and six keys; the LEDs back. Report 2,
  * the mouse: buttons, x and y in 16 bits, and the wheel. Report 3, the gamepad: sticks,
@@ -187,36 +187,36 @@ static uint8_t s_mouse[6];
 static uint8_t s_gamepad[9];
 static uint16_t s_input_handle, s_mouse_handle, s_gamepad_handle;
 
-#define BLUETOOTH_KEYBOARD__VALUE(array)                                                                     \
-    (void *)&(const bluetooth_keyboard__value_t) { (array), sizeof(array) }
+#define BLUETOOTH_HID_DEVICE__VALUE(array)                                                                     \
+    (void *)&(const bluetooth_hid_device__value_t) { (array), sizeof(array) }
 
 /* Reads give the value in `arg`. Writes (the LEDs, suspend, the protocol)
  * change nothing here. */
-static int bluetooth_keyboard__access(
+static int bluetooth_hid_device__access(
     uint16_t connection, uint16_t attribute, struct ble_gatt_access_ctxt *context, void *arg
 ) {
     (void)connection;
     (void)attribute;
-    const bluetooth_keyboard__value_t *value = arg;
+    const bluetooth_hid_device__value_t *value = arg;
     if (context->op != BLE_GATT_ACCESS_OP_READ_CHR && context->op != BLE_GATT_ACCESS_OP_READ_DSC) return 0;
     return os_mbuf_append(context->om, value->data, value->size) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
-#define BLUETOOTH_KEYBOARD__CHR(id, array, chr_flags, ...)                                                   \
+#define BLUETOOTH_HID_DEVICE__CHR(id, array, chr_flags, ...)                                                   \
     {.uuid = BLE_UUID16_DECLARE(id),                                                                         \
-     .access_cb = bluetooth_keyboard__access,                                                                \
-     .arg = BLUETOOTH_KEYBOARD__VALUE(array),                                                                \
+     .access_cb = bluetooth_hid_device__access,                                                                \
+     .arg = BLUETOOTH_HID_DEVICE__VALUE(array),                                                                \
      .flags = (chr_flags),                                                                                   \
      __VA_ARGS__}
-#define BLUETOOTH_KEYBOARD__REFERENCE(array)                                                                 \
+#define BLUETOOTH_HID_DEVICE__REFERENCE(array)                                                                 \
     .descriptors = (struct ble_gatt_dsc_def[]) {                                                             \
         {.uuid = BLE_UUID16_DECLARE(0x2908),                                                                 \
          .att_flags = BLE_ATT_F_READ | BLE_ATT_F_READ_ENC,                                                   \
-         .access_cb = bluetooth_keyboard__access,                                                            \
-         .arg = BLUETOOTH_KEYBOARD__VALUE(array)},                                                           \
+         .access_cb = bluetooth_hid_device__access,                                                            \
+         .arg = BLUETOOTH_HID_DEVICE__VALUE(array)},                                                           \
             {0},                                                                                             \
     }
-#define BLUETOOTH_KEYBOARD__READ (BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC)
+#define BLUETOOTH_HID_DEVICE__READ (BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC)
 
 /* Reading any of the HID service asks for encryption, which is what makes
  * a new device pair. */
@@ -226,7 +226,7 @@ static const struct ble_gatt_svc_def s_services[] = {
      .uuid = BLE_UUID16_DECLARE(0x180A), /* Device Information */
         .characteristics =
             (struct ble_gatt_chr_def[]){
-                BLUETOOTH_KEYBOARD__CHR(0x2A50, s_pnp_id, BLE_GATT_CHR_F_READ),
+                BLUETOOTH_HID_DEVICE__CHR(0x2A50, s_pnp_id, BLE_GATT_CHR_F_READ),
                 {0},
             }, },
     {
@@ -234,40 +234,40 @@ static const struct ble_gatt_svc_def s_services[] = {
      .uuid = BLE_UUID16_DECLARE(0x180F), /* Battery */
         .characteristics =
             (struct ble_gatt_chr_def[]){
-                BLUETOOTH_KEYBOARD__CHR(0x2A19, s_battery, BLE_GATT_CHR_F_READ),
+                BLUETOOTH_HID_DEVICE__CHR(0x2A19, s_battery, BLE_GATT_CHR_F_READ),
                 {0},
             }, },
     {
      .type = BLE_GATT_SVC_TYPE_PRIMARY,
-     .uuid = BLE_UUID16_DECLARE(BLUETOOTH_KEYBOARD__HID_SERVICE),
+     .uuid = BLE_UUID16_DECLARE(BLUETOOTH_HID_DEVICE__HID_SERVICE),
      .characteristics =
             (struct ble_gatt_chr_def[]){
-                BLUETOOTH_KEYBOARD__CHR(0x2A4A, s_hid_information, BLUETOOTH_KEYBOARD__READ),
-                BLUETOOTH_KEYBOARD__CHR(0x2A4B, s_report_map, BLUETOOTH_KEYBOARD__READ),
-                BLUETOOTH_KEYBOARD__CHR(
+                BLUETOOTH_HID_DEVICE__CHR(0x2A4A, s_hid_information, BLUETOOTH_HID_DEVICE__READ),
+                BLUETOOTH_HID_DEVICE__CHR(0x2A4B, s_report_map, BLUETOOTH_HID_DEVICE__READ),
+                BLUETOOTH_HID_DEVICE__CHR(
                     0x2A4C, s_report_protocol, BLE_GATT_CHR_F_WRITE_NO_RSP
                 ), /* Control point */
-                BLUETOOTH_KEYBOARD__CHR(
-                    0x2A4E, s_report_protocol, BLUETOOTH_KEYBOARD__READ | BLE_GATT_CHR_F_WRITE_NO_RSP
+                BLUETOOTH_HID_DEVICE__CHR(
+                    0x2A4E, s_report_protocol, BLUETOOTH_HID_DEVICE__READ | BLE_GATT_CHR_F_WRITE_NO_RSP
                 ),
-                BLUETOOTH_KEYBOARD__CHR(
-                    0x2A4D, s_input, BLUETOOTH_KEYBOARD__READ | BLE_GATT_CHR_F_NOTIFY,
-                    .val_handle = &s_input_handle, BLUETOOTH_KEYBOARD__REFERENCE(s_input_reference)
+                BLUETOOTH_HID_DEVICE__CHR(
+                    0x2A4D, s_input, BLUETOOTH_HID_DEVICE__READ | BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &s_input_handle, BLUETOOTH_HID_DEVICE__REFERENCE(s_input_reference)
                 ),
-                BLUETOOTH_KEYBOARD__CHR(
+                BLUETOOTH_HID_DEVICE__CHR(
                     0x2A4D, s_leds,
-                    BLUETOOTH_KEYBOARD__READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP |
+                    BLUETOOTH_HID_DEVICE__READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP |
                         BLE_GATT_CHR_F_WRITE_ENC,
-                    BLUETOOTH_KEYBOARD__REFERENCE(s_output_reference)
+                    BLUETOOTH_HID_DEVICE__REFERENCE(s_output_reference)
                 ),
                 /* Last: devices remember the attribute numbers of the ones above. */
-                BLUETOOTH_KEYBOARD__CHR(
-                    0x2A4D, s_mouse, BLUETOOTH_KEYBOARD__READ | BLE_GATT_CHR_F_NOTIFY,
-                    .val_handle = &s_mouse_handle, BLUETOOTH_KEYBOARD__REFERENCE(s_mouse_reference)
+                BLUETOOTH_HID_DEVICE__CHR(
+                    0x2A4D, s_mouse, BLUETOOTH_HID_DEVICE__READ | BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &s_mouse_handle, BLUETOOTH_HID_DEVICE__REFERENCE(s_mouse_reference)
                 ),
-                BLUETOOTH_KEYBOARD__CHR(
-                    0x2A4D, s_gamepad, BLUETOOTH_KEYBOARD__READ | BLE_GATT_CHR_F_NOTIFY,
-                    .val_handle = &s_gamepad_handle, BLUETOOTH_KEYBOARD__REFERENCE(s_gamepad_reference)
+                BLUETOOTH_HID_DEVICE__CHR(
+                    0x2A4D, s_gamepad, BLUETOOTH_HID_DEVICE__READ | BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &s_gamepad_handle, BLUETOOTH_HID_DEVICE__REFERENCE(s_gamepad_reference)
                 ),
                 {0},
             }, },
@@ -281,44 +281,44 @@ static const struct ble_gatt_svc_def s_services[] = {
 typedef struct {
     int type;
     union ble_store_value value;
-} bluetooth_keyboard__record_t;
+} bluetooth_hid_device__record_t;
 
 typedef struct {
     size_t count;
-    bluetooth_keyboard__record_t records[BLUETOOTH_KEYBOARD__RECORDS];
-} bluetooth_keyboard__records_t;
+    bluetooth_hid_device__record_t records[BLUETOOTH_HID_DEVICE__RECORDS];
+} bluetooth_hid_device__records_t;
 
 static const int s_record_types[] = {
     BLE_STORE_OBJ_TYPE_OUR_SEC, BLE_STORE_OBJ_TYPE_PEER_SEC, BLE_STORE_OBJ_TYPE_CCCD
 };
-#define BLUETOOTH_KEYBOARD__RECORD_TYPES (sizeof(s_record_types) / sizeof(s_record_types[0]))
+#define BLUETOOTH_HID_DEVICE__RECORD_TYPES (sizeof(s_record_types) / sizeof(s_record_types[0]))
 
 static struct ble_npl_event s_save_event;
 
-static int bluetooth_keyboard__collect(int type, union ble_store_value *value, void *cookie) {
-    bluetooth_keyboard__records_t *all = cookie;
-    if (all->count == BLUETOOTH_KEYBOARD__RECORDS) return 1;
-    all->records[all->count++] = (bluetooth_keyboard__record_t){.type = type, .value = *value};
+static int bluetooth_hid_device__collect(int type, union ble_store_value *value, void *cookie) {
+    bluetooth_hid_device__records_t *all = cookie;
+    if (all->count == BLUETOOTH_HID_DEVICE__RECORDS) return 1;
+    all->records[all->count++] = (bluetooth_hid_device__record_t){.type = type, .value = *value};
     return 0;
 }
 
-static void bluetooth_keyboard__save(struct ble_npl_event *event) {
+static void bluetooth_hid_device__save(struct ble_npl_event *event) {
     (void)event;
-    bluetooth_keyboard__records_t *all = calloc(1, sizeof(*all));
+    bluetooth_hid_device__records_t *all = calloc(1, sizeof(*all));
     nvs_handle_t nvs;
-    if (all == NULL || nvs_open(BLUETOOTH_KEYBOARD__NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
+    if (all == NULL || nvs_open(BLUETOOTH_HID_DEVICE__NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
         free(all);
         ESP_LOGW(TAG, "pairings not saved");
         return;
     }
-    for (size_t i = 0; i < BLUETOOTH_KEYBOARD__RECORD_TYPES; ++i) {
-        (void)ble_store_iterate(s_record_types[i], bluetooth_keyboard__collect, all);
+    for (size_t i = 0; i < BLUETOOTH_HID_DEVICE__RECORD_TYPES; ++i) {
+        (void)ble_store_iterate(s_record_types[i], bluetooth_hid_device__collect, all);
     }
     esp_err_t err =
         all->count == 0
             ? nvs_erase_all(nvs)
             : nvs_set_blob(
-                  nvs, BLUETOOTH_KEYBOARD__NVS_KEY, all->records, all->count * sizeof(all->records[0])
+                  nvs, BLUETOOTH_HID_DEVICE__NVS_KEY, all->records, all->count * sizeof(all->records[0])
               );
     if (err == ESP_OK) err = nvs_commit(nvs);
     if (err != ESP_OK) ESP_LOGW(TAG, "pairings not saved: %s", esp_err_to_name(err));
@@ -326,17 +326,18 @@ static void bluetooth_keyboard__save(struct ble_npl_event *event) {
     free(all);
 }
 
-static void bluetooth_keyboard__load(void) {
-    bluetooth_keyboard__records_t *all = calloc(1, sizeof(*all));
+static void bluetooth_hid_device__load(void) {
+    bluetooth_hid_device__records_t *all = calloc(1, sizeof(*all));
     nvs_handle_t nvs;
-    if (all == NULL || nvs_open(BLUETOOTH_KEYBOARD__NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+    if (all == NULL || nvs_open(BLUETOOTH_HID_DEVICE__NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
         free(all);
         return;
     }
     size_t size = sizeof(all->records);
     /* Another firmware's records can differ in size: pair again then. */
-    if (nvs_get_blob(nvs, BLUETOOTH_KEYBOARD__NVS_KEY, all->records, &size) == ESP_OK &&
+    if (nvs_get_blob(nvs, BLUETOOTH_HID_DEVICE__NVS_KEY, all->records, &size) == ESP_OK &&
         size % sizeof(all->records[0]) == 0) {
+        ESP_LOGW(TAG, "%u saved pairing records", (unsigned)(size / sizeof(all->records[0])));
         for (size_t i = 0; i < size / sizeof(all->records[0]); ++i) {
             const union ble_store_value *value = &all->records[i].value;
             switch (all->records[i].type) {
@@ -352,29 +353,29 @@ static void bluetooth_keyboard__load(void) {
     free(all);
 }
 
-static void bluetooth_keyboard__changed(int type) {
-    for (size_t i = 0; i < BLUETOOTH_KEYBOARD__RECORD_TYPES; ++i) {
+static void bluetooth_hid_device__changed(int type) {
+    for (size_t i = 0; i < BLUETOOTH_HID_DEVICE__RECORD_TYPES; ++i) {
         /* Called under NimBLE's lock: the host task saves once it is out of it. */
         if (type == s_record_types[i]) ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_save_event);
     }
 }
 
-static int bluetooth_keyboard__store_write(int type, const union ble_store_value *value) {
+static int bluetooth_hid_device__store_write(int type, const union ble_store_value *value) {
     int rc = ble_store_config_write(type, value);
-    if (rc == 0) bluetooth_keyboard__changed(type);
+    if (rc == 0) bluetooth_hid_device__changed(type);
     return rc;
 }
 
-static int bluetooth_keyboard__store_delete(int type, const union ble_store_key *key) {
+static int bluetooth_hid_device__store_delete(int type, const union ble_store_key *key) {
     int rc = ble_store_config_delete(type, key);
-    if (rc == 0) bluetooth_keyboard__changed(type);
+    if (rc == 0) bluetooth_hid_device__changed(type);
     return rc;
 }
 
 /* ---- The stack (bluetooth_nimble.c) ------------------------------------------ */
 
-void bluetooth_keyboard__register(void) {
-    ble_npl_event_init(&s_save_event, bluetooth_keyboard__save, NULL);
+void bluetooth_hid_device__register(void) {
+    ble_npl_event_init(&s_save_event, bluetooth_hid_device__save, NULL);
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_sc = 1;
@@ -383,40 +384,40 @@ void bluetooth_keyboard__register(void) {
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr; /* A new pairing replaces the oldest. */
     ble_svc_gap_init();
     ble_svc_gatt_init();
-    (void)ble_svc_gap_device_name_set(BRUCE_BLUETOOTH_KEYBOARD_NAME);
-    (void)ble_svc_gap_device_appearance_set(BLUETOOTH_KEYBOARD__APPEARANCE);
+    (void)ble_svc_gap_device_name_set(BRUCE_BLUETOOTH_HID_DEVICE_NAME);
+    (void)ble_svc_gap_device_appearance_set(BLUETOOTH_HID_DEVICE__APPEARANCE);
     int rc = ble_gatts_count_cfg(s_services);
     if (rc == 0) rc = ble_gatts_add_svcs(s_services);
     if (rc != 0) ESP_LOGW(TAG, "services not added: %d", rc);
 }
 
-void bluetooth_keyboard__synced(void) {
+void bluetooth_hid_device__synced(void) {
     /* The host may have just emptied its store. NimBLE's own callbacks while
      * loading, so that it doesn't save again. */
     ble_hs_cfg.store_read_cb = ble_store_config_read;
     ble_hs_cfg.store_write_cb = ble_store_config_write;
-    bluetooth_keyboard__load();
-    ble_hs_cfg.store_write_cb = bluetooth_keyboard__store_write;
-    ble_hs_cfg.store_delete_cb = bluetooth_keyboard__store_delete;
+    bluetooth_hid_device__load();
+    ble_hs_cfg.store_write_cb = bluetooth_hid_device__store_write;
+    ble_hs_cfg.store_delete_cb = bluetooth_hid_device__store_delete;
 }
 
 /* ---- Connection --------------------------------------------------------------- */
 
-static bool bluetooth_keyboard__active(void) { return s_owner != BRUCE_PROCESS_ID_INVALID; }
+static bool bluetooth_hid_device__active(void) { return s_owner != BRUCE_PROCESS_ID_INVALID; }
 
-static int bluetooth_keyboard__gap_event(struct ble_gap_event *event, void *arg);
+static int bluetooth_hid_device__gap_event(struct ble_gap_event *event, void *arg);
 
-static int bluetooth_keyboard__advertise(void) {
-    static const ble_uuid16_t service = BLE_UUID16_INIT(BLUETOOTH_KEYBOARD__HID_SERVICE);
+static int bluetooth_hid_device__advertise(void) {
+    static const ble_uuid16_t service = BLE_UUID16_INIT(BLUETOOTH_HID_DEVICE__HID_SERVICE);
     const struct ble_hs_adv_fields fields = {
         .flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
-        .appearance = BLUETOOTH_KEYBOARD__APPEARANCE,
+        .appearance = BLUETOOTH_HID_DEVICE__APPEARANCE,
         .appearance_is_present = 1,
         .uuids16 = &service,
         .num_uuids16 = 1,
         .uuids16_is_complete = 1,
-        .name = (const uint8_t *)BRUCE_BLUETOOTH_KEYBOARD_NAME,
-        .name_len = sizeof(BRUCE_BLUETOOTH_KEYBOARD_NAME) - 1,
+        .name = (const uint8_t *)BRUCE_BLUETOOTH_HID_DEVICE_NAME,
+        .name_len = sizeof(BRUCE_BLUETOOTH_HID_DEVICE_NAME) - 1,
         .name_is_complete = 1,
     };
     const struct ble_gap_adv_params params = {
@@ -430,14 +431,28 @@ static int bluetooth_keyboard__advertise(void) {
     int rc = ble_gap_adv_set_fields(&fields);
     if (rc == 0)
         rc = ble_gap_adv_start(
-            own_address, NULL, BLE_HS_FOREVER, &params, bluetooth_keyboard__gap_event, NULL
+            own_address, NULL, BLE_HS_FOREVER, &params, bluetooth_hid_device__gap_event, NULL
         );
     if (rc == BLE_HS_EALREADY) rc = 0;
     if (rc != 0) ESP_LOGW(TAG, "not advertising: %d", rc);
     return rc;
 }
 
-static int bluetooth_keyboard__gap_event(struct ble_gap_event *event, void *arg) {
+/* For the log (warnings: info is compiled out): who connected, and whether
+ * Bruce still has its key. */
+static void bluetooth_hid_device__log_peer(uint16_t connection) {
+    struct ble_gap_conn_desc peer;
+    if (ble_gap_conn_find(connection, &peer) != 0) return;
+    struct ble_store_key_sec key = {.peer_addr = peer.peer_id_addr};
+    struct ble_store_value_sec value;
+    const uint8_t *a = peer.peer_id_addr.val; /* Stored backwards. */
+    ESP_LOGW(
+        TAG, "%02X:%02X:%02X:%02X:%02X:%02X connected, %s", a[5], a[4], a[3], a[2], a[1], a[0],
+        ble_store_read_our_sec(&key, &value) == 0 ? "Bruce has its key" : "Bruce has no key for it"
+    );
+}
+
+static int bluetooth_hid_device__gap_event(struct ble_gap_event *event, void *arg) {
     (void)arg;
     struct ble_gap_conn_desc peer;
     switch (event->type) {
@@ -445,26 +460,36 @@ static int bluetooth_keyboard__gap_event(struct ble_gap_event *event, void *arg)
             if (event->connect.status == 0) {
                 s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = false;
                 s_connection = event->connect.conn_handle;
+                bluetooth_hid_device__log_peer(s_connection);
                 /* Stopped while it was connecting. */
-                if (!bluetooth_keyboard__active())
+                if (!bluetooth_hid_device__active())
                     (void)ble_gap_terminate(s_connection, BLE_ERR_REM_USER_CONN_TERM);
                 else (void)ble_gap_security_initiate(s_connection);
                 break;
             }
             /* fall through */
         case BLE_GAP_EVENT_DISCONNECT:
+            if (event->type == BLE_GAP_EVENT_DISCONNECT)
+                ESP_LOGW(TAG, "disconnected: 0x%x", event->disconnect.reason);
             s_connection = BLE_HS_CONN_HANDLE_NONE;
             s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = false;
             /* fall through */
         case BLE_GAP_EVENT_ADV_COMPLETE:
-            if (bluetooth_keyboard__active() && !s_forgetting && s_connection == BLE_HS_CONN_HANDLE_NONE) {
-                (void)bluetooth_keyboard__advertise();
+            if (bluetooth_hid_device__active() && !s_forgetting && s_connection == BLE_HS_CONN_HANDLE_NONE) {
+                (void)bluetooth_hid_device__advertise();
             }
             break;
         case BLE_GAP_EVENT_ENC_CHANGE:
             s_encrypted = event->enc_change.status == 0;
-            if (!s_encrypted) ESP_LOGW(TAG, "pairing failed: %d", event->enc_change.status);
-            else {
+            if (!s_encrypted) {
+                int status = event->enc_change.status;
+                ESP_LOGW(
+                    TAG, "pairing failed: %d%s", status,
+                    status == BLE_HS_HCI_ERR(BLE_ERR_PINKEY_MISSING) ? " (Bruce has no key for it)" : ""
+                );
+            } else {
+                if (ble_gap_conn_find(event->enc_change.conn_handle, &peer) == 0)
+                    ESP_LOGW(TAG, "encrypted, %s", peer.sec_state.bonded ? "paired" : "not paired");
                 /* A report every 15 ms: many hosts start out too slow for a mouse. */
                 static const struct ble_gap_upd_params fast = {
                     .itvl_min = BLE_GAP_CONN_ITVL_MS(15),
@@ -482,10 +507,19 @@ static int bluetooth_keyboard__gap_event(struct ble_gap_event *event, void *arg)
                 s_gamepad_subscribed = event->subscribe.cur_notify;
             break;
         case BLE_GAP_EVENT_REPEAT_PAIRING:
-            /* It forgot the pairing and Bruce didn't: start over. */
-            if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &peer) == 0) {
-                (void)ble_store_util_delete_peer(&peer.peer_id_addr);
+            if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &peer) != 0) {
+                return BLE_GAP_REPEAT_PAIRING_IGNORE;
             }
+            /* Encrypted with the saved key, it still has it: forgetting it here
+             * would leave the device with a key Bruce no longer knows when
+             * the new pairing fails. */
+            if (peer.sec_state.encrypted) {
+                ESP_LOGW(TAG, "the device asked to pair again: kept the pairing");
+                return BLE_GAP_REPEAT_PAIRING_IGNORE;
+            }
+            /* It forgot the pairing and Bruce didn't: start over. */
+            ESP_LOGW(TAG, "the device lost its key: pairing again");
+            (void)ble_store_util_delete_peer(&peer.peer_id_addr);
             return BLE_GAP_REPEAT_PAIRING_RETRY;
         default: break;
     }
@@ -494,10 +528,10 @@ static int bluetooth_keyboard__gap_event(struct ble_gap_event *event, void *arg)
 
 /* ---- API ---------------------------------------------------------------------- */
 
-bool bluetooth_keyboard__is_supported(void) { return true; }
+bool bluetooth_hid_device__is_supported(void) { return true; }
 
 /* Also runs when the owner ends without stopping. */
-static void bluetooth_keyboard__close(void *context) {
+static void bluetooth_hid_device__close(void *context) {
     (void)context;
     portENTER_CRITICAL(&s_mux);
     s_owner = BRUCE_PROCESS_ID_INVALID;
@@ -508,7 +542,7 @@ static void bluetooth_keyboard__close(void *context) {
         (void)ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM);
 }
 
-bruce_result_t bluetooth_keyboard__start(void) {
+bruce_result_t bluetooth_hid_device__start(void) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_BT);
     if (result == BRUCE_OK) result = bluetooth__stack_init();
     if (result != BRUCE_OK) return result;
@@ -523,85 +557,85 @@ bruce_result_t bluetooth_keyboard__start(void) {
     int battery = device__get_battery();
     s_battery[0] = battery >= 0 && battery <= 100 ? (uint8_t)battery : 100;
     memset(s_input, 0, sizeof(s_input));
-    s_resource = process_registry__resource_register(bluetooth_keyboard__close, NULL);
+    s_resource = process_registry__resource_register(bluetooth_hid_device__close, NULL);
     if (s_resource == BRUCE_RESOURCE_ID_INVALID) {
-        bluetooth_keyboard__close(NULL);
+        bluetooth_hid_device__close(NULL);
         return BRUCE_ERR_RESOURCE_LIMIT;
     }
     /* Still disconnecting from the last time: it advertises once that is done. */
-    if (s_connection == BLE_HS_CONN_HANDLE_NONE && bluetooth_keyboard__advertise() != 0) {
-        bluetooth_keyboard__stop();
+    if (s_connection == BLE_HS_CONN_HANDLE_NONE && bluetooth_hid_device__advertise() != 0) {
+        bluetooth_hid_device__stop();
         return BRUCE_ERR_IO;
     }
     return BRUCE_OK;
 }
 
-void bluetooth_keyboard__stop(void) {
-    if (!bluetooth_keyboard__active() || s_owner != process__current_id()) return;
+void bluetooth_hid_device__stop(void) {
+    if (!bluetooth_hid_device__active() || s_owner != process__current_id()) return;
     (void)process_registry__resource_release(s_resource);
-    bluetooth_keyboard__close(NULL);
+    bluetooth_hid_device__close(NULL);
 }
 
-bool bluetooth_keyboard__connected(void) {
-    return bluetooth_keyboard__active() && s_connection != BLE_HS_CONN_HANDLE_NONE && s_encrypted &&
+bool bluetooth_hid_device__connected(void) {
+    return bluetooth_hid_device__active() && s_connection != BLE_HS_CONN_HANDLE_NONE && s_encrypted &&
            s_subscribed;
 }
 
-static bruce_result_t bluetooth_keyboard__send(uint16_t handle, const void *report, uint16_t size) {
+static bruce_result_t bluetooth_hid_device__send(uint16_t handle, const void *report, uint16_t size) {
     /* Typing faster than the radio sends runs out of buffers for a moment. */
-    for (int waited = 0; waited < BLUETOOTH_KEYBOARD__SEND_MS; waited += BLUETOOTH_KEYBOARD__SEND_STEP_MS) {
+    for (int waited = 0; waited < BLUETOOTH_HID_DEVICE__SEND_MS; waited += BLUETOOTH_HID_DEVICE__SEND_STEP_MS) {
         struct os_mbuf *buffer = ble_hs_mbuf_from_flat(report, size);
         int rc = buffer == NULL ? BLE_HS_ENOMEM : ble_gatts_notify_custom(s_connection, handle, buffer);
         if (rc == 0) return BRUCE_OK;
-        if (!bluetooth_keyboard__connected()) return BRUCE_ERR_NOT_FOUND;
+        if (!bluetooth_hid_device__connected()) return BRUCE_ERR_NOT_FOUND;
         if (rc != BLE_HS_ENOMEM && rc != BLE_HS_EBUSY) return BRUCE_ERR_IO;
-        vTaskDelay(pdMS_TO_TICKS(BLUETOOTH_KEYBOARD__SEND_STEP_MS));
+        vTaskDelay(pdMS_TO_TICKS(BLUETOOTH_HID_DEVICE__SEND_STEP_MS));
     }
     return BRUCE_ERR_TIMEOUT;
 }
 
-static bruce_result_t bluetooth_keyboard__may_send(void) {
+static bruce_result_t bluetooth_hid_device__may_send(void) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
     if (permission != BRUCE_OK) return permission;
-    if (!bluetooth_keyboard__connected()) return BRUCE_ERR_NOT_FOUND;
+    if (!bluetooth_hid_device__connected()) return BRUCE_ERR_NOT_FOUND;
     return s_owner == process__current_id() ? BRUCE_OK : BRUCE_ERR_BUSY;
 }
 
-bruce_result_t bluetooth_keyboard__report(uint8_t modifiers, const uint8_t keys[6]) {
-    bruce_result_t result = bluetooth_keyboard__may_send();
+bruce_result_t bluetooth_hid_device__keyboard(uint8_t modifiers, const uint8_t keys[6]) {
+    bruce_result_t result = bluetooth_hid_device__may_send();
     if (result != BRUCE_OK) return result;
     s_input[0] = modifiers;
     if (keys != NULL) memcpy(&s_input[2], keys, 6);
     else memset(&s_input[2], 0, 6);
-    return bluetooth_keyboard__send(s_input_handle, s_input, sizeof(s_input));
+    return bluetooth_hid_device__send(s_input_handle, s_input, sizeof(s_input));
 }
 
-static int bluetooth_keyboard__clamp(int value, int limit) {
+static int bluetooth_hid_device__clamp(int value, int limit) {
     return value < -limit ? -limit : value > limit ? limit : value;
 }
 
-bruce_result_t bluetooth_keyboard__mouse(uint8_t buttons, int dx, int dy, int wheel) {
-    bruce_result_t result = bluetooth_keyboard__may_send();
+bruce_result_t bluetooth_hid_device__mouse(uint8_t buttons, int dx, int dy, int wheel) {
+    bruce_result_t result = bluetooth_hid_device__may_send();
     if (result != BRUCE_OK) return result;
     if (!s_mouse_subscribed) return BRUCE_ERR_UNSUPPORTED;
-    uint16_t x = (uint16_t)bluetooth_keyboard__clamp(dx, INT16_MAX);
-    uint16_t y = (uint16_t)bluetooth_keyboard__clamp(dy, INT16_MAX);
+    uint16_t x = (uint16_t)bluetooth_hid_device__clamp(dx, INT16_MAX);
+    uint16_t y = (uint16_t)bluetooth_hid_device__clamp(dy, INT16_MAX);
     const uint8_t report[sizeof(s_mouse)] = {
         buttons & 0x07,
         (uint8_t)x,
         (uint8_t)(x >> 8),
         (uint8_t)y,
         (uint8_t)(y >> 8),
-        (uint8_t)bluetooth_keyboard__clamp(wheel, INT8_MAX),
+        (uint8_t)bluetooth_hid_device__clamp(wheel, INT8_MAX),
     };
-    return bluetooth_keyboard__send(s_mouse_handle, report, sizeof(report));
+    return bluetooth_hid_device__send(s_mouse_handle, report, sizeof(report));
 }
 
-bruce_result_t bluetooth_keyboard__gamepad(const bluetooth_keyboard__gamepad_t *state) {
-    bruce_result_t result = bluetooth_keyboard__may_send();
+bruce_result_t bluetooth_hid_device__gamepad(const hid__gamepad_t *state) {
+    bruce_result_t result = bluetooth_hid_device__may_send();
     if (result != BRUCE_OK) return result;
     if (!s_gamepad_subscribed) return BRUCE_ERR_UNSUPPORTED;
-    static const bluetooth_keyboard__gamepad_t released;
+    static const hid__gamepad_t released;
     if (state == NULL) state = &released;
     /* Where Android and Linux look for each of state->buttons; their 6th is unused. */
     static const uint8_t places[] = {0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 10, 13, 14, 12};
@@ -622,41 +656,41 @@ bruce_result_t bluetooth_keyboard__gamepad(const bluetooth_keyboard__gamepad_t *
         (uint8_t)buttons,
         (uint8_t)(buttons >> 8),
     };
-    return bluetooth_keyboard__send(s_gamepad_handle, report, sizeof(report));
+    return bluetooth_hid_device__send(s_gamepad_handle, report, sizeof(report));
 }
 
-bruce_result_t bluetooth_keyboard__forget(void) {
+bruce_result_t bluetooth_hid_device__forget(void) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
     if (permission != BRUCE_OK) return permission;
-    if (!bluetooth_keyboard__active() || s_owner != process__current_id()) return BRUCE_ERR_INVALID_STATE;
-    ble_addr_t peers[BLUETOOTH_KEYBOARD__BONDS];
+    if (!bluetooth_hid_device__active() || s_owner != process__current_id()) return BRUCE_ERR_INVALID_STATE;
+    ble_addr_t peers[BLUETOOTH_HID_DEVICE__BONDS];
     int count = 0;
     s_forgetting = true;
     (void)ble_gap_adv_stop();
-    int rc = ble_store_util_bonded_peers(peers, &count, BLUETOOTH_KEYBOARD__BONDS);
+    int rc = ble_store_util_bonded_peers(peers, &count, BLUETOOTH_HID_DEVICE__BONDS);
     for (int i = 0; rc == 0 && i < count; ++i) rc = ble_gap_unpair(&peers[i]);
     s_forgetting = false;
     /* Otherwise it advertises once the connected device is gone. */
-    if (s_connection == BLE_HS_CONN_HANDLE_NONE) (void)bluetooth_keyboard__advertise();
+    if (s_connection == BLE_HS_CONN_HANDLE_NONE) (void)bluetooth_hid_device__advertise();
     return rc == 0 ? BRUCE_OK : rc == BLE_HS_EBUSY ? BRUCE_ERR_BUSY : BRUCE_ERR_IO;
 }
 
 #else
 
-void bluetooth_keyboard__register(void) {}
-void bluetooth_keyboard__synced(void) {}
-bool bluetooth_keyboard__is_supported(void) { return false; }
-bruce_result_t bluetooth_keyboard__start(void) { return BRUCE_ERR_UNSUPPORTED; }
-void bluetooth_keyboard__stop(void) {}
-bool bluetooth_keyboard__connected(void) { return false; }
+void bluetooth_hid_device__register(void) {}
+void bluetooth_hid_device__synced(void) {}
+bool bluetooth_hid_device__is_supported(void) { return false; }
+bruce_result_t bluetooth_hid_device__start(void) { return BRUCE_ERR_UNSUPPORTED; }
+void bluetooth_hid_device__stop(void) {}
+bool bluetooth_hid_device__connected(void) { return false; }
 
-bruce_result_t bluetooth_keyboard__report(uint8_t modifiers, const uint8_t keys[6]) {
+bruce_result_t bluetooth_hid_device__keyboard(uint8_t modifiers, const uint8_t keys[6]) {
     (void)modifiers;
     (void)keys;
     return BRUCE_ERR_UNSUPPORTED;
 }
 
-bruce_result_t bluetooth_keyboard__mouse(uint8_t buttons, int dx, int dy, int wheel) {
+bruce_result_t bluetooth_hid_device__mouse(uint8_t buttons, int dx, int dy, int wheel) {
     (void)buttons;
     (void)dx;
     (void)dy;
@@ -664,11 +698,11 @@ bruce_result_t bluetooth_keyboard__mouse(uint8_t buttons, int dx, int dy, int wh
     return BRUCE_ERR_UNSUPPORTED;
 }
 
-bruce_result_t bluetooth_keyboard__gamepad(const bluetooth_keyboard__gamepad_t *state) {
+bruce_result_t bluetooth_hid_device__gamepad(const hid__gamepad_t *state) {
     (void)state;
     return BRUCE_ERR_UNSUPPORTED;
 }
 
-bruce_result_t bluetooth_keyboard__forget(void) { return BRUCE_ERR_UNSUPPORTED; }
+bruce_result_t bluetooth_hid_device__forget(void) { return BRUCE_ERR_UNSUPPORTED; }
 
 #endif

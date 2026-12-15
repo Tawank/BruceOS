@@ -12,8 +12,8 @@
 | [`audio.h`](#audioh) | Tone and PCM audio playback, and recording. |
 | [`base64.h`](#base64h) | Base64 encoding (RFC 4648). |
 | [`bluetooth.h`](#bluetoothh) | BLE advertisement scanning. |
-| [`bluetooth_hid.h`](#bluetooth_hidh) | Bluetooth keyboard and gamepad connections. |
-| [`bluetooth_keyboard.h`](#bluetooth_keyboardh) | Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet. |
+| [`bluetooth_hid_device.h`](#bluetooth_hid_deviceh) | Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet. |
+| [`bluetooth_hid_host.h`](#bluetooth_hid_hosth) | Bruce uses a Bluetooth keyboard or gamepad (Classic Bluetooth: the original ESP32). |
 | [`cellular.h`](#cellularh) | Built-in cellular modem: voice calls, text messages and USSD. |
 | [`clipboard.h`](#clipboardh) | Shared copy/paste clipboard. |
 | [`clock.h`](#clockh) | Clock, time zone, and NTP settings. |
@@ -33,6 +33,7 @@
 | [`gps.h`](#gpsh) | Built-in GPS receiver. |
 | [`haptic.h`](#haptich) | Vibration motor. |
 | [`hash.h`](#hashh) | Cryptographic and checksum digests. |
+| [`hid.h`](#hidh) | What Bruce sends as a keyboard and gamepad, the same over USB (usb.h) and Bluetooth (bluetooth_hid_device.h). |
 | [`html.h`](#htmlh) | HTML parser. |
 | [`http.h`](#httph) | HTTP client. |
 | [`http_server.h`](#http_serverh) | HTTP server. |
@@ -79,12 +80,12 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 
 ### `bt`
 
-- `bluetooth_hid__connected_device` (bluetooth_hid.h)
-- `bluetooth_keyboard__start` (bluetooth_keyboard.h)
-- `bluetooth_keyboard__report` (bluetooth_keyboard.h)
-- `bluetooth_keyboard__mouse` (bluetooth_keyboard.h)
-- `bluetooth_keyboard__gamepad` (bluetooth_keyboard.h)
-- `bluetooth_keyboard__forget` (bluetooth_keyboard.h)
+- `bluetooth_hid_device__start` (bluetooth_hid_device.h)
+- `bluetooth_hid_device__keyboard` (bluetooth_hid_device.h)
+- `bluetooth_hid_device__mouse` (bluetooth_hid_device.h)
+- `bluetooth_hid_device__gamepad` (bluetooth_hid_device.h)
+- `bluetooth_hid_device__forget` (bluetooth_hid_device.h)
+- `bluetooth_hid_host__connected_device` (bluetooth_hid_host.h)
 
 ### `config`
 
@@ -3781,182 +3782,24 @@ Best-effort and safe to call with no scan in flight.
 
 ---
 
-# `bluetooth_hid.h`
-
-**Bluetooth keyboard and gamepad connections.**
-
----
-
-## bluetooth_hid__usage_t()
-
-```c
-typedef enum {
-    BRUCE_BLUETOOTH_HID_UNKNOWN = 0,
-    BRUCE_BLUETOOTH_HID_KEYBOARD,
-    BRUCE_BLUETOOTH_HID_GAMEPAD,
-} bluetooth_hid__usage_t;
-```
-
-
----
-
-## bluetooth_hid__device_t()
-
-```c
-typedef struct {
-    uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN];
-    int8_t rssi;
-    bluetooth_hid__usage_t usage;
-    char name[BRUCE_BLUETOOTH_NAME_MAX + 1];
-} bluetooth_hid__device_t;
-```
-
-
----
-
-## bluetooth_hid__is_supported()
-
-```c
-bool bluetooth_hid__is_supported(void);
-```
-
-Whether Classic Bluetooth HID is available on this target.
-
-Only targets with a Classic-capable radio support it.
-
-### Returns
-
-`bool`
-
-
----
-
-## bluetooth_hid__scan()
-
-```c
-int bluetooth_hid__scan(bluetooth_hid__device_t *devices, size_t capacity, uint32_t timeout_ms);
-```
-
-Scans for nearby Classic Bluetooth HID devices.
-
-Returns the number of devices copied to `devices`, or a negative
-BRUCE_ERR_* value (including BRUCE_ERR_UNSUPPORTED on targets without a
-Classic-capable radio).
-
-### Parameters
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `devices` | `bluetooth_hid__device_t *` | Array to receive scanned devices. |
-| `capacity` | `size_t` | Number of entries devices can hold. |
-| `timeout_ms` | `uint32_t` | Scan duration in milliseconds. |
-
-### Returns
-
-`int`
-
-
----
-
-## bluetooth_hid__connect()
-
-```c
-bruce_result_t
-bluetooth_hid__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint32_t timeout_ms);
-```
-
-Connects to a Classic Bluetooth HID device.
-
-### Parameters
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `address` | `const uint8_t [BRUCE_BLUETOOTH_ADDRESS_LEN]` | Bluetooth address of the device to connect to. |
-| `timeout_ms` | `uint32_t` | Connection timeout in milliseconds. |
-
-### Returns
-
-`bruce_result_t`
-
-
----
-
-## bluetooth_hid__disconnect()
-
-```c
-bruce_result_t bluetooth_hid__disconnect(void);
-```
-
-Disconnects the currently connected Classic Bluetooth HID device, if any.
-
-### Returns
-
-`bruce_result_t`
-
-
----
-
-## bluetooth_hid__is_connected()
-
-```c
-bool bluetooth_hid__is_connected(void);
-```
-
-Whether a Classic Bluetooth HID device is currently connected.
-
-### Returns
-
-`bool`
-
-
----
-
-## bluetooth_hid__connected_device()
-
-```c
-bruce_result_t bluetooth_hid__connected_device(bluetooth_hid__device_t *out_device);
-```
-
-Returns the currently connected HID device's identity.
-
-### Parameters
-
-| Parameter | Type | Description |
-| --- | --- | --- |
-| `out_device` | `bluetooth_hid__device_t *` | Receives the connected device's identity. |
-
-### Returns
-
-`bruce_result_t`
-
-#### Permissions
-
-- `bt`
-
-
----
-
-# `bluetooth_keyboard.h`
+# `bluetooth_hid_device.h`
 
 **Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet.**
+
+The other way around, Bruce using one: bluetooth_hid_host.h.
 
 **Constants**
 
 | Name | Value |
 |---|---|
-| `BRUCE_BLUETOOTH_KEYBOARD_NAME` | `"Bruce Keyboard"` |
-| `BRUCE_BLUETOOTH_GAMEPAD_UP` | `0x01` |
-| `BRUCE_BLUETOOTH_GAMEPAD_RIGHT` | `0x02` |
-| `BRUCE_BLUETOOTH_GAMEPAD_DOWN` | `0x04` |
-| `BRUCE_BLUETOOTH_GAMEPAD_LEFT` | `0x08` |
-| `BRUCE_BLUETOOTH_GAMEPAD_HOME` | `0x2000` |
+| `BRUCE_BLUETOOTH_HID_DEVICE_NAME` | `"Bruce Keyboard"` |
 
 ---
 
-## bluetooth_keyboard__is_supported()
+## bluetooth_hid_device__is_supported()
 
 ```c
-bool bluetooth_keyboard__is_supported(void);
+bool bluetooth_hid_device__is_supported(void);
 ```
 
 Whether this build can be a Bluetooth keyboard (Bluetooth LE targets such as the ESP32-S3).
@@ -3968,18 +3811,18 @@ Whether this build can be a Bluetooth keyboard (Bluetooth LE targets such as the
 
 ---
 
-## bluetooth_keyboard__start()
+## bluetooth_hid_device__start()
 
 ```c
-bruce_result_t bluetooth_keyboard__start(void);
+bruce_result_t bluetooth_hid_device__start(void);
 ```
 
 Becomes visible as a keyboard, and lets paired devices reconnect.
 
 Any device can pair, without a code. Pairings are remembered, the last
-two of them. Ends with bluetooth_keyboard__stop() or the calling process.
+two of them. Ends with bluetooth_hid_device__stop() or the calling process.
 
-@return BRUCE_ERR_UNSUPPORTED if bluetooth_keyboard__is_supported() is false;
+@return BRUCE_ERR_UNSUPPORTED if bluetooth_hid_device__is_supported() is false;
         BRUCE_ERR_BUSY while another process is the keyboard.
 
 ### Returns
@@ -3993,10 +3836,10 @@ two of them. Ends with bluetooth_keyboard__stop() or the calling process.
 
 ---
 
-## bluetooth_keyboard__stop()
+## bluetooth_hid_device__stop()
 
 ```c
-void bluetooth_keyboard__stop(void);
+void bluetooth_hid_device__stop(void);
 ```
 
 Disconnects and is no longer visible. Pairings stay.
@@ -4008,10 +3851,10 @@ Disconnects and is no longer visible. Pairings stay.
 
 ---
 
-## bluetooth_keyboard__connected()
+## bluetooth_hid_device__connected()
 
 ```c
-bool bluetooth_keyboard__connected(void);
+bool bluetooth_hid_device__connected(void);
 ```
 
 Whether a paired device is connected and takes keys.
@@ -4023,15 +3866,15 @@ Whether a paired device is connected and takes keys.
 
 ---
 
-## bluetooth_keyboard__report()
+## bluetooth_hid_device__keyboard()
 
 ```c
-bruce_result_t bluetooth_keyboard__report(uint8_t modifiers, const uint8_t keys[6]);
+bruce_result_t bluetooth_hid_device__keyboard(uint8_t modifiers, const uint8_t keys[6]);
 ```
 
 Holds `modifiers` and up to six `keys` (0: none) down until the next report.
 
-The same values as usb__hid_keyboard(): BRUCE_USB_HID_MOD_* and HID usages.
+The same values as usb__hid_keyboard(): BRUCE_HID_MOD_* and HID usages.
 
 @return BRUCE_ERR_NOT_FOUND while nothing is connected.
 
@@ -4053,10 +3896,10 @@ The same values as usb__hid_keyboard(): BRUCE_USB_HID_MOD_* and HID usages.
 
 ---
 
-## bluetooth_keyboard__mouse()
+## bluetooth_hid_device__mouse()
 
 ```c
-bruce_result_t bluetooth_keyboard__mouse(uint8_t buttons, int dx, int dy, int wheel);
+bruce_result_t bluetooth_hid_device__mouse(uint8_t buttons, int dx, int dy, int wheel);
 ```
 
 Mouse: buttons (bit 0 left, 1 right, 2 middle) held, a relative move, and wheel steps (up positive).
@@ -4084,26 +3927,10 @@ Mouse: buttons (bit 0 left, 1 right, 2 middle) held, a relative move, and wheel 
 
 ---
 
-## bluetooth_keyboard__gamepad_t()
+## bluetooth_hid_device__gamepad()
 
 ```c
-typedef struct {
-    uint16_t buttons;    /**< Held: bit `code - BRUCE_INPUT_CODE_BUTTON_A` each, up to BUTTON_THUMB_R. */
-    uint8_t dpad;        /**< BRUCE_BLUETOOTH_GAMEPAD_UP.. held. */
-    int8_t axes[4];      /**< Left stick x, y, right stick x, y: -127..127, right and down positive. */
-    uint8_t triggers[2]; /**< Left, right: 0..127. */
-} bluetooth_keyboard__gamepad_t;
-```
-
-A gamepad's state, with the values its input events have (see BRUCE_INPUT_CODE_BUTTON_A).
-
-
----
-
-## bluetooth_keyboard__gamepad()
-
-```c
-bruce_result_t bluetooth_keyboard__gamepad(const bluetooth_keyboard__gamepad_t *state);
+bruce_result_t bluetooth_hid_device__gamepad(const hid__gamepad_t *state);
 ```
 
 Gamepad: all of its state, until the next report.
@@ -4117,7 +3944,7 @@ Laid out as Android and Linux expect. Apple devices don't take such gamepads.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `state` | `const bluetooth_keyboard__gamepad_t *` | The state, or NULL for nothing held. |
+| `state` | `const hid__gamepad_t *` | The state, or NULL for nothing held. |
 
 ### Returns
 
@@ -4130,16 +3957,173 @@ Laid out as Android and Linux expect. Apple devices don't take such gamepads.
 
 ---
 
-## bluetooth_keyboard__forget()
+## bluetooth_hid_device__forget()
 
 ```c
-bruce_result_t bluetooth_keyboard__forget(void);
+bruce_result_t bluetooth_hid_device__forget(void);
 ```
 
 Disconnects and forgets every paired device.
 
 Only while the calling process is the keyboard; it stays visible. A
 forgotten device has to remove Bruce on its side too before pairing again.
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+# `bluetooth_hid_host.h`
+
+**Bruce uses a Bluetooth keyboard or gamepad (Classic Bluetooth: the original ESP32).**
+
+The other way around, Bruce as one: bluetooth_hid_device.h.
+
+---
+
+## bluetooth_hid_host__usage_t()
+
+```c
+typedef enum {
+    BRUCE_BLUETOOTH_HID_HOST_UNKNOWN = 0,
+    BRUCE_BLUETOOTH_HID_HOST_KEYBOARD,
+    BRUCE_BLUETOOTH_HID_HOST_GAMEPAD,
+} bluetooth_hid_host__usage_t;
+```
+
+
+---
+
+## bluetooth_hid_host__device_t()
+
+```c
+typedef struct {
+    uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN];
+    int8_t rssi;
+    bluetooth_hid_host__usage_t usage;
+    char name[BRUCE_BLUETOOTH_NAME_MAX + 1];
+} bluetooth_hid_host__device_t;
+```
+
+
+---
+
+## bluetooth_hid_host__is_supported()
+
+```c
+bool bluetooth_hid_host__is_supported(void);
+```
+
+Whether Classic Bluetooth HID is available on this target.
+
+Only targets with a Classic-capable radio support it.
+
+### Returns
+
+`bool`
+
+
+---
+
+## bluetooth_hid_host__scan()
+
+```c
+int bluetooth_hid_host__scan(bluetooth_hid_host__device_t *devices, size_t capacity, uint32_t timeout_ms);
+```
+
+Scans for nearby Classic Bluetooth HID devices.
+
+Returns the number of devices copied to `devices`, or a negative
+BRUCE_ERR_* value (including BRUCE_ERR_UNSUPPORTED on targets without a
+Classic-capable radio).
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `devices` | `bluetooth_hid_host__device_t *` | Array to receive scanned devices. |
+| `capacity` | `size_t` | Number of entries devices can hold. |
+| `timeout_ms` | `uint32_t` | Scan duration in milliseconds. |
+
+### Returns
+
+`int`
+
+
+---
+
+## bluetooth_hid_host__connect()
+
+```c
+bruce_result_t
+bluetooth_hid_host__connect(const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], uint32_t timeout_ms);
+```
+
+Connects to a Classic Bluetooth HID device.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `address` | `const uint8_t [BRUCE_BLUETOOTH_ADDRESS_LEN]` | Bluetooth address of the device to connect to. |
+| `timeout_ms` | `uint32_t` | Connection timeout in milliseconds. |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## bluetooth_hid_host__disconnect()
+
+```c
+bruce_result_t bluetooth_hid_host__disconnect(void);
+```
+
+Disconnects the currently connected Classic Bluetooth HID device, if any.
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## bluetooth_hid_host__is_connected()
+
+```c
+bool bluetooth_hid_host__is_connected(void);
+```
+
+Whether a Classic Bluetooth HID device is currently connected.
+
+### Returns
+
+`bool`
+
+
+---
+
+## bluetooth_hid_host__connected_device()
+
+```c
+bruce_result_t bluetooth_hid_host__connected_device(bluetooth_hid_host__device_t *out_device);
+```
+
+Returns the currently connected HID device's identity.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `out_device` | `bluetooth_hid_host__device_t *` | Receives the connected device's identity. |
 
 ### Returns
 
@@ -12448,6 +12432,50 @@ is the complete CRC-32 -- there's no separate "finish" step.
 ### Returns
 
 `uint32_t`
+
+
+---
+
+# `hid.h`
+
+**What Bruce sends as a keyboard and gamepad, the same over USB (usb.h) and Bluetooth (bluetooth_hid_device.h).**
+
+Keys are HID usages (USB HID Usage Tables, Keyboard/Keypad page: 0x04 'a' ... 0x28 Enter).
+
+**Constants**
+
+| Name | Value |
+|---|---|
+| `BRUCE_HID_MOD_LCTRL` | `0x01` |
+| `BRUCE_HID_MOD_LSHIFT` | `0x02` |
+| `BRUCE_HID_MOD_LALT` | `0x04` |
+| `BRUCE_HID_MOD_RCTRL` | `0x10` |
+| `BRUCE_HID_MOD_RSHIFT` | `0x20` |
+| `BRUCE_HID_MOD_RALT` | `0x40` |
+| `BRUCE_HID_MOD_RGUI` | `0x80` |
+| `BRUCE_HID_LED_NUM_LOCK` | `0x01` |
+| `BRUCE_HID_LED_CAPS_LOCK` | `0x02` |
+| `BRUCE_HID_LED_SCROLL_LOCK` | `0x04` |
+| `BRUCE_HID_GAMEPAD_UP` | `0x01` |
+| `BRUCE_HID_GAMEPAD_RIGHT` | `0x02` |
+| `BRUCE_HID_GAMEPAD_DOWN` | `0x04` |
+| `BRUCE_HID_GAMEPAD_LEFT` | `0x08` |
+| `BRUCE_HID_GAMEPAD_HOME` | `0x2000` |
+
+---
+
+## hid__gamepad_t()
+
+```c
+typedef struct {
+    uint16_t buttons;    /**< Held: bit `code - BRUCE_INPUT_CODE_BUTTON_A` each, up to BUTTON_THUMB_R. */
+    uint8_t dpad;        /**< BRUCE_HID_GAMEPAD_UP.. held. */
+    int8_t axes[4];      /**< Left stick x, y, right stick x, y: -127..127, right and down positive. */
+    uint8_t triggers[2]; /**< Left, right: 0..127. */
+} hid__gamepad_t;
+```
+
+A gamepad's state, with the values its input events have (see BRUCE_INPUT_CODE_BUTTON_A).
 
 
 ---
@@ -21561,16 +21589,6 @@ the default takes the port away from the USB serial console.
 |---|---|
 | `BRUCE_USB_HOST_DEVICE_LIMIT` | `16` |
 | `BRUCE_USB_HOST_DETAIL_MAX` | `800` |
-| `BRUCE_USB_HID_MOD_LCTRL` | `0x01` |
-| `BRUCE_USB_HID_MOD_LSHIFT` | `0x02` |
-| `BRUCE_USB_HID_MOD_LALT` | `0x04` |
-| `BRUCE_USB_HID_MOD_RCTRL` | `0x10` |
-| `BRUCE_USB_HID_MOD_RSHIFT` | `0x20` |
-| `BRUCE_USB_HID_MOD_RALT` | `0x40` |
-| `BRUCE_USB_HID_MOD_RGUI` | `0x80` |
-| `BRUCE_USB_HID_LED_NUM_LOCK` | `0x01` |
-| `BRUCE_USB_HID_LED_CAPS_LOCK` | `0x02` |
-| `BRUCE_USB_HID_LED_SCROLL_LOCK` | `0x04` |
 
 ---
 
@@ -21842,7 +21860,7 @@ The key that types `c` on a US-layout keyboard, in any USB mode.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `c` | `char` |  |
-| `out_modifiers` | `uint8_t *` | Receives BRUCE_USB_HID_MOD_LSHIFT if it needs Shift, else 0. |
+| `out_modifiers` | `uint8_t *` | Receives BRUCE_HID_MOD_LSHIFT if it needs Shift, else 0. |
 | `out_key` | `uint8_t *` | Receives the key's HID usage. |
 
 ### Returns
@@ -21970,7 +21988,7 @@ Taps a Consumer page key, e.g. 0xE9 Volume Up, 0xEA Down, 0xCD Play/Pause.
 uint8_t usb__hid_leds(void);
 ```
 
-The keyboard LEDs (BRUCE_USB_HID_LED_*) the computer last set.
+The keyboard LEDs (BRUCE_HID_LED_*) the computer last set.
 
 ### Returns
 

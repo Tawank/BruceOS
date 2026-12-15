@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "core_sdk/hid.h"
 #include "core_sdk/result.h"
 
 /**
@@ -109,24 +110,12 @@ bruce_result_t usb__host_release(uint32_t release_id);
  * (USB HID Usage Tables, Keyboard/Keypad page: 0x04 'a' ... 0x28 Enter).
  * ---------------------------------------------------------------------- */
 
-#define BRUCE_USB_HID_MOD_LCTRL 0x01
-#define BRUCE_USB_HID_MOD_LSHIFT 0x02
-#define BRUCE_USB_HID_MOD_LALT 0x04
-#define BRUCE_USB_HID_MOD_LGUI 0x08 /**< Windows / Command key. */
-#define BRUCE_USB_HID_MOD_RCTRL 0x10
-#define BRUCE_USB_HID_MOD_RSHIFT 0x20
-#define BRUCE_USB_HID_MOD_RALT 0x40
-#define BRUCE_USB_HID_MOD_RGUI 0x80
-
-/** @brief Keyboard LEDs the computer set (bit 0 Num Lock, 1 Caps Lock, 2 Scroll Lock). */
-#define BRUCE_USB_HID_LED_NUM_LOCK 0x01
-#define BRUCE_USB_HID_LED_CAPS_LOCK 0x02
-#define BRUCE_USB_HID_LED_SCROLL_LOCK 0x04
+/* Modifiers (BRUCE_HID_MOD_*) and LEDs (BRUCE_HID_LED_*): core_sdk/hid.h. */
 
 /**
  * @brief The key that types `c` on a US-layout keyboard, in any USB mode.
  *
- * @param out_modifiers Receives BRUCE_USB_HID_MOD_LSHIFT if it needs Shift, else 0.
+ * @param out_modifiers Receives BRUCE_HID_MOD_LSHIFT if it needs Shift, else 0.
  * @param out_key Receives the key's HID usage.
  * @return false for a character a US keyboard can't type.
  */
@@ -151,5 +140,5 @@ bruce_result_t usb__hid_mouse(uint8_t buttons, int dx, int dy, int wheel);
 /** @brief Taps a Consumer page key, e.g. 0xE9 Volume Up, 0xEA Down, 0xCD Play/Pause. */
 bruce_result_t usb__hid_consumer_tap(uint16_t usage);
 
-/** @brief The keyboard LEDs (BRUCE_USB_HID_LED_*) the computer last set. */
+/** @brief The keyboard LEDs (BRUCE_HID_LED_*) the computer last set. */
 uint8_t usb__hid_leds(void);
