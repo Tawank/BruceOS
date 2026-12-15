@@ -59,7 +59,7 @@ typedef enum {
 /** How a GUI choice dialog arranges its choices. */
 typedef enum {
     BRUCE_DIALOG_LAYOUT_LIST, /* One row per choice: icon, label, right_text. */
-    BRUCE_DIALOG_LAYOUT_GRID, /* Icon tiles with the label under each icon. */
+    BRUCE_DIALOG_LAYOUT_GRID, /* Icon tiles with the label under each icon; a list where too small for them. */
 } bruce_dialog_layout_t;
 
 /**

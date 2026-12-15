@@ -14,8 +14,8 @@ needs firmware from the same source tree: older ones lack the functions it calls
 
 - The button at the bottom left opens the start menu; its last row leaves the
   desktop. Apps of the launcher's main menu are also icons on the desktop.
-- A window's buttons minimise, maximise and close it. A second click on close
-  ends an app that didn't react to the first.
+- A window's buttons minimise, maximise and close it. Close asks the app to
+  end, and ends it by force if it is still running 0.3 s later.
 - Drag the title bar to move a window, its bottom right corner to resize it.
   Tap the title bar twice to maximise, or drag a maximised window to free it.
 - The taskbar has a button for every app, with its icon (from its manifest, or

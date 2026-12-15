@@ -78,17 +78,10 @@ static bool desktop__command_sets(const char *command, const char *name) {
 void desktop__launch(desktop_t *desktop, const char *label, const char *command) {
     char line[DESKTOP_COMMAND_MAX];
     snprintf(line, sizeof(line), "%s%s", desktop__command_sets(command, "GUI") ? "" : "GUI=1 ", command);
-    if (strchr(command, '/') != NULL) {
-        /* Core may ask about a file's permissions, on this screen: out of the way, windows. */
-        bruce_display_tile_t panel = windows__own(desktop->panel);
-        (void)display__set_tiles(&panel, 1);
-        desktop->layout_dirty = true;
-    }
     /* In front, as the launcher starts it: Core holds the app until it has a
      * window. Entries with BG=1 of their own have no screen. */
     int result = app_runner__run_command(line, BRUCE_LAUNCH_FOREGROUND);
     desktop->refresh = true;
-    if (desktop->layout_dirty) lv_obj_invalidate(lv_screen_active());
     if (result < 0) {
         char message[96];
         snprintf(message, sizeof(message), "%s: %s", label, result__to_string(result));

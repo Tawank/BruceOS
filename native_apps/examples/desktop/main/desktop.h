@@ -26,7 +26,6 @@ typedef struct {
     bool minimised;
     bool maximised;
     bool alive;        /* Neither ending nor paused; Core shows only these. */
-    uint64_t close_ms; /* Asked to close then; 0: not yet. */
 
     lv_obj_t *frame; /* Title bar and border; the app's part stays empty. */
     lv_obj_t *title;

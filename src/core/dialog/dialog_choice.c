@@ -56,6 +56,7 @@
 #define DIALOG__GRID_ICON_PAD 8
 #define DIALOG__GRID_LABEL_GAP 4
 #define DIALOG__GRID_MIN_ROWS 2
+#define DIALOG__GRID_MIN_ICON 24 /* Times the UI scale: the icons' own size. Smaller, a grid is a list. */
 
 /* -------------------------------------------------------------------------- */
 /* Window renderer registry                                                   */
@@ -635,6 +636,14 @@ bruce_result_t dialog__gui_choice(
     int message_h = search                                                  ? char_h + 4 * scale
                     : !compact && message != NULL && message[0] != '\0' ? char_h + 2 * scale
                                                                             : 0;
+    if (grid) { /* Too small for its icons, e.g. in a small window: a list. */
+        int grid_h = content_h - title_h - message_h - footer_h - (o->grid_hide_labels ? char_h + 4 * scale : 0);
+        dialog__choice_rows_t fit = dialog__choice_rows(
+            true, !o->grid_hide_labels, o->grid_columns, (int)choice_count, content_w, grid_h, list_row_h, scale
+        );
+        int min_rows = fit.total_rows < DIALOG__GRID_MIN_ROWS ? fit.total_rows : DIALOG__GRID_MIN_ROWS;
+        grid = fit.icon_size >= DIALOG__GRID_MIN_ICON * scale && fit.rows >= min_rows;
+    }
     /* Under a title bar, so a selected first row doesn't fuse with it. */
     int list_gap = bars && !compact && title_h > 0 && !grid ? DIALOG__LIST_GAP * scale : 0; /* A grid has its own. */
     /* Hidden grid labels: the selected one's, once, under the grid. */

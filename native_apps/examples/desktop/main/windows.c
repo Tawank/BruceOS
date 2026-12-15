@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#define CLOSE_AGAIN_MS 300 /* A second click on close this much later ends the app by force. */
+#define CLOSE_WAIT_MS 300 /* How long an app has to end when asked, before it is ended by force. */
 
 window_t *windows__find(desktop_t *desktop, bruce_process_id_t process_id) {
     for (size_t i = 0; i < desktop->window_count; ++i) {
@@ -247,15 +247,20 @@ void windows__set_rect(desktop_t *desktop, window_t *window, bruce_display_rect_
     windows__update_frame(desktop, window);
 }
 
+/* Asks the app to end, and ends it by force if it goes on (many go back to a
+ * menu instead), so one click closes it and the window goes at once. */
 void windows__close(desktop_t *desktop, window_t *window) {
-    desktop->refresh = true;
-    uint64_t now = runtime__now();
-    if (window->close_ms == 0) {
-        window->close_ms = now;
-        (void)process__terminate(window->process_id);
-    } else if (now - window->close_ms >= CLOSE_AGAIN_MS) {
-        (void)process__kill(window->process_id);
+    bruce_process_id_t id = window->process_id;
+    bruce_process_snapshot_t process;
+    if (process__terminate(id) == BRUCE_OK) {
+        uint64_t until = runtime__now() + CLOSE_WAIT_MS;
+        while (process__snapshot(id, &process) == BRUCE_OK && runtime__now() < until) {
+            if (runtime__delay(10) != BRUCE_OK) break;
+        }
     }
+    if (process__snapshot(id, &process) == BRUCE_OK) (void)process__kill(id);
+    windows__remove(desktop, window);
+    desktop->refresh = true;
 }
 
 bruce_display_tile_t windows__own(const lv_obj_t *obj) {
