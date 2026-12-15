@@ -1260,7 +1260,8 @@ static int config_app__usb_cli(ArgParser *usb, ArgParser *usb_mode, ArgParser *u
 
 /* ---- LEDs ("config led") -------------------------------------------------- */
 
-#define CONFIG_APP__LED_SPEED_ENCODER 11 /* Steps the effect by the encoder (core/led). */
+#define CONFIG_APP__LED_SPEED_ENCODER 11  /* Steps the effect by the encoder (core/led). */
+#define CONFIG_APP__LED_SPEED_ROTATION 12 /* Turns the effect with the knob: needs its detents in a turn. */
 
 typedef struct {
     const char *name;
@@ -1313,6 +1314,7 @@ static void config_app__led_color_name(uint32_t color, char *out, size_t size) {
 
 static void config_app__led_speed_name(int speed, char *out, size_t size) {
     if (speed == CONFIG_APP__LED_SPEED_ENCODER) snprintf(out, size, "Encoder");
+    else if (speed == CONFIG_APP__LED_SPEED_ROTATION) snprintf(out, size, "Encoder rotation");
     else snprintf(out, size, "%d", speed);
 }
 
@@ -1387,12 +1389,13 @@ static bruce_result_t config_app__led_effect_gui(void) {
 }
 
 static bruce_result_t config_app__led_speed_gui(void) {
-    char labels[11][16];
-    bruce_dialog_choice_t choices[11];
-    size_t count = input__has_encoder() ? 11 : 10;
+    char labels[12][28];
+    bruce_dialog_choice_t choices[12];
+    size_t count = !input__has_encoder() ? 10 : input__encoder_detents_per_turn() > 0 ? 12 : 11;
     for (size_t i = 0; i < count; ++i) {
         if (i < 10) snprintf(labels[i], sizeof(labels[i]), "%d", (int)i + 1);
-        else snprintf(labels[i], sizeof(labels[i]), "Sync to encoder");
+        else if (i == 10) snprintf(labels[i], sizeof(labels[i]), "Sync to encoder");
+        else snprintf(labels[i], sizeof(labels[i]), "Sync to encoder rotation");
         choices[i] = (bruce_dialog_choice_t){.label = labels[i], .value = labels[i]};
     }
     int speed = config__get_led_effect_speed();
@@ -1428,7 +1431,7 @@ static int config_app__led_gui(void) {
         int speed = config__get_led_effect_speed();
         int direction = config__get_led_effect_direction();
         char enabled_label[24], color_label[32], color_name[16], effect_label[32], speed_label[32],
-            speed_name[16], direction_label[32], brightness_label[24];
+            speed_name[20], direction_label[32], brightness_label[24];
         snprintf(enabled_label, sizeof(enabled_label), "LEDs: %s", config__get_led_enabled() ? "On" : "Off");
         config_app__led_color_name(config__get_led_color(), color_name, sizeof(color_name));
         snprintf(color_label, sizeof(color_label), "Color: %s", color_name);
@@ -1479,7 +1482,7 @@ static int config_app__led_gui(void) {
 }
 
 /* "config led", "config led <setting> <value>": enabled on|off, color RRGGBB
- * or a preset name, effect <number or name>, speed 1-10|encoder, direction
+ * or a preset name, effect <number or name>, speed 1-10|encoder|rotation, direction
  * cw|ccw, brightness 0-100. */
 static int config_app__led_cli(ArgParser *led) {
     if (device__led_count() == 0) {
@@ -1489,7 +1492,7 @@ static int config_app__led_cli(ArgParser *led) {
     const char *setting = ap_get_arg(led, "setting");
     const char *value = ap_get_arg(led, "value");
     if (setting == NULL) {
-        char color[16], speed[16];
+        char color[16], speed[20];
         int effect = config__get_led_effect();
         config_app__led_color_name(config__get_led_color(), color, sizeof(color));
         config_app__led_speed_name(config__get_led_effect_speed(), speed, sizeof(speed));
@@ -1529,6 +1532,10 @@ static int config_app__led_cli(ArgParser *led) {
         if (strcmp(value, "encoder") == 0) {
             return input__has_encoder() ? config__set_led_effect_speed(CONFIG_APP__LED_SPEED_ENCODER)
                                                  : BRUCE_ERR_UNSUPPORTED;
+        }
+        if (strcmp(value, "rotation") == 0) {
+            return input__encoder_detents_per_turn() > 0 ? config__set_led_effect_speed(CONFIG_APP__LED_SPEED_ROTATION)
+                                                         : BRUCE_ERR_UNSUPPORTED;
         }
         long speed = strtol(value, &end, 10);
         if (end == value || *end != '\0' || speed < 1 || speed > 10) return BRUCE_ERR_INVALID_ARGUMENT;
@@ -1969,7 +1976,7 @@ int config_app_main(int argc, char **argv) {
     ap_set_helptext(led, "RGB LEDs: enabled, color, effect, speed, direction or brightness.");
     ap_add_optional_arg(led, "setting", "enabled, color, effect, speed, direction or brightness");
     ap_add_optional_arg(
-        led, "value", "on/off, RRGGBB or a preset, effect number or name, 1-10 or encoder, cw/ccw, 0-100"
+        led, "value", "on/off, RRGGBB or a preset, effect number or name, 1-10, encoder or rotation, cw/ccw, 0-100"
     );
     ap_set_helptext(usb, "Show the USB mode.");
     ap_set_helptext(usb_mode, "Switch the USB port's mode now and at boot (host: now only).");

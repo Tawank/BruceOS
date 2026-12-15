@@ -14,6 +14,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "hal/hal.h"
+#include "hal/hal_encoder.h"
 
 static StaticSemaphore_t s_config_mutex_storage;
 static SemaphoreHandle_t s_config_mutex;
@@ -249,8 +250,10 @@ static void config__validate(config__t *cfg) {
     if (cfg->ledBrightness > 100) cfg->ledBrightness = 100;
     if (cfg->ledBlinkEnabled > 1) cfg->ledBlinkEnabled = 1;
     if (cfg->ledEffect < 0 || cfg->ledEffect > 9) cfg->ledEffect = 0;
-    /* 11 steps the effect by the encoder (core/led). */
-    int max_speed = hal_device_first(HAL_CLASS_ENCODER) != NULL ? 11 : 10;
+    /* 11 steps the effect by the encoder, 12 turns it with the knob, which
+     * needs the encoder's detents in a turn (core/led). */
+    const hal_device_t *encoder = hal_device_first(HAL_CLASS_ENCODER);
+    int max_speed = encoder == NULL ? 10 : hal_encoder_detents_per_turn(encoder) > 0 ? 12 : 11;
     if (cfg->ledEffectSpeed > max_speed) cfg->ledEffectSpeed = max_speed;
     if (cfg->ledEffectSpeed < 0) cfg->ledEffectSpeed = 1;
     if (cfg->ledEffectDirection > 1 || cfg->ledEffectDirection == 0) cfg->ledEffectDirection = 1;

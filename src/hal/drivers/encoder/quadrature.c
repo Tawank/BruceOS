@@ -48,7 +48,14 @@ static int quadrature__read(const hal_device_t *device) {
     return detents;
 }
 
-static const hal_encoder_api_t quadrature__api = {.read = quadrature__read};
+static uint16_t quadrature__detents_per_turn(const hal_device_t *device) {
+    const quadrature_config_t *config = device->config;
+    return config->detents_per_turn;
+}
+
+static const hal_encoder_api_t quadrature__api = {
+    .read = quadrature__read, .detents_per_turn = quadrature__detents_per_turn
+};
 
 const hal_driver_t quadrature_driver = {
     .name = "quadrature",

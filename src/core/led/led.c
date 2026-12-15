@@ -13,6 +13,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/hal_encoder.h"
 #include "hal/hal_led_strip.h"
 
 #define TAG "bruce_led"
@@ -33,7 +34,8 @@ enum {
 };
 
 #define LED__FRAME_MS 50
-#define LED__SPEED_ENCODER 11 /* The "speed" that steps the effect by the encoder instead of time. */
+#define LED__SPEED_ENCODER 11  /* The "speed" that steps the effect by the encoder instead of time. */
+#define LED__SPEED_ROTATION 12 /* The one where a full turn of the knob is a full turn of the effect. */
 #define LED__STACK 3072
 
 typedef struct {
@@ -47,6 +49,8 @@ static uint8_t *s_shown;   /* What the LEDs show, after it. */
 static TaskHandle_t s_task;
 static atomic_int s_encoder;
 static atomic_bool s_off;
+static int s_turn;     /* The encoder's detents in a turn; 0 when not known. */
+static int s_position; /* Its detents from where it started, 0 to s_turn - 1. */
 
 /* Effect state, kept between frames as the legacy task kept it. */
 static int s_offset, s_current, s_frame;
@@ -80,8 +84,10 @@ static void led__fill(led__rgb_t c) {
 static int led__wrap(int value, int range) { return ((value % range) + range) % range; }
 
 /* One frame of `effect`. `step` is the encoder's turn since the last frame
- * when synced to it, else 0; synced effects move only when it isn't 0. */
-static void led__effect(int effect, led__rgb_t base, int speed, int direction, bool sync, int step) {
+ * when synced to it, else 0; synced effects move only when it isn't 0.
+ * `rotation` (synced too): the effect stands where the knob does,
+ * s_position of s_turn, so a full turn of the knob is a full turn of it. */
+static void led__effect(int effect, led__rgb_t base, int speed, int direction, bool sync, bool rotation, int step) {
     int count = (int)s_count;
     int hue_step = 360 / count;
     float seconds = (float)(esp_timer_get_time() / 1000) / 1000.0f;
@@ -90,7 +96,8 @@ static void led__effect(int effect, led__rgb_t base, int speed, int direction, b
     switch (effect) {
         case LED__COLOR_CYCLE:
         case LED__COLOR_WHEEL:
-            if (sync) s_offset = (s_offset + 7 * step) % 360; /* 20 ms worth per detent. */
+            if (rotation) s_offset = s_position * 360 / s_turn;
+            else if (sync) s_offset = (s_offset + 7 * step) % 360; /* 20 ms worth per detent. */
             else s_offset = (s_offset + (int)(0.2f * speed * LED__FRAME_MS / 1000.0f * 360.0f)) % 360;
             if (effect == LED__COLOR_CYCLE) {
                 led__fill(led__hsv(led__wrap(s_offset * -direction, 360), 255, 255));
@@ -102,7 +109,9 @@ static void led__effect(int effect, led__rgb_t base, int speed, int direction, b
         case LED__BREATHE:
         case LED__RAINBOW_BREATHE: {
             float phase;
-            if (sync) {
+            if (rotation) {
+                phase = sinf((float)s_position / (float)s_turn * 2.0f * (float)M_PI);
+            } else if (sync) {
                 if (step == 0) break;
                 phase = sinf((float)s_frame / 20.0f * (float)M_PI);
                 s_frame += step;
@@ -125,8 +134,12 @@ static void led__effect(int effect, led__rgb_t base, int speed, int direction, b
         case LED__CHASE:
         case LED__CHASE_TAIL:
         case LED__RAINBOW_CHASE:
+            if (rotation) {
+                s_current = led__wrap(direction * s_position * count / s_turn, count);
+                move = true;
+            }
             if (move) {
-                s_current = led__wrap(s_current + (sync ? step : direction), count);
+                if (!rotation) s_current = led__wrap(s_current + (sync ? step : direction), count);
                 led__fill((led__rgb_t){0, 0, 0});
                 for (int i = 0; i < count; ++i) {
                     if (effect == LED__CHASE) {
@@ -198,13 +211,17 @@ static void led__task(void *arg) {
         bool off = atomic_load(&s_off);
         int effect = config__get_led_effect();
         int speed = config__get_led_effect_speed();
-        bool sync = speed == LED__SPEED_ENCODER;
+        bool rotation = speed == LED__SPEED_ROTATION && s_turn > 0;
+        bool sync = speed == LED__SPEED_ENCODER || rotation;
         if (speed < 1 || speed > 10) speed = sync ? 1 : 5;
         int direction = config__get_led_effect_direction() < 0 ? -1 : 1;
-        int step = sync ? atomic_exchange(&s_encoder, 0) : 0;
+        /* Taken in every mode, so a switch to a synced one doesn't jump. */
+        int step = atomic_exchange(&s_encoder, 0);
+        if (s_turn > 0) s_position = led__wrap(s_position + step, s_turn);
+        if (!sync) step = 0;
         uint32_t color = config__get_led_color();
         led__rgb_t base = {(uint8_t)(color >> 16), (uint8_t)(color >> 8), (uint8_t)color};
-        if (!off) led__effect(effect, base, speed, direction, sync, step);
+        if (!off) led__effect(effect, base, speed, direction, sync, rotation, step);
         led__show(!off && config__get_led_enabled(), config__get_led_brightness());
         /* Asleep: dark until woken. */
         TickType_t wait = off ? portMAX_DELAY : pdMS_TO_TICKS(LED__FRAME_MS);
@@ -228,6 +245,7 @@ void led__init(void) {
     }
     s_strip = strip;
     s_count = count;
+    s_turn = hal_encoder_detents_per_turn(hal_device_first(HAL_CLASS_ENCODER));
     if (xTaskCreate(led__task, "led", LED__STACK, NULL, 1, &s_task) != pdPASS) {
         s_task = NULL;
         s_count = 0;

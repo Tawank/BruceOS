@@ -2417,6 +2417,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(input__has_touchscreen),
     ESP_ELFSYM_EXPORT(input__has_keyboard),
     ESP_ELFSYM_EXPORT(input__has_encoder),
+    ESP_ELFSYM_EXPORT(input__encoder_detents_per_turn),
     ESP_ELFSYM_EXPORT(input__touch_gesture),
     ESP_ELFSYM_EXPORT(input__capture_mouse),
     ESP_ELFSYM_EXPORT(input__peek),

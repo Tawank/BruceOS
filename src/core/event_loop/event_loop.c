@@ -7,6 +7,7 @@
 #include "core_sdk/permission.h"
 #include "core_sdk/runtime.h"
 #include "hal/hal.h"
+#include "hal/hal_encoder.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -302,6 +303,10 @@ bool input__has_keyboard(void) {
 }
 
 bool input__has_encoder(void) { return hal_device_first(HAL_CLASS_ENCODER) != NULL; }
+
+uint16_t input__encoder_detents_per_turn(void) {
+    return hal_encoder_detents_per_turn(hal_device_first(HAL_CLASS_ENCODER));
+}
 
 /* A mouse counts: its left button touches where it points (core/pointer). */
 bool input__has_touch(void) {

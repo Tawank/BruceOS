@@ -126,7 +126,7 @@ HAL_DEVICE(
 HAL_DEVICE(ir, .driver = &rmt_ir_driver, HAL_PINS({"tx", HAL_SOC_PIN(2)}, {"rx", HAL_SOC_PIN(1)}));
 
 /* Two steps a detent, as the legacy RotaryDecoder had it. */
-static const quadrature_config_t encoder_config = {.steps_per_detent = 2};
+static const quadrature_config_t encoder_config = {.steps_per_detent = 2, .detents_per_turn = 24};
 HAL_DEVICE(
     encoder, .driver = &quadrature_driver, .config = &encoder_config,
     HAL_PINS({"a", HAL_SOC_PIN(4)}, {"b", HAL_SOC_PIN(5)})

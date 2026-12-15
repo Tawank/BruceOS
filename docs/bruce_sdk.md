@@ -14631,6 +14631,23 @@ True if the device has a rotary encoder (a PREV or NEXT press per detent).
 
 ---
 
+## input__encoder_detents_per_turn()
+
+```c
+uint16_t input__encoder_detents_per_turn(void);
+```
+
+Detents (PREV or NEXT presses) in one full turn of the encoder; 0 when there is none or its count isn't known.
+
+A detent is 360 / this many degrees, e.g. 15 for 24 a turn.
+
+### Returns
+
+`uint16_t`
+
+
+---
+
 ## bruce_input_gesture_t()
 
 ```c
