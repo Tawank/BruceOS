@@ -2,6 +2,7 @@
 
 #include "core_sdk/ir.h"
 #include "core_sdk/permission.h"
+#include "core_sdk/runtime.h"
 #include "core_sdk/storage.h"
 #include "core/process/process.h"
 #include "hal/hal_gpio.h"
@@ -21,11 +22,29 @@
 #define IR_FILE_MAX_SIZE (64u * 1024u)
 
 #define IR_LISTEN_MIN_SYMBOLS 6 /* Fewer: a NEC repeat frame, or noise. */
+#define IR_LISTENERS_MAX 6
+/* Captures kept for listeners that haven't taken them yet; one more slot is
+ * where the next one is written. */
+#define IR_RING 4
+#define IR_POLL_MS 20
 
-/* The process listening (ir__listen_start()), and its symbols buffer. */
-static bruce_process_id_t s_listener = BRUCE_PROCESS_ID_INVALID;
-static bruce_resource_id_t s_listen_resource = BRUCE_RESOURCE_ID_INVALID;
-static rmt_symbol_word_t *s_listen_symbols;
+/* One persistent subscription per process, plus one per blocking receive.
+ * Cursors share immutable captures so storage stays bounded as readers join. */
+typedef struct {
+    bool in_use;
+    bool lasting; /* ir__listen_start()'s, not an ir__receive()'s. */
+    bruce_process_id_t process;
+    uint32_t token; /* Its cleanup's context: slots are reused. */
+    bruce_resource_id_t resource;
+    uint32_t next; /* The sequence number of the next capture it takes. */
+} ir__listener_t;
+
+static ir__listener_t s_listeners[IR_LISTENERS_MAX];
+static size_t s_listener_count;
+static uint32_t s_next_token = 1;
+static rmt_symbol_word_t *s_ring; /* IR_RING captures of IR_RX_SYMBOLS. */
+static size_t s_ring_count[IR_RING];
+static uint32_t s_heard; /* Captures so far; the next is written at s_heard % IR_RING. */
 
 static StaticSemaphore_t s_ir_mutex_storage;
 static SemaphoreHandle_t s_ir_mutex;
@@ -53,6 +72,29 @@ static bool ir__lock(void) {
 }
 
 static void ir__unlock(void) { xSemaphoreGive(s_ir_mutex); }
+
+/* Drain completed frames before adding a reader, taking a frame or sending. */
+static bruce_result_t ir__pump_locked(void) {
+    if (s_listener_count == 0) return BRUCE_OK;
+    for (;;) {
+        size_t slot = s_heard % IR_RING, count = 0;
+        bruce_result_t result =
+            hal_ir_listen_take(ir__device(), &s_ring[slot * IR_RX_SYMBOLS], IR_RX_SYMBOLS, &count);
+        if (result == BRUCE_ERR_TIMEOUT) return BRUCE_OK;
+        if (result != BRUCE_OK && result != BRUCE_ERR_RESOURCE_LIMIT) return result;
+        if (count == 0) continue;
+        s_ring_count[slot] = count;
+        s_heard++;
+    }
+}
+
+static bruce_result_t ir__send_locked(
+    const rmt_symbol_word_t *symbols, size_t count, uint32_t frequency_hz, float duty_cycle, uint8_t repeats
+) {
+    /* Preserve completed captures before the driver suspends RX for TX. */
+    ir__pump_locked();
+    return hal_ir_transmit(ir__device(), symbols, count, frequency_hz, duty_cycle, repeats);
+}
 
 static bruce_result_t ir__transmit_raw_with_duty(
     const uint32_t *timings_us, size_t timing_count, uint32_t frequency_hz, float duty_cycle, uint8_t repeats
@@ -120,7 +162,7 @@ static bruce_result_t ir__transmit_raw_with_duty(
         symbols[chunk / 2u].duration1 = 1;
     }
 
-    bruce_result_t result = hal_ir_transmit(ir__device(), symbols, symbol_count, frequency_hz, duty_cycle, repeats);
+    bruce_result_t result = ir__send_locked(symbols, symbol_count, frequency_hz, duty_cycle, repeats);
     free(symbols);
     free(runs);
     ir__unlock();
@@ -228,7 +270,7 @@ bruce_result_t ir__transmit(const char *data_hex, const char *protocol, uint8_t 
     }
     if (result != BRUCE_OK) return result;
     if (!ir__lock()) return BRUCE_ERR_BUSY;
-    result = hal_ir_transmit(ir__device(), symbols, symbol_count, BRUCE_IR_DEFAULT_FREQUENCY_HZ, 0.33f, repeats);
+    result = ir__send_locked(symbols, symbol_count, BRUCE_IR_DEFAULT_FREQUENCY_HZ, 0.33f, repeats);
     ir__unlock();
     return result;
 }
@@ -296,81 +338,179 @@ static bruce_result_t ir__format_record(
     return written >= 0 && (size_t)written < out_size - used ? BRUCE_OK : BRUCE_ERR_RESOURCE_LIMIT;
 }
 
-bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_size) {
-    bruce_result_t permission = permission__check(BRUCE_PERMISSION_IR);
-    if (permission != BRUCE_OK) return permission;
-    if (timeout_ms == 0 || out == NULL || out_size == 0) return BRUCE_ERR_INVALID_ARGUMENT;
-    out[0] = '\0';
-    if (!ir__lock()) return BRUCE_ERR_BUSY;
-    if (s_listener != BRUCE_PROCESS_ID_INVALID) { /* The receiver is listening for someone. */
-        ir__unlock();
-        return BRUCE_ERR_BUSY;
-    }
+/* ---- Listeners ---- */
 
+static ir__listener_t *ir__find_locked(uint32_t token) {
+    for (size_t i = 0; i < IR_LISTENERS_MAX; ++i) {
+        if (s_listeners[i].in_use && s_listeners[i].token == token) return &s_listeners[i];
+    }
+    return NULL;
+}
+
+/* The caller's lasting listener. */
+static ir__listener_t *ir__lasting_locked(bruce_process_id_t process) {
+    for (size_t i = 0; i < IR_LISTENERS_MAX; ++i) {
+        if (s_listeners[i].in_use && s_listeners[i].lasting && s_listeners[i].process == process) return &s_listeners[i];
+    }
+    return NULL;
+}
+
+/* Frees the slot; the receiver goes off with the last one. */
+static void ir__remove_locked(ir__listener_t *listener) {
+    listener->in_use = false;
+    if (--s_listener_count > 0) return;
+    hal_ir_listen_stop(ir__device());
+    free(s_ring);
+    s_ring = NULL;
+}
+
+/* The listener's process exited without letting go. */
+static void ir__listener_cleanup(void *context) {
+    ir__ensure_mutex();
+    xSemaphoreTake(s_ir_mutex, portMAX_DELAY);
+    ir__listener_t *listener = ir__find_locked((uint32_t)(uintptr_t)context);
+    if (listener != NULL) ir__remove_locked(listener);
+    ir__unlock();
+}
+
+/* A new listener for the caller, hearing what comes from now on. */
+static bruce_result_t ir__add(bool lasting, uint32_t *out_token) {
+    bruce_process_id_t caller = process__current_id();
+    if (!ir__lock()) return BRUCE_ERR_BUSY;
+    if (lasting && ir__lasting_locked(caller) != NULL) {
+        ir__unlock();
+        return BRUCE_OK;
+    }
+    ir__listener_t *listener = NULL;
+    for (size_t i = 0; i < IR_LISTENERS_MAX && listener == NULL; ++i) {
+        if (!s_listeners[i].in_use) listener = &s_listeners[i];
+    }
+    bruce_result_t result = listener != NULL ? BRUCE_OK : BRUCE_ERR_RESOURCE_LIMIT;
+    if (result == BRUCE_OK && s_listener_count == 0) {
+        s_ring = calloc((size_t)IR_RING * IR_RX_SYMBOLS, sizeof(*s_ring));
+        result = s_ring != NULL ? hal_ir_listen_start(ir__device()) : BRUCE_ERR_NO_MEMORY;
+        if (result != BRUCE_OK) {
+            free(s_ring);
+            s_ring = NULL;
+        }
+    }
+    if (result == BRUCE_OK) result = ir__pump_locked();
+    if (result != BRUCE_OK) {
+        ir__unlock();
+        return result;
+    }
+    uint32_t token = s_next_token++;
+    if (s_next_token == 0) s_next_token = 1;
+    *listener = (ir__listener_t){
+        .in_use = true, .lasting = lasting, .process = caller, .token = token,
+        .resource = BRUCE_RESOURCE_ID_INVALID, .next = s_heard,
+    };
+    s_listener_count++;
+    ir__unlock();
+    /* Outside the lock: process teardown runs the cleanup under the registry's. */
+    bruce_resource_id_t resource =
+        process_registry__resource_register(ir__listener_cleanup, (void *)(uintptr_t)token);
+    xSemaphoreTake(s_ir_mutex, portMAX_DELAY);
+    listener = ir__find_locked(token);
+    if (listener != NULL && resource == BRUCE_RESOURCE_ID_INVALID) {
+        ir__remove_locked(listener);
+        result = BRUCE_ERR_RESOURCE_LIMIT;
+    } else if (listener != NULL) {
+        listener->resource = resource;
+    }
+    ir__unlock();
+    if (result == BRUCE_OK) *out_token = token;
+    return result;
+}
+
+static void ir__remove(uint32_t token) {
+    ir__ensure_mutex();
+    xSemaphoreTake(s_ir_mutex, portMAX_DELAY);
+    ir__listener_t *listener = ir__find_locked(token);
+    bruce_resource_id_t resource = BRUCE_RESOURCE_ID_INVALID;
+    if (listener != NULL) {
+        resource = listener->resource;
+        ir__remove_locked(listener);
+    }
+    ir__unlock();
+    if (resource != BRUCE_RESOURCE_ID_INVALID) (void)process_registry__resource_release(resource);
+}
+
+/* The listener's next capture, formatted into `out`; false when none is
+ * waiting. Under the lock. */
+static bool ir__take_locked(ir__listener_t *listener, ir__format_t format, char *out, size_t out_size,
+                            bruce_result_t *out_result) {
+    bruce_result_t status = ir__pump_locked();
+    /* Too slow: only the last IR_RING - 1 are kept. */
+    if (s_heard - listener->next > IR_RING - 1u) listener->next = s_heard - (IR_RING - 1u);
+    while (listener->next != s_heard) {
+        size_t slot = listener->next++ % IR_RING;
+        if (listener->lasting && s_ring_count[slot] < IR_LISTEN_MIN_SYMBOLS) continue;
+        *out_result = ir__format_record(&s_ring[slot * IR_RX_SYMBOLS], s_ring_count[slot], format, out, out_size);
+        return true;
+    }
+    *out_result = status;
+    return status != BRUCE_OK;
+}
+
+/* ---- Receiving ---- */
+
+/* For a driver that can't listen: it waits alone, holding the receiver. */
+static bruce_result_t ir__receive_alone(bool raw, uint32_t timeout_ms, char *out, size_t out_size) {
+    if (!ir__lock()) return BRUCE_ERR_BUSY;
     rmt_symbol_word_t *symbols = calloc(IR_RX_SYMBOLS, sizeof(*symbols));
     size_t symbol_count = 0;
     bruce_result_t result = symbols != NULL
                                 ? hal_ir_receive(ir__device(), timeout_ms, symbols, IR_RX_SYMBOLS, &symbol_count)
                                 : BRUCE_ERR_NO_MEMORY;
     if (result == BRUCE_OK) {
-        result = ir__format_record(
-            symbols, symbol_count, raw ? IR__FORMAT_RAW : IR__FORMAT_DECODED, out, out_size
-        );
+        result = ir__format_record(symbols, symbol_count, raw ? IR__FORMAT_RAW : IR__FORMAT_DECODED, out, out_size);
     }
     free(symbols);
     ir__unlock();
     return result;
 }
 
-/* Under the lock. */
-static void ir__listen_end_locked(void) {
-    hal_ir_listen_stop(ir__device());
-    free(s_listen_symbols);
-    s_listen_symbols = NULL;
-    s_listener = BRUCE_PROCESS_ID_INVALID;
-    s_listen_resource = BRUCE_RESOURCE_ID_INVALID;
-}
-
-/* The listener exited without ir__listen_stop(). */
-static void ir__listen_cleanup(void *context) {
-    (void)context;
-    ir__ensure_mutex();
-    xSemaphoreTake(s_ir_mutex, portMAX_DELAY);
-    if (s_listener != BRUCE_PROCESS_ID_INVALID) ir__listen_end_locked();
-    ir__unlock();
+bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_size) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_IR);
+    if (permission != BRUCE_OK) return permission;
+    if (timeout_ms == 0 || out == NULL || out_size == 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    out[0] = '\0';
+    /* A listener while it waits, so others hear the same signal. */
+    uint32_t token = 0;
+    bruce_result_t result = ir__add(false, &token);
+    if (result == BRUCE_ERR_UNSUPPORTED) return ir__receive_alone(raw, timeout_ms, out, out_size);
+    if (result != BRUCE_OK) return result;
+    uint64_t deadline = runtime__now() + timeout_ms;
+    for (;;) {
+        bool taken = false;
+        if (ir__lock()) {
+            ir__listener_t *listener = ir__find_locked(token);
+            taken = listener != NULL &&
+                    ir__take_locked(listener, raw ? IR__FORMAT_RAW : IR__FORMAT_DECODED, out, out_size, &result);
+            ir__unlock();
+        }
+        if (taken) break;
+        uint64_t now = runtime__now();
+        if (now >= deadline) {
+            result = BRUCE_ERR_TIMEOUT;
+            break;
+        }
+        uint32_t remaining = (uint32_t)(deadline - now);
+        if (runtime__delay(remaining < IR_POLL_MS ? remaining : IR_POLL_MS) != BRUCE_OK) {
+            result = BRUCE_ERR_CANCELLED;
+            break;
+        }
+    }
+    ir__remove(token);
+    return result;
 }
 
 bruce_result_t ir__listen_start(void) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_IR);
     if (result != BRUCE_OK) return result;
-    bruce_process_id_t caller = process__current_id();
-    if (!ir__lock()) return BRUCE_ERR_BUSY;
-    if (s_listener != BRUCE_PROCESS_ID_INVALID) {
-        result = s_listener == caller ? BRUCE_OK : BRUCE_ERR_BUSY;
-        ir__unlock();
-        return result;
-    }
-    s_listen_symbols = calloc(IR_RX_SYMBOLS, sizeof(*s_listen_symbols));
-    result = s_listen_symbols != NULL ? hal_ir_listen_start(ir__device()) : BRUCE_ERR_NO_MEMORY;
-    if (result != BRUCE_OK) {
-        free(s_listen_symbols);
-        s_listen_symbols = NULL;
-        ir__unlock();
-        return result;
-    }
-    s_listener = caller;
-    ir__unlock();
-    /* Outside the lock: process teardown runs the cleanup under the registry's. */
-    bruce_resource_id_t resource = process_registry__resource_register(ir__listen_cleanup, NULL);
-    if (!ir__lock()) return BRUCE_ERR_BUSY;
-    if (resource == BRUCE_RESOURCE_ID_INVALID) {
-        if (s_listener == caller) ir__listen_end_locked();
-        result = BRUCE_ERR_RESOURCE_LIMIT;
-    } else {
-        s_listen_resource = resource;
-    }
-    ir__unlock();
-    return result;
+    uint32_t token = 0;
+    return ir__add(true, &token);
 }
 
 bruce_result_t ir__listen_take(char *out, size_t out_size) {
@@ -378,34 +518,23 @@ bruce_result_t ir__listen_take(char *out, size_t out_size) {
     if (result != BRUCE_OK) return result;
     if (out == NULL || out_size == 0) return BRUCE_ERR_INVALID_ARGUMENT;
     out[0] = '\0';
+    bruce_process_id_t caller = process__current_id();
     if (!ir__lock()) return BRUCE_ERR_BUSY;
-    if (s_listener != process__current_id()) {
-        ir__unlock();
-        return BRUCE_ERR_INVALID_STATE;
-    }
-    for (;;) {
-        size_t count = 0;
-        result = hal_ir_listen_take(ir__device(), s_listen_symbols, IR_RX_SYMBOLS, &count);
-        if (result == BRUCE_ERR_RESOURCE_LIMIT) result = BRUCE_OK; /* Its start: enough to send again. */
-        if (result != BRUCE_OK) break;
-        if (count < IR_LISTEN_MIN_SYMBOLS) continue;
-        result = ir__format_record(s_listen_symbols, count, IR__FORMAT_ANY, out, out_size);
-        break;
-    }
+    ir__listener_t *listener = ir__lasting_locked(caller);
+    if (listener == NULL) result = BRUCE_ERR_INVALID_STATE;
+    else if (!ir__take_locked(listener, IR__FORMAT_ANY, out, out_size, &result)) result = BRUCE_ERR_TIMEOUT;
     ir__unlock();
     return result;
 }
 
 bruce_result_t ir__listen_stop(void) {
+    bruce_process_id_t caller = process__current_id();
     if (!ir__lock()) return BRUCE_ERR_BUSY;
-    if (s_listener != process__current_id()) {
-        ir__unlock();
-        return BRUCE_ERR_INVALID_STATE;
-    }
-    bruce_resource_id_t resource = s_listen_resource;
-    ir__listen_end_locked();
+    ir__listener_t *listener = ir__lasting_locked(caller);
+    uint32_t token = listener != NULL ? listener->token : 0;
     ir__unlock();
-    if (resource != BRUCE_RESOURCE_ID_INVALID) (void)process_registry__resource_release(resource);
+    if (listener == NULL) return BRUCE_ERR_INVALID_STATE;
+    ir__remove(token);
     return BRUCE_OK;
 }
 

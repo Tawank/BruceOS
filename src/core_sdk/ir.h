@@ -92,6 +92,9 @@ ir__transmit_parsed(const char *protocol, const char *address_hex, const char *c
 /**
  * @brief Receives one signal and writes a complete NUL-terminated version-1 IR file record.
  *
+ * Concurrent calls and persistent listeners share the RMT receiver. Each
+ * receives captures completed after it joins, in its own requested format.
+ * Local transmissions pause reception without clearing pending captures.
  * Decoded mode recognizes NEC; unrecognized signals return
  * BRUCE_ERR_UNSUPPORTED so callers can retry with raw=true.
  *
@@ -106,10 +109,10 @@ bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_
 /**
  * @brief Keeps the receiver listening for this process, until ir__listen_stop() or it exits.
  *
- * For a screen that shows signals as they come: ir__listen_take() then
- * gets them without waiting. Meanwhile ir__receive() returns BRUCE_ERR_BUSY,
- * and so does this for another process. Sending isn't affected, but the
- * receiver hears it: stop listening first to send.
+ * Repeated starts by this process are idempotent. Up to six subscriptions
+ * (including pending ir__receive calls) share one channel. Each has an
+ * independent cursor over the last three captures. Older unread data expires.
+ * The last subscription to leave releases the channel.
  *
  * @permission ir
  */

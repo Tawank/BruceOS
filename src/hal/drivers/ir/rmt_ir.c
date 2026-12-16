@@ -43,6 +43,8 @@ static bruce_result_t rmt_ir__probe(const hal_device_t *device) {
                                                                             : BRUCE_ERR_INVALID_ARGUMENT;
 }
 
+static bool rmt_ir__listen_arm(void);
+
 /* The channels exist only while in use: the RMT has few, and apps, LED
  * strips and the CC1101 take them too. */
 static bruce_result_t rmt_ir__transmit(
@@ -74,6 +76,13 @@ static bruce_result_t rmt_ir__transmit(
     }
     if (error == ESP_OK) error = rmt_enable(channel);
 
+    /* Keep the channel allocated, but abort any partial capture so a local
+     * transmission cannot appear in the queue, even if polled much later. */
+    bool paused = false;
+    if (error == ESP_OK && s_listen.channel != NULL) {
+        error = rmt_disable(s_listen.channel);
+        paused = error == ESP_OK;
+    }
     rmt_transmit_config_t transmit_config = {.loop_count = 0};
     for (uint16_t send = 0; error == ESP_OK && send <= repeats; ++send) {
         error = rmt_transmit(channel, encoder, symbols, count * sizeof(*symbols), &transmit_config);
@@ -84,6 +93,12 @@ static bruce_result_t rmt_ir__transmit(
     (void)rmt_del_channel(channel);
     if (encoder != NULL) (void)rmt_del_encoder(encoder);
     gpio_set_level(pin, 0);
+    if (paused) {
+        esp_err_t resume = rmt_enable(s_listen.channel);
+        if (resume == ESP_OK && uxQueueMessagesWaiting(s_listen.done) == 0 && !rmt_ir__listen_arm())
+            resume = ESP_FAIL;
+        if (error == ESP_OK) error = resume;
+    }
     return rmt_ir__result(error);
 }
 

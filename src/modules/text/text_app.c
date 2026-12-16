@@ -504,6 +504,12 @@ static bruce_result_t text__delete_line(text_editor_t *editor) {
     return result;
 }
 
+/* An empty line under the cursor's, the cursor on it: for Edit line. */
+static bruce_result_t text__new_line(text_editor_t *editor) {
+    size_t end = text__line_end(editor, editor->cursor);
+    return text__replace(editor, end, end, "\n", 1);
+}
+
 static bruce_result_t text__show_error(const char *action, bruce_result_t result) {
     char message[64];
     snprintf(message, sizeof(message), "%s failed: %s", action, result__to_string(result));
@@ -531,9 +537,9 @@ static bruce_result_t text__exit_prompt(char *path, size_t path_size, text_edito
         return BRUCE_OK;
     }
     const bruce_dialog_choice_t choices[] = {
-        {.label = "Save and exit",   .value = "save"   },
-        {.label = "Discard changes", .value = "discard"},
-        {.label = "Cancel",          .value = "cancel" },
+        {.label = "Save and exit",   .value = "save",    .icon_name = "content-save"},
+        {.label = "Discard changes", .value = "discard", .icon_name = "delete"      },
+        {.label = "Cancel",          .value = "cancel",  .icon_name = "cancel"      },
     };
     size_t selected = 0;
     bruce_result_t result = dialog__choice(
@@ -552,19 +558,20 @@ static bruce_result_t text__exit_prompt(char *path, size_t path_size, text_edito
 }
 
 static bruce_result_t text__actions(char *path, size_t path_size, text_editor_t *editor, bool *out_exit) {
-    bruce_dialog_choice_t choices[8];
+    bruce_dialog_choice_t choices[9];
     size_t count = 0;
     if (!editor->read_only) {
-        choices[count++] = (bruce_dialog_choice_t){.label = "Edit line", .value = "edit"};
-        choices[count++] = (bruce_dialog_choice_t){.label = "Delete line", .value = "delete"};
+        choices[count++] = (bruce_dialog_choice_t){.label = "Edit line", .value = "edit", .icon_name = "pencil"};
+        choices[count++] = (bruce_dialog_choice_t){.label = "New line", .value = "newline", .icon_name = "keyboard-return"};
+        choices[count++] = (bruce_dialog_choice_t){.label = "Delete line", .value = "delete", .icon_name = "delete"};
     }
-    choices[count++] = (bruce_dialog_choice_t){.label = "Copy", .value = "copy"};
+    choices[count++] = (bruce_dialog_choice_t){.label = "Copy", .value = "copy", .icon_name = "content-copy"};
     if (!editor->read_only) {
-        choices[count++] = (bruce_dialog_choice_t){.label = "Paste", .value = "paste"};
-        choices[count++] = (bruce_dialog_choice_t){.label = "Save", .value = "save"};
+        choices[count++] = (bruce_dialog_choice_t){.label = "Paste", .value = "paste", .icon_name = "clipboard"};
+        choices[count++] = (bruce_dialog_choice_t){.label = "Save", .value = "save", .icon_name = "content-save"};
     }
-    choices[count++] = (bruce_dialog_choice_t){.label = "Exit", .value = "exit"};
-    choices[count++] = (bruce_dialog_choice_t){.label = "Cancel", .value = "cancel"};
+    choices[count++] = (bruce_dialog_choice_t){.label = "Exit", .value = "exit", .icon_name = "close"};
+    choices[count++] = (bruce_dialog_choice_t){.label = "Cancel", .value = "cancel", .icon_name = "cancel"};
 
     size_t selected = 0;
     *out_exit = false;
@@ -579,6 +586,7 @@ static bruce_result_t text__actions(char *path, size_t path_size, text_editor_t 
         result = text__edit_line(editor);
         return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
     }
+    if (strcmp(action, "newline") == 0) return text__new_line(editor);
     if (strcmp(action, "delete") == 0) return text__delete_line(editor);
     if (strcmp(action, "copy") == 0) {
         editor->selection_anchor = editor->cursor;

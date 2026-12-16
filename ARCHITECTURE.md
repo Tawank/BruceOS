@@ -1821,6 +1821,15 @@ Raw waveform durations may exceed one RMT symbol and are split without changing
 the mark/space level; zero-duration transitions are collapsed. A zero carrier
 frequency requests an unmodulated waveform.
 The hardware is board.c's `ir` device, through `hal_ir.h`; Core has the protocols.
+
+Core shares one RMT receiver among up to six subscriptions. Each blocking
+`ir__receive()` call and each process using `ir__listen_start()` gets its own
+cursor over the three most recent captures. A completed frame goes only to
+subscribers already present. Each chooses its own output format. Slow readers
+lose their oldest unread frames independently. The last stop, return or
+process exit releases the channel. Local sends pause hardware capture for the
+duration of transmission, preserving previously queued frames.
+
 The built-in Infrared app provides regional TV power-code runs, RMT-backed
 basic/enhanced/sweep/random/empty jammer patterns, and Learn remote
 (`ir_learn.c`). Learn remote keeps the receiver on with `ir__listen_start()`
