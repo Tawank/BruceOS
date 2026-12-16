@@ -232,6 +232,7 @@ idf_component_register(SRCS
                     "hal/hal_keypad.c"
                     "hal/hal_led.c"
                     "hal/hal_led_strip.c"
+                    "hal/hal_rmt.c"
                     "hal/hal_nrf24.c"
                     "hal/hal_rail.c"
                     "hal/hal_rf.c"

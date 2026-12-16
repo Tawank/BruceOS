@@ -9,6 +9,7 @@
 
 #include "hal/hal_gpio.h"
 #include "hal/hal_led_strip.h"
+#include "hal/hal_rmt.h"
 
 /* 0.1 us ticks: a 0 bit is 0.3 us high, 0.9 us low; a 1 bit 0.9 us high,
  * 0.3 us low. The line rests low between frames, far past the 280 us reset. */
@@ -60,7 +61,7 @@ static bruce_result_t ws2812__probe(const hal_device_t *device) {
         .bit1 = {.level0 = 1, .duration0 = WS2812_LONG,  .level1 = 0, .duration1 = WS2812_SHORT},
         .flags.msb_first = 1,
     };
-    if (rmt_new_tx_channel(&channel, &strip->channel) != ESP_OK ||
+    if (hal_rmt_new_tx_channel(&channel, &strip->channel) != ESP_OK ||
         rmt_new_bytes_encoder(&bytes, &strip->encoder) != ESP_OK || rmt_enable(strip->channel) != ESP_OK ||
         !ws2812__send(strip, (size_t)config->count * 3)) {
         ws2812__free(strip);

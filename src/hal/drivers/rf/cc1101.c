@@ -16,6 +16,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "hal/hal_gpio.h"
+#include "hal/hal_rmt.h"
 #include "hal/hal_rf.h"
 #include "hal/hal_spi.h"
 
@@ -505,7 +506,7 @@ static bruce_result_t cc1101__rx_begin(cc1101_t *chip) {
     };
     rmt_rx_event_callbacks_t callbacks = {.on_recv_done = cc1101__rx_done};
     bool ok = chip->rx_symbols != NULL && chip->rx_done != NULL &&
-              rmt_new_rx_channel(&config, &chip->rx) == ESP_OK &&
+              hal_rmt_new_rx_channel(&config, &chip->rx) == ESP_OK &&
               rmt_rx_register_event_callbacks(chip->rx, &callbacks, chip->rx_done) == ESP_OK &&
               rmt_enable(chip->rx) == ESP_OK;
     if (!ok) {
@@ -634,7 +635,7 @@ cc1101__play(int gpio, const rmt_symbol_word_t *symbols, size_t count, uint8_t r
         .mem_block_symbols = 64,
         .trans_queue_depth = 1,
     };
-    esp_err_t error = rmt_new_tx_channel(&channel_config, &channel);
+    esp_err_t error = hal_rmt_new_tx_channel(&channel_config, &channel);
     rmt_copy_encoder_config_t encoder_config = {};
     if (error == ESP_OK) error = rmt_new_copy_encoder(&encoder_config, &encoder);
     if (error == ESP_OK) error = rmt_enable(channel);

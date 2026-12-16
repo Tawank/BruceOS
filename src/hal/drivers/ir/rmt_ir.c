@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h" // IWYU pragma: keep
 #include "freertos/queue.h"
 #include "hal/hal_gpio.h"
+#include "hal/hal_rmt.h"
 #include "hal/hal_ir.h"
 
 #define RMT_IR__RESOLUTION_HZ 1000000u
@@ -50,7 +51,7 @@ static bruce_result_t rmt_ir__transmit(
         .mem_block_symbols = 64,
         .trans_queue_depth = 1,
     };
-    esp_err_t error = rmt_new_tx_channel(&channel_config, &channel);
+    esp_err_t error = hal_rmt_new_tx_channel(&channel_config, &channel);
     if (error != ESP_OK) return rmt_ir__result(error);
 
     rmt_copy_encoder_config_t encoder_config = {};
@@ -101,7 +102,7 @@ static bruce_result_t rmt_ir__receive(
         .mem_block_symbols = 64,
         .flags.invert_in = true,
     };
-    esp_err_t error = rmt_new_rx_channel(&channel_config, &channel);
+    esp_err_t error = hal_rmt_new_rx_channel(&channel_config, &channel);
     rmt_rx_event_callbacks_t callbacks = {.on_recv_done = rmt_ir__rx_done};
     if (error == ESP_OK) error = rmt_rx_register_event_callbacks(channel, &callbacks, queue);
     if (error == ESP_OK) error = rmt_enable(channel);
