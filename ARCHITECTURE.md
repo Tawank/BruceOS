@@ -1519,10 +1519,14 @@ the editor directly.
 For `bruce.computer/appstore`, the browser streams the official App Store
 release catalog and groups full-width cards by category. Cards show the app
 name, author, version and a description preview. Visible logos load one at
-a time through the image cache, with the app initial as a fallback. The hamburger menu
-jumps to category headings. Selecting an entry shows its author, version
-and description locally. The catalog is read-only and keeps the App Store
-URL in browser history.
+a time through the image cache, with the app initial as a fallback. The
+hamburger menu jumps to category headings. Selecting a card opens a detail
+panel with its logo, author, version, paged description and Cancel and
+Download buttons. Download reads the official release metadata and streams
+files at the specified commit to temporary storage. Single files are saved
+directly in `/Downloads`, and multi-file releases are bundled as ZIPs there.
+Existing downloads are preserved. Downloads can be cancelled during transfer
+and are never installed or run automatically. The catalog URL stays in history.
 
 The browser replaces
 navigation regions with one compact header. It fetches the site logo in the

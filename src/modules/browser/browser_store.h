@@ -8,6 +8,8 @@
 #define BROWSER_STORE_LOGOS "https://brucedevices.github.io/App-Store-Data/repositories/"
 #define BROWSER_STORE_ICON_SIZE 48
 
+bool browser_store__url(const char *base, const char *slug, const char *suffix, char url[BROWSER_URL_MAX]);
+void browser_store__download(const browser_link_t *link);
 bool browser_store__logo_url(const char *slug, char url[BROWSER_URL_MAX]);
 
 typedef struct browser_store browser_store_t;

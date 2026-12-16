@@ -718,3 +718,78 @@ bruce_result_t browser_render__draw_loading(
     }
     return display__present();
 }
+
+size_t browser_render__store_popup(const browser_link_t *link, browser_image_cache_t *cache,
+                                   bool download, size_t offset) {
+    browser_render__theme_t theme;
+    browser_render__get_theme(&theme);
+    int w = display__width(), h = display__height(), actions = h - BROWSER_STORE_ACTION_HEIGHT;
+    int16_t cw, ch;
+    browser_render__metrics(&cw, &ch);
+    if (display__begin_frame() != BRUCE_OK) return 0;
+    display__fill_screen(theme.background);
+    display__fill_round_rect(3, 3, w - 6, h - 6, 8, theme.surface);
+    display__draw_round_rect(3, 3, w - 6, h - 6, 8, theme.border);
+    display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
+    const image_bitmap_t *icon = NULL;
+    char url[BROWSER_URL_MAX];
+    if (browser_store__logo_url(link->info.slug, url)) browser_image_cache__peek(cache, url, &icon);
+    int left = 11;
+    if (icon && w >= 180) {
+        display__draw_rgb_bitmap(left + (48 - icon->width) / 2, 8 + (48 - icon->height) / 2,
+                                 icon->pixels, icon->width, icon->height);
+        left += 56;
+    }
+    const char *title = link->info.title, *meta = link->info.message;
+    size_t len = strcspn(meta, "\n");
+    int width = w - left - 10;
+    float scale = strlen(title) * 2 * cw <= (size_t)width ? 2 : 1.5f;
+    browser_render__card_line(title, strlen(title), left, 12, width / ceilf(cw * scale), scale, theme.text);
+    browser_render__card_line(meta, len, left, 36, width / cw, 1, theme.secondary);
+    display__draw_line(11, 59, w - 12, 59, theme.border);
+
+    const char *desc = meta + len + strspn(meta + len, "\n");
+    const char *p = desc + offset;
+    int cols = (w - 24) / cw;
+    for (int y = 64; *p && y + ch <= actions - 2 && cols > 0; y += ch + 2) {
+        size_t n = strcspn(p, "\r\n");
+        if (n > (size_t)cols) {
+            n = cols;
+            while (n && ((unsigned char)p[n] & 0xc0) == 0x80) --n;
+            size_t word = n;
+            while (word && p[word] != ' ') --word;
+            if (word) n = word;
+        }
+        if (!n && *p != '\n' && *p != '\r') break;
+        browser_render__card_line(p, n, 12, y, cols, 1, theme.text_muted);
+        p += n;
+        p += strspn(p, " \r\n");
+    }
+    size_t next = *p && p > desc + offset ? (size_t)(p - desc) : 0;
+    if (next || offset) {
+        display__set_text_color(theme.primary);
+        display__set_text_size(1);
+        display__draw_right_string(next ? "More >" : "Top ^", w - 12, 48);
+    }
+    for (int i = 0; i < 2; ++i) {
+        int x = i ? w / 2 + 2 : 9, bw = w / 2 - 11;
+        bool active = i == (int)download;
+        bruce_display_color_t ink = active ? theme.background : theme.text;
+        if (active) display__fill_round_rect(x, actions, bw, 24, 5, theme.primary);
+        else display__draw_round_rect(x, actions, bw, 24, 5, theme.border);
+        display__set_text_size(1);
+        display__set_text_color(ink);
+        int center = x + bw / 2, cy = actions + 12;
+        bool arrow = i && bw >= 8 * cw + 20;
+        if (arrow) {
+            int ax = center - 4 * cw - 7;
+            display__draw_line(ax, cy - 6, ax, cy + 2, ink);
+            display__draw_line(ax - 3, cy - 1, ax, cy + 2, ink);
+            display__draw_line(ax + 3, cy - 1, ax, cy + 2, ink);
+            display__draw_line(ax - 4, cy + 5, ax + 4, cy + 5, ink);
+        }
+        display__draw_centre_string(i ? "Download" : "Cancel", center + (arrow ? 7 : 0), cy - ch / 2);
+    }
+    display__present();
+    return next;
+}

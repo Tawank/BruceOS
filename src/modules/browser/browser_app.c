@@ -778,6 +778,71 @@ static void browser_app__open_menu(browser_app_state_t *state) {
     if (url && !browser_app__scroll_to_fragment(state, url)) browser_app__navigate(state, url, true);
 }
 
+static void browser_app__store_popup(browser_app_state_t *state, const browser_link_t *link) {
+    bruce_input_touch_t touch = {0};
+    bool download = false;
+    size_t offset = 0, next = 0;
+    bool redraw = true;
+    char logo[BROWSER_URL_MAX];
+    bool has_logo = browser_store__logo_url(link->info.slug, logo);
+    for (;;) {
+        if (redraw) {
+            if (has_logo && !browser_image_cache__loading(state->image_cache)) {
+                const image_bitmap_t *icon;
+                if (browser_image_cache__peek(state->image_cache, logo, &icon) == BRUCE_ERR_NOT_FOUND)
+                    browser_image_cache__get(state->image_cache, logo, BROWSER_STORE_ICON_SIZE,
+                                             BROWSER_STORE_ICON_SIZE, config__get_color_surface(), &icon);
+            }
+            next = browser_render__store_popup(link, state->image_cache, download, offset);
+            redraw = false;
+        }
+        bruce_input_event_t event;
+        bool loading = browser_image_cache__loading(state->image_cache);
+        bruce_result_t r = input__read(&event, loading ? BROWSER_BUSY_POLL_MS : UINT32_MAX);
+        if (loading) {
+            const char *url;
+            if (browser_image_cache__poll(state->image_cache, &url)) {
+                redraw = true;
+                const image_bitmap_t *icon;
+                browser_image_cache__get(state->image_cache, url, BROWSER_STORE_ICON_SIZE,
+                                         BROWSER_STORE_ICON_SIZE, config__get_color_surface(), &icon);
+            }
+        }
+        if (r == BRUCE_ERR_TIMEOUT) continue;
+        if (r != BRUCE_OK) return;
+        redraw = true;
+        if (event.type == BRUCE_INPUT_TOUCH) {
+            if (input__touch_gesture(&touch, &event) != BRUCE_INPUT_GESTURE_TAP) continue;
+            if (touch.y < display__height() - BROWSER_STORE_ACTION_HEIGHT) {
+                offset = next;
+                continue;
+            }
+            if (touch.y >= display__height() - 8 || touch.x < 9 || touch.x >= display__width() - 9 ||
+                (touch.x >= display__width() / 2 - 2 && touch.x < display__width() / 2 + 2)) continue;
+            if (touch.x < display__width() / 2) return;
+            break;
+        }
+        if (event.action != BRUCE_INPUT_PRESS) continue;
+        switch (event.code) {
+        case BRUCE_INPUT_CODE_BACK: case 27: case '\b': return;
+        case BRUCE_INPUT_CODE_UP: case BRUCE_INPUT_CODE_PREV:
+            if (download && offset) offset = 0;
+            else download = false;
+            break;
+        case BRUCE_INPUT_CODE_DOWN: case BRUCE_INPUT_CODE_NEXT:
+            if (download && next) offset = next;
+            else download = true;
+            break;
+        case BRUCE_INPUT_CODE_LEFT: download = false; break;
+        case BRUCE_INPUT_CODE_RIGHT: download = true; break;
+        case BRUCE_INPUT_CODE_SELECT:
+            if (download) browser_store__download(link);
+            return;
+        }
+    }
+    browser_store__download(link);
+}
+
 /* Opens the selected link, or loads (then offers to save) the selected image. */
 static void browser_app__open_selected(browser_app_state_t *state) {
     if (state->view.selected_link >= 0) {
@@ -787,7 +852,7 @@ static void browser_app__open_selected(browser_app_state_t *state) {
         }
         const browser_link_t *link = &state->doc->links[state->view.selected_link];
         if (link->is_info) {
-            (void)dialog__message(BRUCE_DIALOG_INFO, link->info.title, link->info.message);
+            browser_app__store_popup(state, link);
             return;
         }
         const char *url = link->url;

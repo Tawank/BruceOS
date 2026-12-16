@@ -20,16 +20,17 @@ struct browser_store {
     bool quoted, escaped, recording, invalid;
 };
 
-bool browser_store__logo_url(const char *slug, char url[BROWSER_URL_MAX]) {
+bool browser_store__url(const char *base, const char *slug, const char *suffix, char url[BROWSER_URL_MAX]) {
     static const char hex[] = "0123456789ABCDEF";
-    size_t n = sizeof(BROWSER_STORE_LOGOS) - 1;
-    memcpy(url, BROWSER_STORE_LOGOS, n);
+    size_t n = strlen(base), tail = strlen(suffix) + 1;
+    if (n + tail > BROWSER_URL_MAX) return false;
+    memcpy(url, base, n);
     while (*slug) {
         size_t len = strcspn(slug, "/");
         if (!len || (len == 1 && *slug == '.') || (len == 2 && !memcmp(slug, "..", 2))) return false;
         for (size_t i = 0; i < len; ++i) {
             unsigned char c = *slug++;
-            if (n + 3 + sizeof("/logo.png") > BROWSER_URL_MAX) return false;
+            if (n + 3 + tail > BROWSER_URL_MAX) return false;
             if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                 strchr("-._~", c)) url[n++] = c;
             else {
@@ -39,12 +40,16 @@ bool browser_store__logo_url(const char *slug, char url[BROWSER_URL_MAX]) {
             }
         }
         if (!*slug) {
-            memcpy(url + n, "/logo.png", sizeof("/logo.png"));
+            memcpy(url + n, suffix, tail);
             return true;
         }
         url[n++] = *slug++;
     }
     return false;
+}
+
+bool browser_store__logo_url(const char *slug, char url[BROWSER_URL_MAX]) {
+    return browser_store__url(BROWSER_STORE_LOGOS, slug, "/logo.png", url);
 }
 
 bool browser_store__matches(const char *url) {

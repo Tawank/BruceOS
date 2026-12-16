@@ -144,3 +144,8 @@ bruce_result_t browser_render__draw(
 bruce_result_t browser_render__draw_loading(
     const browser_document_t *doc, const browser_history_t *history, int progress, const char *message
 );
+
+#define BROWSER_STORE_ACTION_HEIGHT 32
+/* Draws a page of app details and returns the next description byte offset, or zero at the end. */
+size_t browser_render__store_popup(const browser_link_t *link, browser_image_cache_t *cache,
+                                   bool download, size_t offset);
