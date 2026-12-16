@@ -1508,7 +1508,23 @@ items over a shared text pool, capped and truncated rather than unbounded.
 calls, reused both to draw and to measure content height/a link's on-screen
 position; `modules/browser/browser_render.c` is the only file that calls
 `core_sdk/display.h`, drawing the top URL/back-forward chrome bar and the
-current scrolled page, highlighting the selected link. Inline images are
+current scrolled page, highlighting the selected link. The browser replaces
+navigation regions with one compact header. It fetches the site logo in the
+background and shows the page title as a fallback. Selecting the hamburger
+button or pressing `n` opens a navigation popup. Nested navigation sections
+and lists appear as folders. Back or Escape inside a folder returns to its
+parent with that folder highlighted. Cancel at the top level leaves the page
+and scroll position unchanged.
+
+Tap plain content or press Select with no target highlighted to open the
+page menu. Holding a link or image for 500 ms opens the same menu. A short
+press still activates the target. The menu offers URL entry, navigation,
+text selection, zoom and reload. In text selection, tap the first and last
+words or use the directional controls and Select to mark each word. The
+second mark copies the range to the clipboard. Tap the top bar or press
+Back or Escape to cancel selection.
+
+Other inline images are
 fetched through a small bounded per-URL cache
 (`modules/browser/browser_image_cache.c`). Explicitly loading an image decodes
 it once and uses `image__bitmap_resize()` to retain a box-fitted RGB565 bitmap;
@@ -1520,7 +1536,7 @@ one rendered row, and only scroll within a selected link to reveal a clipped
 part. Left/`b` and Right/Space page-scroll; Backspace and Delete navigate
 history backward and forward (`modules/browser/browser_history.c`, a plain
 array with a current-position cursor), doing nothing at the respective history
-edge. Escape always closes the browser, `[`/`]` jump to the top/end of the
+edge. Escape from the normal page view closes the browser, `[`/`]` jump to the top/end of the
 page, `i` shows the complete browser key reference, `g` opens a
 `dialog__text_input()` URL bar, and Home returns to the configured home page
 (`bruce.computer`).

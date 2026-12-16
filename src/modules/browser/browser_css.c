@@ -28,6 +28,8 @@
 #define CSS_MAX_WORDS 16384u
 #define CSS_MAX_VARS 1024u
 #define CSS_MAX_VAR_BYTES (32u * 1024u)
+#define CSS_MAX_LATE 1024u
+#define CSS_MAX_LATE_BYTES (16u * 1024u)
 
 /* Compound selector header word: class count, then flags. */
 #define CSS_COMB_SHIFT 8
@@ -71,6 +73,15 @@ typedef struct {
     uint16_t len;
 } css_var_t;
 
+/* A color or background written with var(), read again once later sheets have
+ * defined their variables: a dark theme often redefines them after the rules
+ * that use them. */
+typedef struct {
+    uint16_t offset[2]; /* Color and background expressions in late_text. */
+    uint8_t len[2];
+    bool shorthand;
+} css_late_t;
+
 typedef struct {
     uint16_t offset; /* Into sel_words. */
     uint8_t count;
@@ -89,7 +100,9 @@ typedef struct {
     bool negate; /* :not() of one class, id or tag */
     uint8_t not_kind;
     uint32_t not_hash;
-    bool any; /* Something was parsed into it. */
+    bool palette; /* A palette qualifier requires a dark scheme in the same compound. */
+    bool scheme; /* [attr=dark]: always true, see css__parse_attribute() */
+    bool any;    /* Something was parsed into it. */
 } css_compound_t;
 
 enum { CSS_CTX_RULES, CSS_CTX_DECLS, CSS_CTX_WIDE_RULES };
@@ -109,6 +122,10 @@ struct browser_css {
     size_t var_count, var_bytes;
     const char *var_text;
     size_t var_text_len, var_text_bytes;
+    const css_late_t *late;
+    size_t late_count, late_bytes;
+    const char *late_text;
+    size_t late_text_len, late_text_bytes;
     uint16_t buckets[CSS_BUCKETS];
 
     /* Stream parser. */
@@ -130,6 +147,7 @@ struct browser_css {
     bool rule_is_root;
     bool rule_wide; /* The rule being read is inside a CSS_CTX_WIDE_RULES block. */
     browser_css_decl_t decl;
+    css_late_t rule_late; /* Its var() color and background; len 0 for none. */
 };
 
 /* The built-in UA sheet: what Bruce hides and the default heading sizes. */
@@ -599,6 +617,45 @@ static int css__expand(const browser_css_t *css, const char *text, size_t len, c
 
 /* ---- Declarations ---------------------------------------------------------------- */
 
+/* Keep variable expressions until the selector actually matches. Rewriting
+ * old declarations as each stylesheet arrives would rewrite flash-backed pages. */
+static bool css__keep_color(browser_css_t *css, int slot, const char *value, size_t len, bool shorthand) {
+    if (len > UINT8_MAX || css->late_count >= CSS_MAX_LATE) return false;
+    size_t i = 0;
+    while (i + 4 <= len && strncasecmp(value + i, "var(", 4) != 0) ++i;
+    if (i + 4 > len) return false;
+    size_t offset = css->late_text_len;
+    if (!browser_ext__reserve((const void **)&css->late_text, &css->late_text_bytes, offset, len,
+                              1024u, CSS_MAX_LATE_BYTES) ||
+        memory__external_memcpy(css->late_text, offset, value, len) != BRUCE_OK) return false;
+    css->rule_late.offset[slot] = (uint16_t)offset;
+    css->rule_late.len[slot] = (uint8_t)len;
+    if (slot == 1) css->rule_late.shorthand = shorthand;
+    css->late_text_len += len;
+    return true;
+}
+
+static void css__resolve_colors(const browser_css_t *css, browser_css_decl_t *decl) {
+    const css_late_t *late = &css->late[decl->late - 1];
+    for (int slot = 0; slot < 2; ++slot) {
+        if (!late->len[slot]) continue;
+        char expanded[CSS_VALUE_MAX];
+        int len = css__expand(css, css->late_text + late->offset[slot], late->len[slot],
+                              expanded, sizeof(expanded), 0);
+        if (len <= 0) continue;
+        const char *text = expanded;
+        size_t size = (size_t)len;
+        css__trim(&text, &size);
+        uint32_t color;
+        bool ok = slot && late->shorthand ? css__parse_background(text, size, &color)
+                                          : css__parse_color(text, size, &color);
+        if (!ok) continue;
+        if (slot) decl->background = color == BROWSER_CSS_INHERIT ? BROWSER_CSS_TRANSPARENT : color;
+        else decl->color = color;
+        decl->set |= slot ? BROWSER_CSS_PROP_BACKGROUND : BROWSER_CSS_PROP_COLOR;
+    }
+}
+
 static void css__declaration(browser_css_t *css, const char *text, size_t len, browser_css_decl_t *decl, bool define_vars) {
     const char *colon = memchr(text, ':', len);
     if (colon == NULL) return;
@@ -639,6 +696,13 @@ static void css__declaration(browser_css_t *css, const char *text, size_t len, b
     /* Within one block an !important declaration beats a later normal one. */
     if (!important && (decl->important & prop) != 0) return;
 
+    bool stored_color = decl == &css->decl && !css->rule_wide &&
+                        (prop == BROWSER_CSS_PROP_COLOR || prop == BROWSER_CSS_PROP_BACKGROUND);
+    int slot = prop == BROWSER_CSS_PROP_BACKGROUND;
+    if (stored_color && css__keep_color(css, slot, value, value_len, css__equals(name, name_len, "background"))) {
+        if (important) decl->important |= prop;
+        return;
+    }
     char expanded[CSS_VALUE_MAX];
     int expanded_len = css__expand(css, value, value_len, expanded, sizeof(expanded), 0);
     if (expanded_len <= 0) return;
@@ -678,6 +742,7 @@ static void css__declaration(browser_css_t *css, const char *text, size_t len, b
     default: break;
     }
     if (!ok) return;
+    if (stored_color) css->rule_late.len[slot] = 0;
     decl->set |= prop;
     if (important) decl->important |= prop;
 }
@@ -822,9 +887,47 @@ static bool css__user_action(const char *text, size_t len) {
            css__equals(text, len, "visited");
 }
 
+/* True for an attribute value that names a dark color scheme: "dark",
+ * "dark_dimmed", MkDocs' "slate" and the like. */
+static bool css__dark_scheme(const char *text, size_t len) {
+    for (size_t k = 0; k + 4 <= len; ++k) {
+        if (strncasecmp(text + k, "dark", 4) == 0) return true;
+    }
+    return css__equals(text, len, "slate") || css__equals(text, len, "night") || css__equals(text, len, "black");
+}
+
+/* An attribute selector. Bruce keeps no attributes beyond class and id, so
+ * only [attr=dark-scheme] means something: like prefers-color-scheme, it is
+ * taken to hold, so a page's dark theme is the one used. Any other is false. */
+static bool css__parse_attribute(const char *text, size_t len, size_t *i, css_compound_t *compound, css_specificity_t *spec) {
+    size_t close = *i + 1;
+    while (close < len && text[close] != ']') close++;
+    if (close >= len) return false;
+    const char *eq = memchr(text + *i, '=', close - *i);
+    if (eq == NULL || (eq[-1] != '[' && !css__ident_char(eq[-1]) && eq[-1] != '~')) return false;
+    const char *value = eq + 1;
+    size_t value_len = (size_t)(text + close - value);
+    css__trim(&value, &value_len);
+    if (value_len >= 2 && (value[0] == '"' || value[0] == '\'') && value[value_len - 1] == value[0]) {
+        value++;
+        value_len -= 2;
+    }
+    const char *name = text + *i + 1;
+    size_t name_len = (size_t)(eq - name);
+    css__trim(&name, &name_len);
+    if (css__dark_scheme(value, value_len)) compound->scheme = true;
+    else if (css__equals(name, name_len, "data-md-color-primary")) compound->palette = true;
+    else return false;
+    compound->any = true;
+    spec->classes++;
+    *i = close + 1;
+    return true;
+}
+
 /* Parses one simple selector at text[*i] into `compound`. */
 static bool css__parse_simple(const char *text, size_t len, size_t *i, css_compound_t *compound, css_specificity_t *spec) {
     char c = text[*i];
+    if (c == '[') return css__parse_attribute(text, len, i, compound, spec);
     if (c == '*') {
         (*i)++;
         compound->any = true;
@@ -986,6 +1089,12 @@ static void css__add_selector(browser_css_t *css, const char *text, size_t len) 
     }
     if (!compounds[n].any || pending != CSS_COMB_NONE) return;
 
+    /* Material theme overrides pair the palette name with the color scheme
+     * in either order. Never apply the standalone palette or light variants. */
+    for (size_t k = 0; k <= n; ++k) {
+        if (compounds[k].palette && !compounds[k].scheme) return;
+    }
+
     /* Stored rightmost compound first, which is the order matching walks. */
     size_t offset = css->sel_word_count;
     for (size_t k = n + 1; k > 0; --k) {
@@ -1021,7 +1130,10 @@ static void css__add_selector(browser_css_t *css, const char *text, size_t len) 
         .key = key,
         .specificity = (uint32_t)spec.ids << 16 | (uint32_t)spec.classes << 8 | spec.tags,
     };
-    if (n == 0 && (right->root || right->tag == browser_css__hash("html", 4))) css->rule_is_root = true;
+    /* [data-theme=dark] alone sits on <html> or <body>: its variables are the page's. */
+    bool scheme_only = right->scheme && right->tag == 0 && right->id == 0 && right->class_count == 0 &&
+                       !right->nth && !right->negate;
+    if (n == 0 && (right->root || right->tag == browser_css__hash("html", 4) || scheme_only)) css->rule_is_root = true;
 }
 
 static void css__parse_selectors(browser_css_t *css, const char *text, size_t len) {
@@ -1048,8 +1160,13 @@ static void css__commit_rule(browser_css_t *css) {
         if ((css->decl.set & BROWSER_CSS_PROP_DISPLAY) == 0 || css->decl.display == BROWSER_CSS_DISPLAY_NONE) return;
         css->decl.set = BROWSER_CSS_PROP_DISPLAY;
     }
-    if (css->decl.set == 0 || css->sel_count == 0) return;
-    if (css->decl_count >= CSS_MAX_DECLS) return;
+    if (css->sel_count == 0 || css->decl_count >= CSS_MAX_DECLS) return;
+    if ((css->rule_late.len[0] || css->rule_late.len[1]) &&
+        css__ext_append((const void **)&css->late, &css->late_bytes, &css->late_count,
+                        &css->rule_late, sizeof(css->rule_late), CSS_MAX_LATE)) {
+        css->decl.late = (uint16_t)css->late_count;
+    }
+    if (!css->decl.set && !css->decl.late) return;
     uint16_t decl_index = (uint16_t)css->decl_count;
     if (!css__ext_append(
             (const void **)&css->decls, &css->decl_bytes, &css->decl_count, &css->decl, sizeof(css->decl),
@@ -1293,6 +1410,7 @@ static void css__open_block(browser_css_t *css) {
         return;
     }
     memset(&css->decl, 0, sizeof(css->decl));
+    css->rule_late = (css_late_t){0};
     css->ctx[css->depth++] = CSS_CTX_DECLS;
 }
 
@@ -1511,7 +1629,9 @@ static void css__apply_bucket(
         }
         uint64_t prio =
             ((rule->flags & CSS_RULE_AUTHOR) != 0 ? CSS_PRIO_AUTHOR : 0) | (uint64_t)rule->specificity << 32 | rule->order;
-        css__apply(out, best, &css->decls[rule->decl], prio);
+        browser_css_decl_t decl = css->decls[rule->decl];
+        if (decl.late) css__resolve_colors(css, &decl);
+        css__apply(out, best, &decl, prio);
     }
 }
 
@@ -1562,6 +1682,8 @@ void browser_css__destroy(browser_css_t *css) {
     if (css->decls != NULL) (void)memory__external_free(css->decls);
     if (css->words != NULL) (void)memory__external_free(css->words);
     if (css->vars != NULL) (void)memory__external_free(css->vars);
+    if (css->late != NULL) (void)memory__external_free(css->late);
+    if (css->late_text != NULL) (void)memory__external_free(css->late_text);
     if (css->var_text != NULL) (void)memory__external_free(css->var_text);
     memory__free(css);
 }

@@ -32,7 +32,15 @@ typedef enum {
     BROWSER_CHROME_URL,
 } browser_chrome_focus_t;
 
+/* Words borrow their bytes from the loaded document's immutable text pool. */
 typedef struct {
+    const char *text;
+    size_t len;
+    int y, height;
+} browser_word_t;
+
+typedef struct {
+    browser_word_t cursor, anchor; /* Select text: current word and confirmed first word. */
     int scroll_y;       /* Content pixels scrolled past the top. */
     int selected_link;  /* Index into doc->links, or -1 for none selected. */
     int selected_image; /* Index into doc->images, or -1 for none selected. Mutually
@@ -43,6 +51,13 @@ typedef struct {
     float font_scale;     /* User's +/- font size preference, in 0.5 steps; see BROWSER_FONT_SCALE_MIN/MAX above. */
     int chrome_focus;     /* browser_chrome_focus_t: the top bar part selected, if any. */
 } browser_view_state_t;
+
+/* With a cursor, step one word in direction (-1/+1). Without one, find
+ * the first word on or below content y. Direction zero hit-tests a tap. */
+browser_word_t browser_render__word(
+    const browser_document_t *doc, const browser_view_state_t *view, browser_image_cache_t *cache,
+    int direction, int x, int y
+);
 
 /* Pixel height of the top chrome bar, derived from the active font. */
 int browser_render__chrome_height(void);

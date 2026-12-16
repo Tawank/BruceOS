@@ -15,6 +15,9 @@
 #include "browser_document.h"
 #include "browser_image_cache.h"
 
+#define BROWSER_NAV_HEIGHT 32
+#define BROWSER_NAV_BUTTON_WIDTH 36
+
 /* Reserved height for an inline image's layout box before it's been loaded
  * (see browser_image_cache.h: images fetch only on an explicit Select press,
  * so most of the time there is nothing decoded yet to size the row from) --

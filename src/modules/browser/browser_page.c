@@ -31,7 +31,9 @@
 #define BROWSER_PAGE_SMALL_SHEETS 4
 #define BROWSER_PAGE_SMALL_SHEET_BYTES (64u * 1024u)
 #define BROWSER_PAGE_SMALL_CSS_BYTES (128u * 1024u)
-#define BROWSER_PAGE_SMALL_HOLD_BYTES (64u * 1024u)
+/* Two swap pages let a single HTTP worker finish a medium-sized HTML
+ * response before it starts the queued theme stylesheets. */
+#define BROWSER_PAGE_SMALL_HOLD_BYTES (128u * 1024u)
 /* A stylesheet whose first this many bytes give nothing Bruce can use is
  * left unread: color themes and the like, which would spend the budget. */
 #define BROWSER_PAGE_SHEET_IDLE_BYTES (32u * 1024u)
@@ -184,6 +186,7 @@ static void browser_page__close_elements(browser_page_event_state_t *state, size
     for (size_t i = 0; i < count; ++i) {
         browser_style_entry_t entry = browser_style__pop(state->style);
         browser_page__close_entry(state, &entry, !(named && i + 1 == count));
+        state->doc->nav_group = entry.nav_group;
     }
 }
 
@@ -244,8 +247,22 @@ static void browser_page__open_element(browser_page_event_state_t *state, const 
         state, browser_style__implicit_closes(state->style, event->text, event->text_len), false
     );
     browser_style_entry_t *entry = browser_style__push(state->style, event);
+    browser_document_t *doc = state->doc;
+    entry->nav_group = doc->nav_group;
     const browser_style_computed_t *c = &entry->computed;
     if (c->hidden) return;
+    if (c->in_nav && !doc->nav_group && state->table_depth == 0) {
+        browser_document__add_menu_button(doc);
+        doc->nav_group = BROWSER_NAV_ROOT;
+    } else if (doc->nav_group && doc->nav_last + 1u < BROWSER_NAV_GROUPS &&
+               (browser_page__is_tag(event, "nav") ||
+                ((browser_page__is_tag(event, "ul") || browser_page__is_tag(event, "ol")) &&
+                 browser_style__top_is(state->style, 1, "li")))) {
+        uint8_t group = ++doc->nav_last;
+        doc->nav_parent[group] = doc->nav_group;
+        doc->nav_start[group] = (uint16_t)doc->item_count;
+        doc->nav_group = group;
+    }
     if (browser_style__is_page_element(entry->tag)) {
         if (c->background != 0) {
             browser_document__set_page_background(state->doc, browser_page__rgb565(c->background & 0xFFFFFFu));
@@ -384,7 +401,7 @@ static void browser_page__on_event(const bruce_html_event_t *event, void *contex
          * under it); for every later sibling it just folds into the one its
          * predecessor's own close already emitted. */
         browser_document__add_break(state->doc, false);
-        browser_page__add_list_marker(state->doc, event->value);
+        if (!state->doc->nav_group) browser_page__add_list_marker(state->doc, event->value);
         break;
     default: break;
     }

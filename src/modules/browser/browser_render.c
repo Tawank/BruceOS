@@ -296,6 +296,40 @@ static void browser_render__draw_image_token(
     browser_render__draw_placeholder(box_x, screen_y, box_w, token->line_height, text, selected, ctx->theme);
 }
 
+typedef struct {
+    const char *cursor;
+    int direction, x, y;
+    browser_word_t found;
+} browser_word_search_t;
+
+static void browser_render__word_visitor(const browser_layout_token_t *token, void *context) {
+    browser_word_search_t *search = context;
+    if (!token->text_len || token->block) return;
+    if (!search->direction) {
+        if (search->y < token->y || search->y >= token->y + token->line_height ||
+            search->x < token->x || search->x >= token->x + token->width + token->space_after) return;
+    } else if (!search->cursor) {
+        if (search->found.text || token->y + token->line_height <= search->y) return;
+    } else if (search->direction > 0) {
+        if (token->text <= search->cursor || search->found.text) return;
+    } else if (token->text >= search->cursor) return;
+    search->found = (browser_word_t){token->text, token->text_len, token->y, token->line_height};
+}
+
+browser_word_t browser_render__word(
+    const browser_document_t *doc, const browser_view_state_t *view, browser_image_cache_t *cache,
+    int direction, int x, int y
+) {
+    int16_t cw, ch;
+    browser_render__metrics(&cw, &ch);
+    browser_word_search_t search = {
+        .cursor = view->cursor.text, .direction = direction, .x = x - BROWSER_CONTENT_MARGIN, .y = y
+    };
+    browser_layout__walk(doc, browser_render__content_width(), cw, ch, view->font_scale, cache,
+                         browser_render__word_visitor, &search);
+    return search.found;
+}
+
 static void browser_render__draw_text_token(
     const browser_render__draw_context_t *ctx, const browser_layout_token_t *token, int screen_y
 ) {
@@ -320,6 +354,12 @@ static void browser_render__draw_text_token(
     else if (token->heading_level > 0) fg = ctx->theme->secondary;
     else if (token->link_index >= 0) fg = ctx->theme->primary;
 
+    if (ctx->view->cursor.text) {
+        const char *cursor = ctx->view->cursor.text;
+        const char *anchor = ctx->view->anchor.text ? ctx->view->anchor.text : cursor;
+        selected = (token->text >= anchor && token->text <= cursor) ||
+                   (token->text >= cursor && token->text <= anchor);
+    }
     int x = BROWSER_CONTENT_MARGIN + token->x;
     int16_t char_width, char_height;
     browser_render__metrics(&char_width, &char_height);
@@ -343,13 +383,47 @@ static void browser_render__draw_text_token(
     if ((style->flags & BROWSER_STYLE_BOLD) != 0) (void)display__draw_string(word, (int16_t)(x + 1), screen_y);
 }
 
+static void browser_render__draw_nav_header(
+    const browser_render__draw_context_t *ctx, const browser_layout_token_t *token, int y
+) {
+    const browser_document_t *doc = ctx->doc;
+    int x = BROWSER_CONTENT_MARGIN;
+    int button_x = x + token->x;
+    int h = token->line_height;
+    bool selected = ctx->view->selected_link == token->link_index;
+    (void)display__fill_rect(x, y, token->x + token->width, h, BRUCE_COLOR_BLACK);
+    const image_bitmap_t *logo = NULL;
+    if (doc->logo_image >= 0 &&
+        browser_image_cache__peek(ctx->image_cache, doc->images[doc->logo_image].url, &logo) == BRUCE_OK &&
+        logo->width <= token->x - 8 && logo->height <= h) {
+        (void)display__draw_rgb_bitmap(x + 4, y + (h - logo->height) / 2, logo->pixels, logo->width, logo->height);
+    } else {
+        int16_t cw, ch;
+        browser_render__metrics(&cw, &ch);
+        char title[BROWSER_TITLE_MAX];
+        int chars = cw > 0 && token->x > 8 ? (token->x - 8) / cw : 0;
+        snprintf(title, sizeof(title), "%.*s", chars, doc->title[0] ? doc->title : doc->url);
+        (void)display__set_text_size(1);
+        (void)display__set_text_color(BRUCE_COLOR_WHITE);
+        (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
+        (void)display__draw_string(title, x + 4, y + (h - ch) / 2);
+    }
+    if (selected) (void)display__fill_rect(button_x, y, token->width, h, ctx->theme->primary);
+    for (int dy = -6; dy <= 6; dy += 6) {
+        (void)display__fill_rect(button_x + (token->width - 18) / 2, y + h / 2 + dy - 1, 18, 2,
+                                 selected ? ctx->theme->background : BRUCE_COLOR_WHITE);
+    }
+}
+
 static void browser_render__token_visitor(const browser_layout_token_t *token, void *context) {
     browser_render__draw_context_t *ctx = context;
     if (token->block) return;
     int screen_y = ctx->y_top + (token->y - ctx->view->scroll_y);
     if (screen_y + token->line_height <= ctx->y_top || screen_y >= ctx->y_top + ctx->view_height) return;
 
-    if (token->image_index >= 0) browser_render__draw_image_token(ctx, token, screen_y);
+    if (ctx->doc->items[token->item_index].kind == BROWSER_ITEM_NAV_HEADER)
+        browser_render__draw_nav_header(ctx, token, screen_y);
+    else if (token->image_index >= 0) browser_render__draw_image_token(ctx, token, screen_y);
     else if (token->text_len > 0) browser_render__draw_text_token(ctx, token, screen_y);
 }
 
@@ -518,7 +592,16 @@ bruce_result_t browser_render__draw(
      * boundary -- e.g. after a page-scroll press) still draws in full, and
      * without this the part of it above y_top would bleed over the chrome
      * bar instead of being covered by it. */
-    browser_render__draw_chrome(doc, history, -1, &theme, view->chrome_focus);
+    if (view->cursor.text) {
+        (void)display__fill_rect(0, 0, display__width(), ctx.y_top, theme.surface);
+        (void)display__set_text_size(1);
+        (void)display__set_text_color(theme.text);
+        (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
+        (void)display__draw_string(view->anchor.text ? "Cancel | Last word: copy" : "Cancel | First word",
+                                   BROWSER_CONTENT_MARGIN, BROWSER_CHROME_PADDING);
+    } else {
+        browser_render__draw_chrome(doc, history, -1, &theme, view->chrome_focus);
+    }
 
     return display__present();
 }

@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "core_sdk/memory.h"
 
@@ -43,6 +44,10 @@ bruce_result_t browser_document__create(browser_document_t **out_doc) {
     doc->main_item_index = -1;
     doc->article_item_index = -1;
     doc->nav_item_index = -1;
+    doc->menu_link = -1;
+    doc->nav_group = 0;
+    doc->nav_last = BROWSER_NAV_ROOT;
+    doc->logo_image = -1;
     doc->footer_item_index = -1;
     *out_doc = doc;
     return BRUCE_OK;
@@ -103,6 +108,10 @@ void browser_document__reset(browser_document_t *doc) {
     doc->main_item_index = -1;
     doc->article_item_index = -1;
     doc->nav_item_index = -1;
+    doc->menu_link = -1;
+    doc->nav_group = 0;
+    doc->nav_last = BROWSER_NAV_ROOT;
+    doc->logo_image = -1;
     doc->footer_item_index = -1;
     doc->title[0] = '\0';
     doc->url[0] = '\0';
@@ -169,7 +178,9 @@ static browser_item_t *browser_document__new_item(browser_document_t *doc) {
         return NULL;
     }
     browser_item_t *item = &doc->items[doc->item_count++];
-    *item = (browser_item_t){.kind = (uint8_t)BROWSER_ITEM_TEXT, .link_index = -1, .image_index = -1, .style = 0};
+    *item = (browser_item_t){
+        .kind = BROWSER_ITEM_TEXT, .link_index = -1, .image_index = -1, .nav_group = doc->nav_group
+    };
     return item;
 }
 
@@ -206,6 +217,7 @@ static size_t browser_document__fold_repeated_text(
     if (doc->items[idx].kind != BROWSER_ITEM_TEXT) return fold_at;
 
     const browser_item_t *prev_item = &doc->items[idx];
+    if (prev_item->nav_group != doc->nav_group) return fold_at;
     const char *prev = doc->text_pool + prev_item->text_offset;
     size_t prev_len = prev_item->text_len;
     size_t new_len = len;
@@ -331,6 +343,7 @@ void browser_document__add_table_item(browser_document_t *doc, browser_item_kind
     if (item == NULL) item = browser_document__new_item(doc);
     if (item == NULL) return;
     *item = (browser_item_t){.kind = (uint8_t)kind, .link_index = -1, .image_index = -1, .style = style};
+    item->nav_group = doc->nav_group;
     if ((doc->styles[style].flags & BROWSER_STYLE_BACKGROUND) != 0) doc->block_count++; /* Drawn like a block. */
 }
 
@@ -358,6 +371,13 @@ int browser_document__add_link(browser_document_t *doc, const char *url) {
         return -1;
     }
     return (int)doc->link_count++;
+}
+
+static bool browser_document__mentions_logo(const char *text) {
+    for (; *text; ++text) {
+        if (strncasecmp(text, "logo", 4) == 0) return true;
+    }
+    return false;
 }
 
 void browser_document__add_image(browser_document_t *doc, const char *url, const char *alt, size_t alt_len) {
@@ -393,6 +413,10 @@ void browser_document__add_image(browser_document_t *doc, const char *url, const
     if (item == NULL) return; /* Bytes are written but unreferenced; harmless. */
     item->kind = (uint8_t)BROWSER_ITEM_IMAGE;
     item->image_index = (int16_t)doc->image_count++;
+    if (doc->nav_group && doc->logo_image < 0 &&
+        (browser_document__mentions_logo(image.alt) || browser_document__mentions_logo(image.url))) {
+        doc->logo_image = item->image_index;
+    }
 }
 
 void browser_document__add_anchor(browser_document_t *doc, const char *name, size_t len) {
@@ -432,6 +456,19 @@ void browser_document__add_landmark(browser_document_t *doc, browser_landmark_ki
                 : kind == BROWSER_LANDMARK_NAV     ? &doc->nav_item_index
                                                     : &doc->footer_item_index;
     if (*slot < 0) *slot = (int)doc->item_count;
+}
+
+void browser_document__add_menu_button(browser_document_t *doc) {
+    if (doc->menu_link >= 0) return;
+    browser_document__add_break(doc, false);
+    int link = browser_document__add_link(doc, "");
+    if (link < 0) return;
+    browser_item_t *item = browser_document__new_item(doc);
+    if (item == NULL) return;
+    item->kind = BROWSER_ITEM_NAV_HEADER;
+    item->link_index = (int16_t)link;
+    doc->menu_link = link;
+    doc->nav_item_index = (int)doc->item_count - 1;
 }
 
 void browser_document__add_break(browser_document_t *doc, bool paragraph) {

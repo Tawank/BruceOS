@@ -44,6 +44,7 @@ typedef struct {
     /* Set by the page: what it added to the document for this element, to undo when it closes. */
     bool block_open;
     bool break_added;
+    uint8_t nav_group; /* Menu to restore when this element closes. */
     bool table; /* A <table> the page counts in its table depth. */
 } browser_style_entry_t;
 
@@ -51,6 +52,8 @@ typedef struct browser_style browser_style_t;
 
 bruce_result_t browser_style__create(browser_css_t *css, browser_style_t **out_style);
 void browser_style__destroy(browser_style_t *style);
+
+bool browser_style__top_is(const browser_style_t *style, size_t from_top, const char *tag);
 
 /* How many open elements a start tag `tag` closes first (see the file comment). */
 size_t browser_style__implicit_closes(const browser_style_t *style, const char *tag, size_t len);

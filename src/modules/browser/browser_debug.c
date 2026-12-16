@@ -21,6 +21,7 @@ static void browser_debug__metrics(int16_t *char_width, int16_t *char_height) {
 static const char *browser_debug__kind_name(uint8_t kind) {
     switch (kind) {
     case BROWSER_ITEM_TEXT: return "TEXT";
+    case BROWSER_ITEM_NAV_HEADER: return "NAV_HEADER";
     case BROWSER_ITEM_IMAGE: return "IMAGE";
     case BROWSER_ITEM_LINE_BREAK: return "BREAK";
     case BROWSER_ITEM_PARAGRAPH_BREAK: return "PARA_BREAK";

@@ -50,12 +50,15 @@
 #define BROWSER_MAX_LINKS_PSRAM 512u
 #define BROWSER_MAX_IMAGES 64u
 #define BROWSER_MAX_ANCHORS 128u
+#define BROWSER_NAV_ROOT 1u
+#define BROWSER_NAV_GROUPS 64u /* Extra levels flatten into their nearest stored parent. */
 /* Distinct text styles one page may use; past it text gets the default style. */
 #define BROWSER_MAX_STYLES 255u
 
 typedef enum {
     BROWSER_ITEM_TEXT,
     BROWSER_ITEM_IMAGE,
+    BROWSER_ITEM_NAV_HEADER,
     BROWSER_ITEM_LINE_BREAK,
     BROWSER_ITEM_PARAGRAPH_BREAK,
     /* A block with a CSS background starts (its color is the item's style
@@ -86,6 +89,7 @@ typedef struct {
     uint16_t text_offset;  /* BROWSER_ITEM_TEXT: byte offset into text_pool. */
     uint16_t text_len;
     uint8_t style;         /* Index into styles[]; 0 is the default look. */
+    uint8_t nav_group; /* Zero for page content, otherwise the owning menu. */
 } browser_item_t;
 
 _Static_assert(BROWSER_MAX_TEXT_BYTES - 1 <= 0xFFFFu, "text_offset/text_len no longer fit uint16_t");
@@ -173,6 +177,12 @@ typedef struct {
     int main_item_index;
     int article_item_index;
     int nav_item_index;
+    int menu_link; /* Synthetic link for the page's Menu button, or -1. */
+    uint8_t nav_group; /* Current menu while parsing, zero outside navigation. */
+    uint8_t nav_last;
+    uint8_t nav_parent[BROWSER_NAV_GROUPS];
+    uint16_t nav_start[BROWSER_NAV_GROUPS]; /* First item inside each submenu. */
+    int logo_image; /* First navigation logo, or -1. */
     int footer_item_index;
 
     char title[BROWSER_TITLE_MAX];
@@ -237,6 +247,9 @@ bool browser_document__find_anchor(const browser_document_t *doc, const char *na
  * doc->main_item_index/article_item_index/nav_item_index/footer_item_index
  * (-1 if that kind never appeared). */
 void browser_document__add_landmark(browser_document_t *doc, browser_landmark_kind_t kind);
+
+/* One popup button for all navigation regions, including nested sidebars. */
+void browser_document__add_menu_button(browser_document_t *doc);
 
 void browser_document__add_break(browser_document_t *doc, bool paragraph);
 

@@ -722,8 +722,20 @@ int browser_layout__walk(
 
     for (size_t i = 0; i < doc->item_count; ++i) {
         const browser_item_t *item = &doc->items[i];
+        if (item->nav_group && doc->menu_link >= 0) continue;
         switch (item->kind) {
         case BROWSER_ITEM_TEXT: browser_layout__text(walk, i, char_width, char_height, font_scale_delta); break;
+        case BROWSER_ITEM_NAV_HEADER: {
+            if (walk->x || walk->row_count) browser_layout__end_row(walk, base_line_height);
+            int button = width < BROWSER_NAV_BUTTON_WIDTH ? width : BROWSER_NAV_BUTTON_WIDTH;
+            browser_layout_token_t token = {
+                .item_index = i, .x = width - button, .y = walk->y, .width = button,
+                .line_height = BROWSER_NAV_HEIGHT, .link_index = item->link_index, .image_index = -1
+            };
+            visitor(&token, context);
+            walk->y += BROWSER_NAV_HEIGHT;
+            break;
+        }
         case BROWSER_ITEM_IMAGE: {
             if (walk->x != 0 || walk->row_count > 0) browser_layout__end_row(walk, base_line_height);
             /* Once loaded, size the row to the image's real fitted height

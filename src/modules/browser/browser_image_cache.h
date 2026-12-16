@@ -1,7 +1,8 @@
 #pragma once
 
 /*
- * Small bounded cache of fetched inline images, keyed by URL. Images are loaded on demand, not automatically: browser_render.c
+ * Small bounded cache of fetched inline images, keyed by URL. Only the navigation logo loads
+ * automatically. Other images load on demand. browser_render.c
  * only ever calls browser_image_cache__peek() while drawing, which never
  * touches the network -- a page with several images scrolls just as fast as
  * one with none. browser_app.c calls browser_image_cache__get() when the user

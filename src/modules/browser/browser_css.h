@@ -76,6 +76,7 @@ typedef struct {
     uint8_t align;     /* browser_css_align_t */
     uint8_t bold;
     uint8_t font_size_unit; /* browser_css_size_unit_t */
+    uint16_t late; /* Stored rule only: one-based index of variable-dependent colors. */
     float font_size;
     uint32_t color;
     uint32_t background;

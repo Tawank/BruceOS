@@ -95,7 +95,7 @@ const browser_style_computed_t *browser_style__current(const browser_style_t *st
     return &style->entries[style->depth - 1].computed;
 }
 
-static bool browser_style__top_is(const browser_style_t *style, size_t from_top, const char *tag) {
+bool browser_style__top_is(const browser_style_t *style, size_t from_top, const char *tag) {
     if (style->overflow > 0 || style->depth <= from_top) return false;
     return style->entries[style->depth - 1 - from_top].tag == browser_css__hash(tag, strlen(tag));
 }

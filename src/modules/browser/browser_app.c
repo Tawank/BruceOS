@@ -23,6 +23,7 @@
 #include "core_sdk/runtime.h"
 #include "core_sdk/storage.h"
 #include "core_sdk/net.h"
+#include "core_sdk/memory.h"
 
 /* Where "Save image"/"Copy image" (see browser_app__image_menu()) write a
  * fetched image, created on first use. */
@@ -115,6 +116,18 @@ static void browser_app__jump_to_item(browser_app_state_t *state, int item_index
     state->view.row_y = -1;
 }
 
+/* The site logo is the only automatically fetched image. Keep the header
+ * usable with the page title while it loads or if the fetch fails. */
+static void browser_app__load_logo(browser_app_state_t *state) {
+    int width = browser_render__content_width() - BROWSER_NAV_BUTTON_WIDTH - 8;
+    if (state->doc->logo_image < 0 || width <= 0) return;
+    const image_bitmap_t *bitmap = NULL;
+    (void)browser_image_cache__get(
+        state->image_cache, state->doc->images[state->doc->logo_image].url, width, BROWSER_NAV_HEIGHT - 4,
+        BRUCE_COLOR_BLACK, &bitmap
+    );
+}
+
 /* Puts a finished, failed or stopped load on screen. A stopped page keeps
  * whatever had already streamed in. */
 static void browser_app__finish_load(
@@ -139,6 +152,7 @@ static void browser_app__finish_load(
         (void)notification__push(note, 2500);
     }
 
+    if (result == BRUCE_OK && status_code >= 200 && status_code < 300) browser_app__load_logo(state);
     if (state->load_push_history) browser_history__push(state->history, state->load_url);
     /* Opened from the top bar: stay there, on a part that can still be used. */
     if ((state->view.chrome_focus == BROWSER_CHROME_BACK && !browser_history__can_go_back(state->history)) ||
@@ -234,10 +248,14 @@ static void browser_app__step(browser_app_state_t *state) {
 
     const char *image_url = NULL;
     if (browser_image_cache__poll(state->image_cache, &image_url)) {
-        (void)notification__dismiss();
-        const image_bitmap_t *bitmap = NULL;
-        browser_app__fit_image(state, image_url, &bitmap);
-        if (bitmap == NULL) (void)notification__push("Could not load image", 2000);
+        if (state->doc->logo_image >= 0 && strcmp(image_url, state->doc->images[state->doc->logo_image].url) == 0) {
+            browser_app__load_logo(state);
+        } else {
+            (void)notification__dismiss();
+            const image_bitmap_t *bitmap = NULL;
+            browser_app__fit_image(state, image_url, &bitmap);
+            if (bitmap == NULL) (void)notification__push("Could not load image", 2000);
+        }
         if (state->phase == BROWSER_LOAD_IDLE) browser_app__redraw(state);
     }
 }
@@ -383,11 +401,11 @@ static void browser_app__move_chrome(browser_app_state_t *state, int direction) 
 /* Up on the page: the row above, or at the top of the page, the top bar. */
 static void browser_app__move_up(browser_app_state_t *state) {
     bool fresh = state->view.row_y < 0 && state->view.selected_link < 0 && state->view.selected_image < 0;
-    if (state->view.scroll_y == 0 && fresh) {
-        /* Nothing chosen yet at the top of the page: Up goes straight to the bar. */
-    } else if (browser_app__move_line(state, -1) || state->view.scroll_y > 0) {
-        return;
-    }
+    if ((!fresh || state->view.scroll_y > 0) && browser_app__move_line(state, -1)) return;
+
+    /* Padding can put the first row below y=0. Once there is no earlier
+     * row, reveal that padding and move focus to the toolbar. */
+    state->view.scroll_y = 0;
     state->view.selected_link = -1;
     state->view.selected_image = -1;
     state->view.row_y = -1;
@@ -465,7 +483,9 @@ static void browser_app__show_keybindings(void) {
                                    "Up at top  URL, back, forward\n"
                                    "Left/b  Page up\n"
                                    "Right/Space  Page down\n"
-                                   "Enter  Open link/load image\n"
+                                   "Enter  Open link/image or page menu\n"
+                                   "Hold Enter  Page menu\n"
+                                   "Select text  Mark first/last word\n"
                                    "Enter (loaded image)  Save/copy image\n"
                                    "Backspace/Delete  Back/forward\n"
                                    "Esc  Close browser\n"
@@ -601,9 +621,151 @@ static void browser_app__image_menu(browser_app_state_t *state, const char *url,
     }
 }
 
+/* A nested nav often starts with its title. Nested lists usually put the
+ * label immediately before the list, sometimes in a clickable parent link. */
+static const browser_item_t *browser_app__group_title(const browser_document_t *doc, uint8_t group) {
+    size_t start = doc->nav_start[group];
+    for (size_t i = start; i < doc->item_count && doc->items[i].nav_group == group; ++i) {
+        const browser_item_t *item = &doc->items[i];
+        if (item->kind != BROWSER_ITEM_TEXT) continue;
+        if (item->link_index < 0) return item;
+        break;
+    }
+    while (start > 0) {
+        const browser_item_t *item = &doc->items[--start];
+        if (item->nav_group != doc->nav_parent[group]) break;
+        if (item->kind == BROWSER_ITEM_TEXT) return item;
+    }
+    return NULL;
+}
+
+static char *browser_app__menu_label(const browser_document_t *doc, const browser_item_t *item, char *out) {
+    const char *text = doc->text_pool + item->text_offset;
+    size_t len = item->text_len;
+    while (len && isspace((unsigned char)text[len - 1])) --len;
+    memcpy(out, text, len);
+    out[len] = '\0';
+    return out + len + 1;
+}
+
+/* Each descendant contributes its first folder below the current level.
+ * This keeps document order, omits empty folders and avoids recursive dialogs. */
+static const char *browser_app__navigation_menu(const browser_document_t *doc) {
+    size_t count = 0, bytes = 0;
+    for (size_t i = 0; i < doc->item_count; ++i) {
+        const browser_item_t *item = &doc->items[i];
+        if (!item->nav_group || item->kind != BROWSER_ITEM_TEXT) continue;
+        if (item->link_index >= 0) {
+            ++count;
+            bytes += item->text_len + 1;
+        }
+    }
+    if (!count) {
+        (void)notification__push("No navigation links", 1500);
+        return NULL;
+    }
+    for (uint8_t g = BROWSER_NAV_ROOT + 1; g <= doc->nav_last; ++g) {
+        const browser_item_t *title = browser_app__group_title(doc, g);
+        if (title) bytes += title->text_len + 1;
+    }
+    /* One allocation for rows, source item indices, folder IDs and labels. */
+    size_t rows = count + 1;
+    bruce_dialog_choice_t *choices = memory__calloc(1, rows * (sizeof(*choices) + sizeof(uint16_t) + 1) + bytes);
+    if (!choices) {
+        (void)notification__push("Not enough memory for menu", 2000);
+        return NULL;
+    }
+    uint16_t *items = (uint16_t *)(choices + rows);
+    uint8_t *folders = (uint8_t *)(items + rows);
+    /* Responsive layouts can repeat a whole sidebar elsewhere. Keep the
+     * first occurrence of each destination, including all its text runs. */
+    size_t kept = 0, targets = 0;
+    for (size_t i = 0; i < doc->item_count; ++i) {
+        const browser_item_t *item = &doc->items[i];
+        if (!item->nav_group || item->kind != BROWSER_ITEM_TEXT || item->link_index < 0) continue;
+        const char *target = doc->links[item->link_index].url;
+        size_t j = 0;
+        while (j < targets && strcmp(choices[j].value, target) != 0) ++j;
+        if (j == targets) choices[targets++].value = target;
+        else if (choices[j].value != target) continue;
+        items[kept++] = (uint16_t)i;
+    }
+    uint8_t group = BROWSER_NAV_ROOT, restore = 0;
+    const char *url = NULL;
+    for (;;) {
+        bool root = group == BROWSER_NAV_ROOT;
+        choices[0] = (bruce_dialog_choice_t){
+            .label = root ? "Cancel" : "Back", .value = "back", .icon_name = root ? "close" : "arrow-left"
+        };
+        char *label = (char *)(folders + rows);
+        const char *title = "Navigation";
+        const browser_item_t *heading = root ? NULL : browser_app__group_title(doc, group);
+        if (heading) {
+            title = label;
+            label = browser_app__menu_label(doc, heading, label);
+        }
+        size_t used = 1, selected = 0;
+        int previous = -1;
+        for (size_t i = 0; i < kept; ++i) {
+            const browser_item_t *item = &doc->items[items[i]];
+            uint8_t child = item->nav_group;
+            if (child != group) {
+                while (child > BROWSER_NAV_ROOT && doc->nav_parent[child] != group)
+                    child = doc->nav_parent[child];
+                if (child == BROWSER_NAV_ROOT) continue;
+                size_t j = 1;
+                while (j < used && folders[j] != child) ++j;
+                if (j < used) continue;
+                const browser_item_t *name = browser_app__group_title(doc, child);
+                choices[used] = (bruce_dialog_choice_t){
+                    .label = name ? label : "More", .value = "folder", .icon_name = "folder", .right_text = ">"
+                };
+                if (name) label = browser_app__menu_label(doc, name, label);
+                if (child == restore) selected = used;
+                folders[used++] = child;
+                previous = -1;
+                continue;
+            }
+            if (item->link_index == previous) {
+                label[-1] = ' ';
+            } else {
+                const char *target = doc->links[item->link_index].url;
+                previous = item->link_index;
+                folders[used] = 0;
+                choices[used++] = (bruce_dialog_choice_t){.label = label, .value = target, .icon_name = "web"};
+            }
+            label = browser_app__menu_label(doc, item, label);
+        }
+        bruce_result_t result = dialog__choice(title, NULL, choices, used, &selected);
+        if (result != BRUCE_OK && result != BRUCE_ERR_CANCELLED) break;
+        if (result == BRUCE_ERR_CANCELLED || selected == 0) {
+            if (root) break;
+            restore = group;
+            group = doc->nav_parent[group];
+        } else if (folders[selected]) {
+            group = folders[selected];
+            restore = 0;
+        } else {
+            url = choices[selected].value;
+            break;
+        }
+    }
+    memory__free(choices);
+    return url;
+}
+
+static void browser_app__open_menu(browser_app_state_t *state) {
+    const char *url = browser_app__navigation_menu(state->doc);
+    if (url && !browser_app__scroll_to_fragment(state, url)) browser_app__navigate(state, url, true);
+}
+
 /* Opens the selected link, or loads (then offers to save) the selected image. */
 static void browser_app__open_selected(browser_app_state_t *state) {
     if (state->view.selected_link >= 0) {
+        if (state->view.selected_link == state->doc->menu_link) {
+            browser_app__open_menu(state);
+            return;
+        }
         const char *url = state->doc->links[state->view.selected_link].url;
         if (!browser_app__scroll_to_fragment(state, url)) browser_app__navigate(state, url, true);
     } else if (state->view.selected_image >= 0) {
@@ -617,7 +779,109 @@ static void browser_app__open_selected(browser_app_state_t *state) {
     }
 }
 
-static void browser_app__tap(browser_app_state_t *state, int x, int y) {
+static void browser_app__end_selection(browser_view_state_t *view) {
+    view->anchor = view->cursor = (browser_word_t){0};
+}
+
+/* Copy only rendered text runs. A raw slice of the pool could include hidden
+ * navigation, or join the last and first words of two paragraphs. */
+static bruce_result_t browser_app__copy_range(const browser_document_t *doc, browser_word_t a, browser_word_t b) {
+    const char *start = a.text < b.text ? a.text : b.text;
+    const char *end = a.text < b.text ? b.text + b.len : a.text + a.len;
+    char *copy = memory__malloc((size_t)(end - start) + doc->item_count + 1);
+    if (!copy) return BRUCE_ERR_NO_MEMORY;
+    size_t len = 0;
+    bool newline = false;
+    for (size_t i = 0; i < doc->item_count; ++i) {
+        const browser_item_t *item = &doc->items[i];
+        if (item->nav_group && doc->menu_link >= 0) continue;
+        if (item->kind != BROWSER_ITEM_TEXT) {
+            newline = true;
+            continue;
+        }
+        const char *p = doc->text_pool + item->text_offset;
+        const char *limit = p + item->text_len;
+        if (p >= end || limit <= start) continue;
+        if (p < start) p = start;
+        if (limit > end) limit = end;
+        if (newline && len) copy[len++] = '\n';
+        newline = false;
+        while (p < limit) {
+            size_t skip = browser_layout__invisible_len(p, limit - p);
+            if (skip) p += skip;
+            else copy[len++] = *p++;
+        }
+    }
+    copy[len] = '\0';
+    bruce_result_t result = clipboard__set_text(copy);
+    memory__free(copy);
+    return result;
+}
+
+static void browser_app__mark_word(browser_app_state_t *state) {
+    browser_view_state_t *view = &state->view;
+    if (!view->anchor.text) {
+        view->anchor = view->cursor;
+        return;
+    }
+    bruce_result_t result = browser_app__copy_range(state->doc, view->anchor, view->cursor);
+    browser_app__end_selection(view);
+    (void)notification__push(result == BRUCE_OK ? "Text copied" : "Could not copy text", 1800);
+}
+
+static void browser_app__move_word(browser_app_state_t *state, int direction) {
+    browser_view_state_t *view = &state->view;
+    int y = view->row_y >= view->scroll_y && view->row_y < view->scroll_y + browser_render__view_height()
+                ? view->row_y : view->scroll_y;
+    browser_word_t word = browser_render__word(state->doc, view, state->image_cache, direction, 0, y);
+    if (!word.text) {
+        if (!view->cursor.text) (void)notification__push("No text below", 1500);
+        return;
+    }
+    view->selected_link = view->selected_image = -1;
+    view->cursor = word;
+    view->row_y = word.y;
+    browser_app__scroll_into_view(state, word.y, word.height);
+}
+
+static void browser_app__page_menu(browser_app_state_t *state) {
+    const bruce_dialog_choice_t choices[] = {
+        {.label = "Cancel", .value = "cancel", .icon_name = "close"},
+        {.label = "Go to URL", .value = "url", .icon_name = "web"},
+        {.label = "Navigation", .value = "nav", .icon_name = "view-list"},
+        {.label = "Select text", .value = "select", .icon_name = "content-copy"},
+        {.label = "Zoom in", .value = "in", .icon_name = "plus"},
+        {.label = "Zoom out", .value = "out", .icon_name = "minus"},
+        {.label = "Reload", .value = "reload", .icon_name = "replay"},
+    };
+    size_t selected = 0;
+    if (dialog__choice("Page", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected) != BRUCE_OK) return;
+    const char *action = choices[selected].value;
+    if (strcmp(action, "url") == 0) browser_app__edit_url(state);
+    else if (strcmp(action, "nav") == 0) browser_app__open_menu(state);
+    else if (strcmp(action, "select") == 0) browser_app__move_word(state, 1);
+    else if (strcmp(action, "in") == 0) browser_app__adjust_font_scale(state, 0.5f);
+    else if (strcmp(action, "out") == 0) browser_app__adjust_font_scale(state, -0.5f);
+    else if (strcmp(action, "reload") == 0) browser_app__navigate(state, state->doc->url, false);
+}
+
+static void browser_app__tap(browser_app_state_t *state, int x, int y, bool held) {
+    if (state->view.cursor.text) {
+        if (y < browser_render__chrome_height()) {
+            browser_app__end_selection(&state->view);
+            return;
+        }
+        browser_word_t word = browser_render__word(
+            state->doc, &state->view, state->image_cache, 0, x,
+            y - browser_render__chrome_height() + state->view.scroll_y
+        );
+        if (word.text) {
+            state->view.cursor = word;
+            state->view.row_y = word.y;
+            browser_app__mark_word(state);
+        }
+        return;
+    }
     state->view.chrome_focus = BROWSER_CHROME_NONE;
     if (y < browser_render__chrome_height()) {
         int button = browser_render__chrome_hit(x);
@@ -630,7 +894,10 @@ static void browser_app__tap(browser_app_state_t *state, int x, int y) {
     }
     int link = -1, image = -1;
     browser_render__hit(state->doc, &state->view, state->image_cache, x, y, &link, &image);
-    if (link < 0 && image < 0) return;
+    if (held || (link < 0 && image < 0)) {
+        browser_app__page_menu(state);
+        return;
+    }
     state->view.selected_link = link;
     state->view.selected_image = image;
     browser_app__open_selected(state);
@@ -642,7 +909,7 @@ static bool browser_app__handle_touch(browser_app_state_t *state, const bruce_in
     bruce_input_gesture_t gesture = input__touch_gesture(&state->touch, event);
     if (state->phase != BROWSER_LOAD_IDLE) return false;
     if (gesture == BRUCE_INPUT_GESTURE_TAP || gesture == BRUCE_INPUT_GESTURE_HOLD) {
-        browser_app__tap(state, state->touch.x, state->touch.y);
+        browser_app__tap(state, state->touch.x, state->touch.y, gesture == BRUCE_INPUT_GESTURE_HOLD);
         return true;
     }
     bool swipe = gesture == BRUCE_INPUT_GESTURE_SWIPE_UP || gesture == BRUCE_INPUT_GESTURE_SWIPE_DOWN;
@@ -671,6 +938,21 @@ static bool browser_app__handle_event(browser_app_state_t *state, const bruce_in
         bool stop = event->code == 0x1b || event->code == '\b' ||
                     (event->code == BRUCE_INPUT_CODE_BACK && semantic);
         if (stop) browser_app__stop_load(state);
+        return true;
+    }
+
+    if (state->view.cursor.text) {
+        switch (event->code) {
+        case BRUCE_INPUT_CODE_UP:
+        case BRUCE_INPUT_CODE_PREV:
+        case BRUCE_INPUT_CODE_LEFT: browser_app__move_word(state, -1); break;
+        case BRUCE_INPUT_CODE_DOWN:
+        case BRUCE_INPUT_CODE_NEXT:
+        case BRUCE_INPUT_CODE_RIGHT: browser_app__move_word(state, 1); break;
+        case BRUCE_INPUT_CODE_SELECT: browser_app__mark_word(state); break;
+        case 0x1b:
+        case BRUCE_INPUT_CODE_BACK: browser_app__end_selection(&state->view); break;
+        }
         return true;
     }
 
@@ -704,7 +986,14 @@ static bool browser_app__handle_event(browser_app_state_t *state, const bruce_in
             if (url != NULL) browser_app__navigate(state, url, false);
             break;
         }
-        case BRUCE_INPUT_CODE_SELECT: browser_app__open_selected(state); break;
+        case BRUCE_INPUT_CODE_SELECT:
+            if ((state->view.selected_link < 0 && state->view.selected_image < 0) ||
+                input__wait_long_press(event, 500)) {
+                browser_app__page_menu(state);
+            } else {
+                browser_app__open_selected(state);
+            }
+            break;
         case BRUCE_INPUT_CODE_UP:
         case BRUCE_INPUT_CODE_PREV: browser_app__move_up(state); break;
         case BRUCE_INPUT_CODE_DOWN:
@@ -728,7 +1017,10 @@ static bool browser_app__handle_event(browser_app_state_t *state, const bruce_in
                                                           : state->doc->article_item_index
             );
             break;
-        case 'n': browser_app__jump_to_item(state, state->doc->nav_item_index); break;
+        case 'n':
+            if (state->doc->menu_link >= 0) browser_app__open_menu(state);
+            else browser_app__jump_to_item(state, state->doc->nav_item_index);
+            break;
         case 'f': browser_app__jump_to_item(state, state->doc->footer_item_index); break;
         case BRUCE_INPUT_CODE_HOME: browser_app__navigate(state, BROWSER_HOME_URL, true); break;
         default: break;
