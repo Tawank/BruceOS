@@ -1,10 +1,11 @@
-#include "rf_remote_app.h"
+#include "remote_app.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "core_sdk/dialog.h"
 #include "core_sdk/icon.h"
+#include "core_sdk/ir.h"
 #include "core_sdk/memory.h"
 #include "core_sdk/notification.h"
 #include "core_sdk/result.h"
@@ -12,18 +13,22 @@
 #include "core_sdk/runtime.h"
 #include "core_sdk/stdio.h"
 #include "core_sdk/storage.h"
-#include "rf_remote_file.h"
+#include "remote_file.h"
 
-#define RF_REMOTE_APP__TITLE "RF Remote"
-#define RF_REMOTE_APP__DIR "/BruceRF"
-#define RF_REMOTE_APP__ICON "radio-handheld" /* A button's, until one is picked. */
-#define RF_REMOTE_APP__KEY_REPEAT 10         /* RCSwitch sends a code this many times. */
-#define RF_REMOTE_APP__RAW_REPEAT 3          /* As the scanner replays a capture. */
-#define RF_REMOTE_APP__KEY_PULSES 130        /* 64 bits and the sync. */
+#define REMOTE_APP__TITLE "Remote"
+#define REMOTE_APP__RF_DIR "/BruceRF" /* Where the scanner saves, and new remotes go. */
+#define REMOTE_APP__IR_DIR "/BruceIR" /* Where the IR app saves. */
+#define REMOTE_APP__EXTENSIONS ".sub,.ir"
+/* A button's, until one is picked. */
+#define REMOTE_APP__RF_ICON "radio-handheld"
+#define REMOTE_APP__IR_ICON "remote-tv"
+#define REMOTE_APP__KEY_REPEAT 10         /* RCSwitch sends a code this many times. */
+#define REMOTE_APP__RAW_REPEAT 3          /* As the scanner replays a capture. */
+#define REMOTE_APP__KEY_PULSES 130        /* 64 bits and the sync. */
 
 /* ---- Sending ---- */
 
-static bool rf_remote_app__tunes(const bruce_rf_module_t *info, uint32_t khz) {
+static bool remote_app__tunes(const bruce_rf_module_t *info, uint32_t khz) {
     for (uint8_t i = 0; i < info->band_count; ++i) {
         if (khz >= info->bands[i].min_khz && khz <= info->bands[i].max_khz) return true;
     }
@@ -32,11 +37,11 @@ static bool rf_remote_app__tunes(const bruce_rf_module_t *info, uint32_t khz) {
 
 /* The first module that tunes `khz` and no other app uses, else the first
  * that tunes it (opening it then says it's busy). */
-static const char *rf_remote_app__module(uint32_t khz, size_t *out_index) {
+static const char *remote_app__module(uint32_t khz, size_t *out_index) {
     size_t count = rf__count(), busy = count;
     for (size_t i = 0; i < count; ++i) {
         bruce_rf_module_t info;
-        if (rf__info(i, &info) != BRUCE_OK || !rf_remote_app__tunes(&info, khz)) continue;
+        if (rf__info(i, &info) != BRUCE_OK || !remote_app__tunes(&info, khz)) continue;
         if (!info.in_use) {
             *out_index = i;
             return NULL;
@@ -48,15 +53,15 @@ static const char *rf_remote_app__module(uint32_t khz, size_t *out_index) {
     return NULL;
 }
 
-static bool rf_remote_app__is_ook(const char *preset) {
+static bool remote_app__is_ook(const char *preset) {
     return strstr(preset, "FSK") == NULL && strstr(preset, "MSK") == NULL;
 }
 
 /* Raw pulses in pieces rf__transmit() takes; a file's may be longer. */
-static bruce_result_t rf_remote_app__send_raw(size_t module, const rf_remote_signal_t *signal) {
+static bruce_result_t remote_app__send_raw(size_t module, const remote_button_t *signal) {
     int32_t *piece = memory__malloc(BRUCE_RF_BURST_PULSES_MAX * sizeof(*piece));
     if (piece == NULL) return BRUCE_ERR_NO_MEMORY;
-    uint8_t repeat = signal->count <= BRUCE_RF_BURST_PULSES_MAX ? RF_REMOTE_APP__RAW_REPEAT : 1;
+    uint8_t repeat = signal->count <= BRUCE_RF_BURST_PULSES_MAX ? REMOTE_APP__RAW_REPEAT : 1;
     bruce_result_t result = BRUCE_OK;
     for (size_t i = 0; i < signal->count && result == BRUCE_OK;) {
         size_t count = 0;
@@ -77,32 +82,32 @@ static bruce_result_t rf_remote_app__send_raw(size_t module, const rf_remote_sig
     return result;
 }
 
-static bruce_result_t rf_remote_app__transmit(size_t module, const rf_remote_signal_t *signal, size_t key_count,
+static bruce_result_t remote_app__transmit(size_t module, const remote_button_t *signal, size_t key_count,
                                               const int32_t *key_pulses) {
-    if (key_count > 0) return rf__transmit(module, signal->frequency_khz, key_pulses, key_count, RF_REMOTE_APP__KEY_REPEAT);
-    return rf_remote_app__send_raw(module, signal);
+    if (key_count > 0) return rf__transmit(module, signal->frequency_khz, key_pulses, key_count, REMOTE_APP__KEY_REPEAT);
+    return remote_app__send_raw(module, signal);
 }
 
 /* NULL once sent, else why not, in `reason` when it's not a fixed text. */
-static const char *rf_remote_app__send(const rf_remote_signal_t *signal, char *reason, size_t reason_size) {
-    if (!rf_remote_app__is_ook(signal->preset)) return "Bruce sends AM (OOK) signals only";
-    int32_t key_pulses[RF_REMOTE_APP__KEY_PULSES];
+static const char *remote_app__send_rf(const remote_button_t *signal, char *reason, size_t reason_size) {
+    if (!remote_app__is_ook(signal->preset)) return "Bruce sends AM (OOK) signals only";
+    int32_t key_pulses[REMOTE_APP__KEY_PULSES];
     size_t key_count = 0;
     if (signal->has_key) {
         bruce_rf_code_t code = {.bits = signal->bits, .pulse_us = signal->te, .code = signal->key};
         snprintf(code.protocol, sizeof(code.protocol), "%s", signal->protocol);
-        key_count = rf__encode(&code, key_pulses, RF_REMOTE_APP__KEY_PULSES);
+        key_count = rf__encode(&code, key_pulses, REMOTE_APP__KEY_PULSES);
     }
     if (key_count == 0 && signal->count == 0) {
         snprintf(reason, reason_size, "Bruce can't send %s signals yet", signal->protocol);
         return reason;
     }
     size_t module = 0;
-    const char *missing = rf_remote_app__module(signal->frequency_khz, &module);
+    const char *missing = remote_app__module(signal->frequency_khz, &module);
     if (missing != NULL) return missing;
     bruce_result_t result = rf__open(module);
     if (result == BRUCE_OK) {
-        result = rf_remote_app__transmit(module, signal, key_count, key_pulses);
+        result = remote_app__transmit(module, signal, key_count, key_pulses);
         (void)rf__close(module);
     }
     if (result == BRUCE_OK) return NULL;
@@ -113,46 +118,69 @@ static const char *rf_remote_app__send(const rf_remote_signal_t *signal, char *r
     return reason;
 }
 
+/* Its record as an .ir file holds it, sent once as the IR app sends a file. */
+static const char *remote_app__send_ir(const remote_button_t *signal, char *reason, size_t reason_size) {
+    if (ir__tx_pin() < 0) return "No IR transmitter on this device";
+    bruce_result_t result = ir__transmit_record(signal->extra, 0);
+    if (result == BRUCE_OK) return NULL;
+    if (result == BRUCE_ERR_UNSUPPORTED) {
+        snprintf(reason, reason_size, "Bruce can't send %s signals yet", signal->protocol[0] != '\0' ? signal->protocol : "these");
+        return reason;
+    }
+    if (result == BRUCE_ERR_NOT_FOUND || result == BRUCE_ERR_INVALID_ARGUMENT) return "This signal can't be sent as it is";
+    snprintf(reason, reason_size, "Sending failed: %s", result__to_string(result));
+    return reason;
+}
+
+static const char *remote_app__send(remote_kind_t kind, const remote_button_t *signal, char *reason, size_t reason_size) {
+    return kind == REMOTE_KIND_IR ? remote_app__send_ir(signal, reason, reason_size)
+                                  : remote_app__send_rf(signal, reason, reason_size);
+}
+
+static const char *remote_app__default_icon(remote_kind_t kind) {
+    return kind == REMOTE_KIND_IR ? REMOTE_APP__IR_ICON : REMOTE_APP__RF_ICON;
+}
+
 /* ---- The screen ---- */
 
 typedef struct {
-    rf_remote_t remote;
+    remote_t remote;
     char path[BRUCE_STORAGE_PATH_MAX];
-    char name[RF_REMOTE_NAME_MAX];
+    char name[REMOTE_NAME_MAX];
     bool unlocked;
     size_t selected;
-} rf_remote_app__gui_t;
+} remote_app__gui_t;
 
-static void rf_remote_app__error(const char *text) { (void)dialog__message(BRUCE_DIALOG_ERROR, RF_REMOTE_APP__TITLE, text); }
+static void remote_app__error(const char *text) { (void)dialog__message(BRUCE_DIALOG_ERROR, REMOTE_APP__TITLE, text); }
 
-static void rf_remote_app__send_shown(const rf_remote_signal_t *signal) {
+static void remote_app__send_shown(remote_kind_t kind, const remote_button_t *signal) {
     char reason[96];
-    const char *error = rf_remote_app__send(signal, reason, sizeof(reason));
+    const char *error = remote_app__send(kind, signal, reason, sizeof(reason));
     if (error != NULL) {
-        rf_remote_app__error(error);
+        remote_app__error(error);
         return;
     }
-    (void)notification__post(
-        &(bruce_notification_t){.icon = "radio-handheld", .title = "Sent", .text = signal->name, .duration_ms = 1000}
-    );
+    (void)notification__post(&(bruce_notification_t){
+        .icon = remote_app__default_icon(kind), .title = "Sent", .text = signal->name, .duration_ms = 1000
+    });
 }
 
-static const char *rf_remote_app__icon(const rf_remote_signal_t *signal) {
-    return signal->icon[0] != '\0' ? signal->icon : RF_REMOTE_APP__ICON;
+static const char *remote_app__icon(remote_kind_t kind, const remote_button_t *signal) {
+    return signal->icon[0] != '\0' ? signal->icon : remote_app__default_icon(kind);
 }
 
-static bool rf_remote_app__save(rf_remote_app__gui_t *gui) {
-    bruce_result_t result = rf_remote__save(&gui->remote, gui->path);
+static bool remote_app__save(remote_app__gui_t *gui) {
+    bruce_result_t result = remote__save(&gui->remote, gui->path);
     if (result == BRUCE_OK) return true;
     char text[96];
     snprintf(text, sizeof(text), "Saving failed: %s", result__to_string(result));
-    rf_remote_app__error(text);
+    remote_app__error(text);
     return false;
 }
 
 /* Asks for a button's name; false when cancelled. */
-static bool rf_remote_app__ask_name(const char *title, char *name, size_t size) {
-    char typed[RF_REMOTE_NAME_MAX];
+static bool remote_app__ask_name(const char *title, char *name, size_t size) {
+    char typed[REMOTE_NAME_MAX];
     if (dialog__text_input(title, "Name", name, false, typed, sizeof(typed)) != BRUCE_OK || typed[0] == '\0') {
         return false;
     }
@@ -160,37 +188,37 @@ static bool rf_remote_app__ask_name(const char *title, char *name, size_t size) 
     return true;
 }
 
-static void rf_remote_app__delete(rf_remote_app__gui_t *gui, size_t index) {
+static void remote_app__delete(remote_app__gui_t *gui, size_t index) {
     const bruce_dialog_choice_t choices[] = {
         {.label = "Delete", .icon_name = "delete"},
         {.label = "Cancel"},
     };
-    char message[RF_REMOTE_NAME_MAX + 16];
+    char message[REMOTE_NAME_MAX + 16];
     snprintf(message, sizeof(message), "Delete %s?", gui->remote.signals[index].name);
     size_t selected = 1;
-    if (dialog__choice_ex(RF_REMOTE_APP__TITLE, message, choices, 2, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
+    if (dialog__choice_ex(REMOTE_APP__TITLE, message, choices, 2, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
         selected != 0) {
         return;
     }
-    rf_remote__remove(&gui->remote, index);
+    remote__remove(&gui->remote, index);
     if (gui->selected >= gui->remote.count && gui->selected > 0) gui->selected--;
 }
 
 /* Reorders the buttons, starting with `index` picked up; it stays selected. */
-static void rf_remote_app__reorder(rf_remote_app__gui_t *gui, size_t index) {
-    rf_remote_t *remote = &gui->remote;
+static void remote_app__reorder(remote_app__gui_t *gui, size_t index) {
+    remote_t *remote = &gui->remote;
     bruce_dialog_choice_t *choices = memory__calloc(remote->count, sizeof(*choices));
     size_t *order = memory__calloc(remote->count, sizeof(*order));
     if (choices != NULL && order != NULL) {
         for (size_t i = 0; i < remote->count; ++i) {
             choices[i] = (bruce_dialog_choice_t){
-                .label = remote->signals[i].name, .icon_name = rf_remote_app__icon(&remote->signals[i])
+                .label = remote->signals[i].name, .icon_name = remote_app__icon(remote->kind, &remote->signals[i])
             };
             order[i] = i;
         }
         if (dialog__reorder("Reorder - Save is at the top", choices, remote->count, order, index, BRUCE_DIALOG_WINDOW) ==
                 BRUCE_OK &&
-            rf_remote__reorder(remote, order) == BRUCE_OK) {
+            remote__reorder(remote, order) == BRUCE_OK) {
             for (size_t i = 0; i < remote->count; ++i) {
                 if (order[i] == index) gui->selected = i;
             }
@@ -201,13 +229,13 @@ static void rf_remote_app__reorder(rf_remote_app__gui_t *gui, size_t index) {
 }
 
 /* A button's menu: unlocked, or a long press. */
-static void rf_remote_app__edit(rf_remote_app__gui_t *gui, size_t index) {
+static void remote_app__edit(remote_app__gui_t *gui, size_t index) {
     enum { SEND, RENAME, ICON, REORDER, DELETE, BACK, ENTRIES };
-    rf_remote_signal_t *signal = &gui->remote.signals[index];
+    remote_button_t *signal = &gui->remote.signals[index];
     const bruce_dialog_choice_t all[ENTRIES] = {
         [SEND] = {.label = "Send", .icon_name = "send"},
         [RENAME] = {.label = "Rename", .icon_name = "pencil"},
-        [ICON] = {.label = "Change icon", .icon_name = rf_remote_app__icon(signal)},
+        [ICON] = {.label = "Change icon", .icon_name = remote_app__icon(gui->remote.kind, signal)},
         [REORDER] = {.label = "Reorder", .icon_name = "arrow-up-down"},
         [DELETE] = {.label = "Delete", .icon_name = "delete"},
         [BACK] = {.label = "Back"},
@@ -227,38 +255,43 @@ static void rf_remote_app__edit(rf_remote_app__gui_t *gui, size_t index) {
     size_t selected = 0;
     if (dialog__choice_ex(signal->name, NULL, choices, count, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK) return;
     switch (ids[selected]) {
-    case SEND: rf_remote_app__send_shown(signal); break;
+    case SEND: remote_app__send_shown(gui->remote.kind, signal); break;
     case RENAME:
-        if (rf_remote_app__ask_name("Rename", signal->name, sizeof(signal->name))) gui->remote.changed = true;
+        if (remote_app__ask_name("Rename", signal->name, sizeof(signal->name))) gui->remote.changed = true;
         break;
     case ICON: {
-        char icon[RF_REMOTE_ICON_MAX];
+        char icon[REMOTE_ICON_MAX];
         if (icon__pick("Icon", signal->icon, true, icon, sizeof(icon)) == BRUCE_OK) {
             snprintf(signal->icon, sizeof(signal->icon), "%s", icon);
             gui->remote.changed = true;
         }
         break;
     }
-    case REORDER: rf_remote_app__reorder(gui, index); break;
-    case DELETE: rf_remote_app__delete(gui, index); break;
+    case REORDER: remote_app__reorder(gui, index); break;
+    case DELETE: remote_app__delete(gui, index); break;
     default: break;
     }
 }
 
-static void rf_remote_app__add_from_file(rf_remote_app__gui_t *gui) {
+/* Only files of the remote's own kind: its buttons are all sent one way. */
+static void remote_app__add_from_file(remote_app__gui_t *gui) {
     char path[BRUCE_STORAGE_PATH_MAX];
-    if (dialog__pick_file(RF_REMOTE_APP__DIR, ".sub", path, sizeof(path), RF_REMOTE_APP__TITLE) != BRUCE_OK) return;
+    bool ir = gui->remote.kind == REMOTE_KIND_IR;
+    if (dialog__pick_file(ir ? REMOTE_APP__IR_DIR : REMOTE_APP__RF_DIR, ir ? ".ir" : ".sub", path, sizeof(path),
+                          REMOTE_APP__TITLE) != BRUCE_OK) {
+        return;
+    }
     size_t before = gui->remote.count;
-    bruce_result_t result = rf_remote__add_file(&gui->remote, path);
+    bruce_result_t result = remote__add_file(&gui->remote, path);
     if (gui->remote.count > before) gui->selected = before;
-    if (result == BRUCE_ERR_INVALID_ARGUMENT) rf_remote_app__error("No signal in that file");
-    else if (result != BRUCE_OK) rf_remote_app__error("Could not read that file");
+    if (result == BRUCE_ERR_INVALID_ARGUMENT) remote_app__error("No signal in that file");
+    else if (result != BRUCE_OK) remote_app__error("Could not read that file");
 }
 
 /* The last button's menu. True to leave. */
-static bool rf_remote_app__options(rf_remote_app__gui_t *gui) {
+static bool remote_app__options(remote_app__gui_t *gui) {
     enum { LOCK, VIEW, ADD, SAVE, EXIT, BACK };
-    rf_remote_t *remote = &gui->remote;
+    remote_t *remote = &gui->remote;
     const bruce_dialog_choice_t choices[] = {
         [LOCK] = {.label = gui->unlocked ? "Lock" : "Unlock to edit",
                   .icon_name = gui->unlocked ? "lock" : "lock-open-variant"},
@@ -280,9 +313,9 @@ static bool rf_remote_app__options(rf_remote_app__gui_t *gui) {
         remote->grid = !remote->grid;
         remote->changed = true;
         break;
-    case ADD: rf_remote_app__add_from_file(gui); break;
+    case ADD: remote_app__add_from_file(gui); break;
     case SAVE:
-        if (rf_remote_app__save(gui)) (void)dialog__message(BRUCE_DIALOG_SUCCESS, RF_REMOTE_APP__TITLE, "Saved");
+        if (remote_app__save(gui)) (void)dialog__message(BRUCE_DIALOG_SUCCESS, REMOTE_APP__TITLE, "Saved");
         break;
     case EXIT: return true;
     default: break;
@@ -291,36 +324,36 @@ static bool rf_remote_app__options(rf_remote_app__gui_t *gui) {
 }
 
 /* Asks to save what changed. True to leave. */
-static bool rf_remote_app__may_leave(rf_remote_app__gui_t *gui) {
+static bool remote_app__may_leave(remote_app__gui_t *gui) {
     if (!gui->remote.changed) return true;
     const bruce_dialog_choice_t choices[] = {
         {.label = "Save", .icon_name = "content-save"},
         {.label = "Don't save", .icon_name = "delete"},
         {.label = "Cancel"},
     };
-    char message[RF_REMOTE_NAME_MAX + 24];
+    char message[REMOTE_NAME_MAX + 24];
     snprintf(message, sizeof(message), "Save changes to %s?", gui->name);
     size_t selected = 0;
-    if (dialog__choice_ex(RF_REMOTE_APP__TITLE, message, choices, 3, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK) {
+    if (dialog__choice_ex(REMOTE_APP__TITLE, message, choices, 3, &selected, BRUCE_DIALOG_WINDOW) != BRUCE_OK) {
         return false;
     }
-    return selected == 1 || (selected == 0 && rf_remote_app__save(gui));
+    return selected == 1 || (selected == 0 && remote_app__save(gui));
 }
 
 /* The buttons, then Options. Locked a press sends; unlocked it edits. */
-static bruce_result_t rf_remote_app__loop(rf_remote_app__gui_t *gui) {
+static bruce_result_t remote_app__loop(remote_app__gui_t *gui) {
     for (;;) {
-        rf_remote_t *remote = &gui->remote;
+        remote_t *remote = &gui->remote;
         size_t count = remote->count;
         bruce_dialog_choice_t *choices = memory__calloc(count + 1, sizeof(*choices));
         if (choices == NULL) return BRUCE_ERR_NO_MEMORY;
         for (size_t i = 0; i < count; ++i) {
             choices[i] = (bruce_dialog_choice_t){
-                .label = remote->signals[i].name, .icon_name = rf_remote_app__icon(&remote->signals[i])
+                .label = remote->signals[i].name, .icon_name = remote_app__icon(remote->kind, &remote->signals[i])
             };
         }
         choices[count] = (bruce_dialog_choice_t){.label = "Options", .icon_name = "cog"};
-        char title[RF_REMOTE_NAME_MAX + 12];
+        char title[REMOTE_NAME_MAX + 12];
         snprintf(title, sizeof(title), gui->unlocked ? "%s (editing)" : "%s", gui->name);
         bool long_press = false;
         bruce_dialog_options_t options = {
@@ -333,56 +366,56 @@ static bruce_result_t rf_remote_app__loop(rf_remote_app__gui_t *gui) {
         bruce_result_t result = dialog__choice_ex(title, NULL, choices, count + 1, &gui->selected, &options);
         memory__free(choices);
         if (result == BRUCE_ERR_CANCELLED) {
-            if (rf_remote_app__may_leave(gui)) return BRUCE_OK;
+            if (remote_app__may_leave(gui)) return BRUCE_OK;
             continue;
         }
         if (result != BRUCE_OK) return result;
         if (gui->selected == count) {
-            if (rf_remote_app__options(gui) && rf_remote_app__may_leave(gui)) return BRUCE_OK;
+            if (remote_app__options(gui) && remote_app__may_leave(gui)) return BRUCE_OK;
         } else if (gui->unlocked || long_press) {
-            rf_remote_app__edit(gui, gui->selected);
+            remote_app__edit(gui, gui->selected);
         } else {
-            rf_remote_app__send_shown(&remote->signals[gui->selected]);
+            remote_app__send_shown(remote->kind, &remote->signals[gui->selected]);
         }
     }
 }
 
-static const char *rf_remote_app__load_error(bruce_result_t result) {
+static const char *remote_app__load_error(bruce_result_t result) {
     if (result == BRUCE_ERR_INVALID_ARGUMENT) return "No signal in this file";
     if (result == BRUCE_ERR_NOT_FOUND) return "File not found";
     if (result == BRUCE_ERR_RESOURCE_LIMIT) return "The file is too big";
     return "Could not read the file";
 }
 
-static bruce_result_t rf_remote_app__gui(const char *path, size_t selected) {
-    rf_remote_app__gui_t *gui = memory__calloc(1, sizeof(*gui));
+static bruce_result_t remote_app__gui(const char *path, size_t selected) {
+    remote_app__gui_t *gui = memory__calloc(1, sizeof(*gui));
     if (gui == NULL) return BRUCE_ERR_NO_MEMORY;
     snprintf(gui->path, sizeof(gui->path), "%s", path);
-    rf_remote__title(path, gui->name, sizeof(gui->name));
+    remote__title(path, gui->name, sizeof(gui->name));
     gui->selected = selected;
-    bruce_result_t result = rf_remote__load(&gui->remote, gui->path);
-    if (result == BRUCE_OK) result = rf_remote_app__loop(gui);
-    else rf_remote_app__error(rf_remote_app__load_error(result));
-    rf_remote__free(&gui->remote);
+    bruce_result_t result = remote__load(&gui->remote, gui->path);
+    if (result == BRUCE_OK) result = remote_app__loop(gui);
+    else remote_app__error(remote_app__load_error(result));
+    remote__free(&gui->remote);
     memory__free(gui);
     return result;
 }
 
-static bruce_result_t rf_remote_app__pick_and_open(void) {
+static bruce_result_t remote_app__pick_and_open(void) {
     char path[BRUCE_STORAGE_PATH_MAX];
-    (void)storage__mkdir(RF_REMOTE_APP__DIR);
-    bruce_result_t result = dialog__pick_file(RF_REMOTE_APP__DIR, ".sub", path, sizeof(path), RF_REMOTE_APP__TITLE);
+    /* From the top: Sub-GHz remotes are in /BruceRF, infrared ones in /BruceIR. */
+    bruce_result_t result = dialog__pick_file("/", REMOTE_APP__EXTENSIONS, path, sizeof(path), REMOTE_APP__TITLE);
     if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
-    return rf_remote_app__gui(path, 0);
+    return remote_app__gui(path, 0);
 }
 
 /* ---- A signal the scanner just saved ---- */
 
 /* A remote's file for the name typed: no '/' in it. */
-static bool rf_remote_app__new_path(char *path, size_t size) {
-    char name[RF_REMOTE_NAME_MAX] = "";
+static bool remote_app__new_path(char *path, size_t size) {
+    char name[REMOTE_NAME_MAX] = "";
     for (;;) {
-        char typed[RF_REMOTE_NAME_MAX];
+        char typed[REMOTE_NAME_MAX];
         if (dialog__text_input("New remote", "Remote name", name, false, typed, sizeof(typed)) != BRUCE_OK ||
             typed[0] == '\0') {
             return false;
@@ -391,43 +424,43 @@ static bool rf_remote_app__new_path(char *path, size_t size) {
         for (char *at = name; *at != '\0'; ++at) {
             if (*at == '/' || *at == '\\') *at = '_';
         }
-        snprintf(path, size, "%s/%s.sub", RF_REMOTE_APP__DIR, name);
+        snprintf(path, size, "%s/%s.sub", REMOTE_APP__RF_DIR, name);
         bool exists = false;
         if (storage__exists(path, &exists) == BRUCE_OK && !exists) return true;
-        rf_remote_app__error("A remote with that name already exists");
+        remote_app__error("A remote with that name already exists");
     }
 }
 
 /* Moves the signals in `signal_path` into `remote_path`, a new remote when
  * it doesn't exist, each button named after what it sends; `out_index`
  * gets where the first went. */
-static bruce_result_t rf_remote_app__move_in(const char *signal_path, const char *remote_path, size_t *out_index) {
-    rf_remote_t *remote = memory__calloc(1, sizeof(*remote));
+static bruce_result_t remote_app__move_in(const char *signal_path, const char *remote_path, size_t *out_index) {
+    remote_t *remote = memory__calloc(1, sizeof(*remote));
     if (remote == NULL) return BRUCE_ERR_NO_MEMORY;
     bool exists = false;
     bruce_result_t result = storage__exists(remote_path, &exists);
-    if (result == BRUCE_OK && exists) result = rf_remote__load(remote, remote_path);
+    if (result == BRUCE_OK && exists) result = remote__load(remote, remote_path);
     size_t before = remote->count;
-    if (result == BRUCE_OK) result = rf_remote__add_file(remote, signal_path);
+    if (result == BRUCE_OK) result = remote__add_file(remote, signal_path);
     if (result == BRUCE_OK) {
         /* The scanner's files carry no names: not the file's, as one alone would get. */
-        for (size_t i = before; i < remote->count; ++i) rf_remote__name_by_code(&remote->signals[i], i + 1);
-        result = rf_remote__save(remote, remote_path);
+        for (size_t i = before; i < remote->count; ++i) remote__name_by_code(&remote->signals[i], i + 1);
+        result = remote__save(remote, remote_path);
     }
     if (result == BRUCE_OK) (void)storage__remove(signal_path);
     *out_index = before;
-    rf_remote__free(remote);
+    remote__free(remote);
     memory__free(remote);
     return result;
 }
 
-/* "rf_remote import <file>", from the scanner's Save: its signals go to a
+/* "remote import <file>", from the scanner's Save: its signals go to a
  * new remote or one there is, or stay in their own file. Cancel deletes the
  * file and exits with BRUCE_ERR_CANCELLED, so the scanner keeps them. */
-static bruce_result_t rf_remote_app__import(const char *signal_path) {
+static bruce_result_t remote_app__import(const char *signal_path) {
     enum { ADD, NEW, QUICK, CANCEL };
-    char file_name[RF_REMOTE_NAME_MAX], quick[RF_REMOTE_NAME_MAX + 16];
-    rf_remote__title(signal_path, file_name, sizeof(file_name));
+    char file_name[REMOTE_NAME_MAX], quick[REMOTE_NAME_MAX + 16];
+    remote__title(signal_path, file_name, sizeof(file_name));
     snprintf(quick, sizeof(quick), "Quick save as %s", file_name);
     const bruce_dialog_choice_t choices[] = {
         [ADD] = {.label = "Add to remote", .icon_name = "plus"},
@@ -437,7 +470,7 @@ static bruce_result_t rf_remote_app__import(const char *signal_path) {
     };
     for (;;) {
         size_t selected = ADD;
-        bruce_result_t result = dialog__choice_ex(RF_REMOTE_APP__TITLE, NULL, choices, sizeof(choices) / sizeof(choices[0]),
+        bruce_result_t result = dialog__choice_ex(REMOTE_APP__TITLE, NULL, choices, sizeof(choices) / sizeof(choices[0]),
                                                   &selected, BRUCE_DIALOG_WINDOW);
         if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == CANCEL)) {
             (void)storage__remove(signal_path);
@@ -452,92 +485,98 @@ static bruce_result_t rf_remote_app__import(const char *signal_path) {
         }
         char remote_path[BRUCE_STORAGE_PATH_MAX];
         if (selected == ADD) {
-            if (dialog__pick_file(RF_REMOTE_APP__DIR, ".sub", remote_path, sizeof(remote_path), "Add to") != BRUCE_OK ||
+            if (dialog__pick_file(REMOTE_APP__RF_DIR, ".sub", remote_path, sizeof(remote_path), "Add to") != BRUCE_OK ||
                 strcmp(remote_path, signal_path) == 0) {
                 continue;
             }
-        } else if (!rf_remote_app__new_path(remote_path, sizeof(remote_path))) {
+        } else if (!remote_app__new_path(remote_path, sizeof(remote_path))) {
             continue;
         }
         size_t index = 0;
-        result = rf_remote_app__move_in(signal_path, remote_path, &index);
+        result = remote_app__move_in(signal_path, remote_path, &index);
         if (result != BRUCE_OK) {
             char text[96];
             snprintf(text, sizeof(text), "Could not add it: %s", result__to_string(result));
-            rf_remote_app__error(text);
+            remote_app__error(text);
             continue;
         }
-        return rf_remote_app__gui(remote_path, index);
+        return remote_app__gui(remote_path, index);
     }
 }
 
 /* ---- The terminal ---- */
 
-static void rf_remote_app__usage(void) {
-    stdio__printf("Usage: rf_remote [file.sub [send <button> | add <other.sub>]]\n"
-                  "A .sub file's signals as a remote's buttons.\n"
-                  "  rf_remote                  pick a file (on screen)\n"
-                  "  rf_remote <file>           its buttons: on screen to press, else listed\n"
-                  "  rf_remote <file> send <b>  send button <b>, by name or number\n"
-                  "  rf_remote <file> add <f>   add file <f>'s signals to it\n");
+static void remote_app__usage(void) {
+    stdio__printf("Usage: remote [file [send <button> | add <other>]]\n"
+                  "A .sub (Sub-GHz) or .ir (infrared) file's signals as a remote's buttons.\n"
+                  "  remote                  pick a file (on screen)\n"
+                  "  remote <file>           its buttons: on screen to press, else listed\n"
+                  "  remote <file> send <b>  send button <b>, by name or number\n"
+                  "  remote <file> add <f>   add file <f>'s signals to it, of the same kind\n");
 }
 
-static void rf_remote_app__list(const rf_remote_t *remote) {
+static void remote_app__list(const remote_t *remote) {
     for (size_t i = 0; i < remote->count; ++i) {
-        const rf_remote_signal_t *signal = &remote->signals[i];
+        const remote_button_t *signal = &remote->signals[i];
+        if (remote->kind == REMOTE_KIND_IR) {
+            stdio__printf("%2u. %-20s IR  %s\n", (unsigned)(i + 1), signal->name, signal->protocol);
+            continue;
+        }
         stdio__printf("%2u. %-20s %lu.%03lu MHz  %s\n", (unsigned)(i + 1), signal->name,
                       (unsigned long)(signal->frequency_khz / 1000u), (unsigned long)(signal->frequency_khz % 1000u),
                       signal->protocol);
     }
 }
 
-/* On screen (a launcher's "rf_remote <file> send <button>") a send is told
+/* On screen (a launcher's "remote <file> send <button>") a send is told
  * as a notification. */
-static bruce_result_t rf_remote_app__command(const char *path, const char *command, const char *argument, bool gui) {
-    rf_remote_t *remote = memory__calloc(1, sizeof(*remote));
+static bruce_result_t remote_app__command(const char *path, const char *command, const char *argument, bool gui) {
+    remote_t *remote = memory__calloc(1, sizeof(*remote));
     if (remote == NULL) return BRUCE_ERR_NO_MEMORY;
-    bruce_result_t result = rf_remote__load(remote, path);
+    bruce_result_t result = remote__load(remote, path);
     if (result != BRUCE_OK) {
-        if (gui) rf_remote_app__error(rf_remote_app__load_error(result));
-        else stdio__printf("rf_remote: %s\n", rf_remote_app__load_error(result));
+        if (gui) remote_app__error(remote_app__load_error(result));
+        else stdio__printf("remote: %s\n", remote_app__load_error(result));
     } else if (command == NULL) {
-        rf_remote_app__list(remote);
+        remote_app__list(remote);
     } else if (strcmp(command, "send") == 0) {
-        const rf_remote_signal_t *signal = rf_remote__find(remote, argument);
+        const remote_button_t *signal = remote__find(remote, argument);
         char reason[96];
         if (signal != NULL && gui) {
-            rf_remote_app__send_shown(signal);
+            remote_app__send_shown(remote->kind, signal);
         } else {
-            const char *error = signal != NULL ? rf_remote_app__send(signal, reason, sizeof(reason)) : "No such button";
+            const char *error =
+                signal != NULL ? remote_app__send(remote->kind, signal, reason, sizeof(reason)) : "No such button";
             if (error != NULL) result = BRUCE_ERR_NOT_FOUND;
-            if (error != NULL && gui) rf_remote_app__error(error);
-            else if (error != NULL) stdio__printf("rf_remote: %s\n", error);
+            if (error != NULL && gui) remote_app__error(error);
+            else if (error != NULL) stdio__printf("remote: %s\n", error);
             else stdio__printf("Sent %s\n", signal->name);
         }
     } else {
-        result = rf_remote__add_file(remote, argument);
-        if (result == BRUCE_OK) result = rf_remote__save(remote, path);
+        result = remote__add_file(remote, argument);
+        if (result == BRUCE_OK) result = remote__save(remote, path);
         if (result == BRUCE_OK) stdio__printf("%u buttons\n", (unsigned)remote->count);
-        else stdio__printf("rf_remote: adding failed (%s)\n", result__to_string(result));
+        else if (result == BRUCE_ERR_UNSUPPORTED) stdio__printf("remote: can't add a .sub file's signals to an .ir remote, or the other way\n");
+        else stdio__printf("remote: adding failed (%s)\n", result__to_string(result));
     }
-    rf_remote__free(remote);
+    remote__free(remote);
     memory__free(remote);
     return result;
 }
 
-int rf_remote_app_main(int argc, char **argv) {
+int remote_app_main(int argc, char **argv) {
     const char *first = argc > 1 ? argv[1] : NULL;
     if (first != NULL && (strcmp(first, "--help") == 0 || strcmp(first, "-h") == 0)) {
-        rf_remote_app__usage();
+        remote_app__usage();
         return BRUCE_OK;
     }
     bool gui = runtime__is_gui_requested();
-    if (first != NULL && strcmp(first, "import") == 0 && argc == 3 && gui) return rf_remote_app__import(argv[2]);
+    if (first != NULL && strcmp(first, "import") == 0 && argc == 3 && gui) return remote_app__import(argv[2]);
     bool command = argc == 4 && (strcmp(argv[2], "send") == 0 || strcmp(argv[2], "add") == 0);
     if ((argc > 2 && !command) || (first == NULL && !gui)) {
-        rf_remote_app__usage();
+        remote_app__usage();
         return BRUCE_ERR_INVALID_ARGUMENT;
     }
-    if (command || !gui) return rf_remote_app__command(first, command ? argv[2] : NULL, command ? argv[3] : NULL, gui);
-    return first == NULL ? rf_remote_app__pick_and_open() : rf_remote_app__gui(first, 0);
+    if (command || !gui) return remote_app__command(first, command ? argv[2] : NULL, command ? argv[3] : NULL, gui);
+    return first == NULL ? remote_app__pick_and_open() : remote_app__gui(first, 0);
 }

@@ -49,7 +49,7 @@
 #include "modules/serialmon/serialmon_app.h"
 #include "modules/nrf24/nrf24_app.h"
 #include "modules/rf/rf_app.h"
-#include "modules/rf_remote/rf_remote_app.h"
+#include "modules/remote/remote_app.h"
 #include "modules/input_bridge/input_bridge_app.h"
 #include "modules/player/player_app.h"
 #include "modules/recorder/recorder_app.h"
@@ -160,7 +160,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"ir",                   "Control infrared devices",                                  "Radio",   ir_app_main,                  0,     false},
     {"nrf24",                "Control NRF24 radios",                                      "Radio",   nrf24_app_main,               0,     false},
     {"rf",                   "Scan with sub-GHz radio modules",                           "Radio",   rf_app_main,                  0,     false},
-    {"rf_remote",            "Send a .sub file's signals as a remote's buttons",          "Radio",   rf_remote_app_main,           0,     false},
+    {"remote",               "Send a .sub or .ir file's signals as a remote's buttons",   "Radio",   remote_app_main,              0,     false},
     {"serialmon",            "Serial monitor for a USB serial adapter in Host mode",      "Radio",   serialmon_app_main,           0,     false},
 
     /* Runtime - ELF, JS, and Wasm application loaders. */
@@ -215,7 +215,8 @@ static const bruce_loader_descriptor_t default_loaders[] = {
     {".txt",  "text"     },
     {".json", "text"     },
     {".conf", "text"     },
-    {".sub",  "rf_remote"},
+    {".sub",  "remote"   },
+    {".ir",   "remote"   },
 };
 // clang-format on
 

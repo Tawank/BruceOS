@@ -8921,7 +8921,7 @@ ahead of the current directory, e.g. "NES - /" or "Filemanager - /roms"
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `initial_path` | `const char *` | Directory the picker starts browsing from. |
-| `extension_filter` | `const char *` | Optional filter limiting which file extensions are shown. |
+| `extension_filter` | `const char *` | Optional ending a shown file must have, e.g. ".sub", or several separated by commas, e.g. ".sub,.ir". |
 | `out_path` | `char *` | Receives the picked file/directory path. |
 | `out_path_size` | `size_t` | Size of out_path in bytes. |
 | `title` | `const char *` | Optional short title shown ahead of the current directory in the GUI picker. |
@@ -8954,7 +8954,7 @@ dialog__pick_file().
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `initial_path` | `const char *` | Directory the picker starts browsing from. |
-| `extension_filter` | `const char *` | Optional filter limiting which file extensions are shown. |
+| `extension_filter` | `const char *` | Optional ending a shown file must have, e.g. ".sub", or several separated by commas, e.g. ".sub,.ir". |
 | `out_path` | `char *` | Receives the picked file/directory path. |
 | `out_path_size` | `size_t` | Size of out_path in bytes. |
 | `title` | `const char *` | Optional short title shown ahead of the current directory in the GUI picker. |

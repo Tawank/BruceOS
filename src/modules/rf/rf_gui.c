@@ -41,7 +41,7 @@ static void rf_gui__message(bruce_dialog_kind_t type, const char *text) {
     rf_gui__repaint();
 }
 
-/* rf_remote puts the saved signal into a remote, leaves it in its own
+/* remote puts the saved signal into a remote, leaves it in its own
  * file, or on Cancel deletes it: false then. Listening stops meanwhile, so
  * its buttons can send. */
 static bool rf_gui__to_remote(rf_gui_t *gui, const char *path) {
@@ -49,7 +49,7 @@ static bool rf_gui__to_remote(rf_gui_t *gui, const char *path) {
     char arg[80];
     snprintf(arg, sizeof(arg), "import \"%s\"", path);
     rf_model__pause(&gui->model);
-    int process = app_runner__run_with_environment("rf_remote", arg, BRUCE_LAUNCH_FOREGROUND, gui_env, 1);
+    int process = app_runner__run_with_environment("remote", arg, BRUCE_LAUNCH_FOREGROUND, gui_env, 1);
     bool kept = true;
     if (process > 0) {
         bruce_process_status_t status = {0};

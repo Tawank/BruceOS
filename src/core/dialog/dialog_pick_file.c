@@ -20,12 +20,21 @@
 #include "core_sdk/runtime.h"
 #include "core_sdk/storage.h"
 
+/* `extension_filter`: one ending, or several separated by commas (".sub,.ir"). */
 static bool dialog__matches_extension_filter(const char *name, const char *extension_filter) {
     if (extension_filter == NULL || extension_filter[0] == '\0') { return true; }
     size_t name_len = strlen(name);
-    size_t filter_len = strlen(extension_filter);
-    if (filter_len == 0 || name_len < filter_len) { return false; }
-    return strcasecmp(name + name_len - filter_len, extension_filter) == 0;
+    for (const char *at = extension_filter; *at != '\0';) {
+        const char *comma = strchr(at, ',');
+        size_t filter_len = comma != NULL ? (size_t)(comma - at) : strlen(at);
+        if (filter_len > 0 && name_len >= filter_len &&
+            strncasecmp(name + name_len - filter_len, at, filter_len) == 0) {
+            return true;
+        }
+        at += filter_len;
+        if (*at == ',') at++;
+    }
+    return false;
 }
 
 static int dialog__compare_file_picker_entries(const void *left, const void *right) {

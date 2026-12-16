@@ -253,10 +253,17 @@
     },
     {
       "description": "Sub-GHz signals",
-      "program": "rf_remote",
+      "program": "remote",
       "extensions": [".sub"],
       "mimetypes": ["application/x-flipper-subghz"],
       "icon": "radio-handheld"
+    },
+    {
+      "description": "Infrared signals",
+      "program": "remote",
+      "extensions": [".ir"],
+      "mimetypes": ["application/x-flipper-ir"],
+      "icon": "remote-tv"
     }
   ]
 }

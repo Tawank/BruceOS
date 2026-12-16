@@ -247,7 +247,7 @@ bruce_result_t dialog__reorder(
  * (NULL/"" shows just the directory). Ignored on non-GUI/terminal picks.
  *
  * @param initial_path Directory the picker starts browsing from.
- * @param extension_filter Optional filter limiting which file extensions are shown.
+ * @param extension_filter Optional ending a shown file must have, e.g. ".sub", or several separated by commas, e.g. ".sub,.ir".
  * @param out_path Receives the picked file/directory path.
  * @param out_path_size Size of out_path in bytes.
  * @param title Optional short title shown ahead of the current directory in the GUI picker.
@@ -266,7 +266,7 @@ bruce_result_t dialog__pick_file(
  * dialog__pick_file().
  *
  * @param initial_path Directory the picker starts browsing from.
- * @param extension_filter Optional filter limiting which file extensions are shown.
+ * @param extension_filter Optional ending a shown file must have, e.g. ".sub", or several separated by commas, e.g. ".sub,.ir".
  * @param out_path Receives the picked file/directory path.
  * @param out_path_size Size of out_path in bytes.
  * @param title Optional short title shown ahead of the current directory in the GUI picker.

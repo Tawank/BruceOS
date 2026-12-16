@@ -7,7 +7,9 @@
 #include <strings.h>
 
 #include "args.h"
+#include "core_sdk/app_runner.h"
 #include "core_sdk/dialog.h"
+#include "core_sdk/display.h"
 #include "core_sdk/input.h"
 #include "core_sdk/ir.h"
 #include "core_sdk/memory.h"
@@ -203,6 +205,18 @@ static bruce_result_t ir_app__capture_signal(bool raw, const char *button, char 
     return ir__receive(raw, 10000, capture, IR_APP_CAPTURE_SIZE);
 }
 
+/* The learned remote's buttons, to press: the remote app opens the file. */
+static void ir_app__open_remote(const char *path) {
+    static const bruce_environment_variable_t gui_env[] = {{.name = "GUI", .value = "1"}};
+    char arg[BRUCE_STORAGE_PATH_MAX + 4];
+    snprintf(arg, sizeof(arg), "\"%s\"", path);
+    int process = app_runner__run_with_environment("remote", arg, BRUCE_LAUNCH_FOREGROUND, gui_env, 1);
+    if (process <= 0) return;
+    (void)process__wait((bruce_process_id_t)process, UINT32_MAX);
+    (void)display__await_redraw();
+    (void)input__flush();
+}
+
 static bruce_result_t ir_app__custom_learn(void) {
     const bruce_dialog_choice_t modes[] = {
         {.label = "Decoded signal", .value = "decoded"},
@@ -271,11 +285,8 @@ static bruce_result_t ir_app__custom_learn(void) {
         if (result == BRUCE_OK) result = ir_app__prepare_learning_file(remote, path, sizeof(path), &file);
         if (result == BRUCE_OK) result = ir_app__write_capture(file, capture, button);
         if (file != BRUCE_FILE_ID_INVALID) (void)storage__close(file);
-        (void)dialog__message(
-            result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR,
-            "Learn remote",
-            result == BRUCE_OK ? path : "Could not save signal"
-        );
+        if (result == BRUCE_OK) ir_app__open_remote(path);
+        else (void)dialog__message(BRUCE_DIALOG_ERROR, "Learn remote", "Could not save signal");
         break;
     }
     memory__free(capture);
@@ -377,14 +388,8 @@ static bruce_result_t ir_app__quick_learn(void) {
     memory__free(capture);
     if (file != BRUCE_FILE_ID_INVALID) (void)storage__close(file);
 
-    char summary[BRUCE_STORAGE_PATH_MAX + 40];
-    if (saved > 0) snprintf(summary, sizeof(summary), "Saved %u signal(s) to %s", (unsigned int)saved, path);
-    else snprintf(summary, sizeof(summary), "No signals saved");
-    (void)dialog__message(
-        result == BRUCE_OK && saved > 0 ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_WARNING,
-        "Quick remote setup",
-        summary
-    );
+    if (saved > 0) ir_app__open_remote(path); /* Also what was saved before a failure. */
+    else (void)dialog__message(BRUCE_DIALOG_WARNING, "Quick remote setup", "No signals saved");
     return result != BRUCE_OK ? result : (saved > 0 ? BRUCE_OK : BRUCE_ERR_CANCELLED);
 }
 
