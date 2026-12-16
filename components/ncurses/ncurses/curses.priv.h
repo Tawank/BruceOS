@@ -1881,10 +1881,12 @@ extern NCURSES_EXPORT(int) _nc_to_char(wint_t);
 extern NCURSES_EXPORT(wint_t) _nc_to_widechar(int);
 #endif
 
-/* comp_captab.c */
+/* comp_captab.c: keep the generated records at four shorts. The three
+ * capability types fit in a short, and the runtime name_table_entry keeps
+ * its original layout. */
 typedef struct {
 	short	nte_name;	/* offset of name to hash on */
-	int	nte_type;	/* BOOLEAN, NUMBER or STRING */
+	short	nte_type;	/* BOOLEAN, NUMBER or STRING */
 	short	nte_index;	/* index of associated variable in its array */
 	short	nte_link;	/* index in table of next hash, or -1 */
 } name_table_data;
