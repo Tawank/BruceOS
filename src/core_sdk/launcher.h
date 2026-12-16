@@ -134,15 +134,16 @@ size_t launcher__tree_list(
 );
 
 /**
- * @brief Moves the entry at `index` one slot within its own menu.
+ * @brief Puts one menu's entries in a new order, saved in one write.
  *
  * @param path Menu's path from the root; see launcher__tree_list().
  * @param path_depth Number of labels in path.
- * @param index Entry to move.
- * @param direction -1 moves it up (earlier), +1 moves it down (later).
- * @return BRUCE_ERR_INVALID_ARGUMENT if `index` is already at that edge or out of range.
+ * @param order The menu's current entry indices in their new order, e.g. from
+ *              dialog__reorder(): every index 0..order_count-1 once.
+ * @param order_count Number of entries in order; must be the menu's entry count.
+ * @return BRUCE_ERR_INVALID_ARGUMENT if `order` isn't such a permutation.
  */
-bruce_result_t launcher__tree_move(const char *const *path, size_t path_depth, size_t index, int direction);
+bruce_result_t launcher__tree_reorder(const char *const *path, size_t path_depth, const size_t *order, size_t order_count);
 
 /**
  * @brief Deletes the entry at `index` - if it's a submenu, its whole subtree goes with it.

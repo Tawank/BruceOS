@@ -16,6 +16,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* -------------------------------------------------------------------------- */
 /* Test provider hooks (see core/dialog/dialog.h)                             */
@@ -112,6 +114,63 @@ bruce_result_t dialog__choice_ex(
     }
     if (polling && options->poll_cleanup != NULL) options->poll_cleanup(options->poll_context);
     return result;
+}
+
+/* dialog__reorder() on a terminal: pick a row, then move it up or down. */
+static bruce_result_t dialog__term_reorder(
+    const char *title, const bruce_dialog_choice_t *choices, size_t choice_count, size_t *order
+) {
+    size_t *working = (size_t *)malloc(choice_count * sizeof(*working));
+    bruce_dialog_choice_t *rows = (bruce_dialog_choice_t *)malloc((choice_count + 1) * sizeof(*rows));
+    if (working == NULL || rows == NULL) {
+        free(working);
+        free(rows);
+        return BRUCE_ERR_NO_MEMORY;
+    }
+    memcpy(working, order, choice_count * sizeof(*working));
+    static const bruce_dialog_choice_t s_moves[] = {
+        {.label = "Move up", .value = "up"},
+        {.label = "Move down", .value = "down"},
+    };
+    bruce_result_t result;
+    size_t picked = 1;
+    for (;;) {
+        rows[0] = (bruce_dialog_choice_t){.label = "Save", .value = "save"};
+        for (size_t i = 0; i < choice_count; ++i) rows[i + 1] = choices[working[i]];
+        result = dialog__term_choice(title, NULL, rows, choice_count + 1, &picked);
+        if (result != BRUCE_OK) break;
+        if (picked == 0) {
+            memcpy(order, working, choice_count * sizeof(*order));
+            break;
+        }
+        size_t move = 0;
+        result = dialog__term_choice(rows[picked].label, NULL, s_moves, 2, &move);
+        if (result == BRUCE_ERR_CANCELLED) continue;
+        if (result != BRUCE_OK) break;
+        size_t at = picked - 1;
+        size_t to = move == 0 ? (at > 0 ? at - 1 : at) : (at + 1 < choice_count ? at + 1 : at);
+        size_t moved = working[at];
+        working[at] = working[to];
+        working[to] = moved;
+        picked = to + 1;
+    }
+    free(working);
+    free(rows);
+    return result;
+}
+
+bruce_result_t dialog__reorder(
+    const char *title, const bruce_dialog_choice_t *choices, size_t choice_count, size_t *order, size_t picked_up,
+    const bruce_dialog_options_t *options
+) {
+    if (choices == NULL || choice_count == 0 || order == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < choice_count; ++i) {
+        if (order[i] >= choice_count) return BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    bool gui = dialog__current_process_wants_gui();
+    s_last_call_was_gui = gui;
+    if (gui) return dialog__gui_reorder(title, choices, choice_count, order, picked_up, options);
+    return dialog__term_reorder(title, choices, choice_count, order);
 }
 
 bruce_result_t dialog__pick_file(

@@ -84,7 +84,7 @@ static bruce_result_t bruce_launcher_menu_editor__add_submenu(const char *const 
 static bruce_result_t bruce_launcher_menu_editor__entry_actions_in(
     bruce_launcher_menu_editor__scratch_t *t, const bruce_launcher_menu_editor__path_t *path, size_t index,
     const bruce_launcher_tree_entry_t *entry, size_t entry_count, bool *out_start_move, bool *out_open,
-    size_t *out_next_selected
+    bool *out_start_reorder
 ) {
     const char *path_ptrs[BRUCE_LAUNCHER_TREE_MAX_DEPTH];
     bruce_launcher_menu_editor__path_ptrs(path, path_ptrs);
@@ -93,12 +93,9 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions_in(
     size_t n = 0;
     size_t open_index = n;
     if (entry->is_submenu) choices[n++] = (bruce_dialog_choice_t){.label = "Open", .value = "open"};
-    bool has_up = index > 0;
-    bool has_down = index + 1 < entry_count;
-    size_t up_index = n;
-    if (has_up) choices[n++] = (bruce_dialog_choice_t){.label = "Move up", .value = "up"};
-    size_t down_index = n;
-    if (has_down) choices[n++] = (bruce_dialog_choice_t){.label = "Move down", .value = "down"};
+    bool has_reorder = entry_count > 1;
+    size_t reorder_index = n;
+    if (has_reorder) choices[n++] = (bruce_dialog_choice_t){.label = "Reorder", .value = "reorder"};
     size_t rename_index = n;
     choices[n++] = (bruce_dialog_choice_t){.label = "Rename", .value = "rename"};
     size_t command_index = n;
@@ -120,13 +117,9 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions_in(
         *out_open = true;
         return BRUCE_OK;
     }
-    if (has_up && selected == up_index) {
-        *out_next_selected = index - 1;
-        return launcher__tree_move(path_ptrs, path->depth, index, -1);
-    }
-    if (has_down && selected == down_index) {
-        *out_next_selected = index + 1;
-        return launcher__tree_move(path_ptrs, path->depth, index, 1);
+    if (has_reorder && selected == reorder_index) {
+        *out_start_reorder = true;
+        return BRUCE_OK;
     }
 
     if (selected == rename_index) {
@@ -178,17 +171,63 @@ static bruce_result_t bruce_launcher_menu_editor__entry_actions_in(
 /* entry_actions_in() with its buffers on the heap. */
 static bruce_result_t bruce_launcher_menu_editor__entry_actions(
     const bruce_launcher_menu_editor__path_t *path, size_t index, const bruce_launcher_tree_entry_t *entry,
-    size_t entry_count, bool *out_start_move, bool *out_open, size_t *out_next_selected
+    size_t entry_count, bool *out_start_move, bool *out_open, bool *out_start_reorder
 ) {
     *out_start_move = false;
     *out_open = false;
-    *out_next_selected = index;
+    *out_start_reorder = false;
     bruce_launcher_menu_editor__scratch_t *t = memory__calloc(1, sizeof(*t));
     if (t == NULL) return BRUCE_ERR_NO_MEMORY;
     bruce_result_t result = bruce_launcher_menu_editor__entry_actions_in(
-        t, path, index, entry, entry_count, out_start_move, out_open, out_next_selected
+        t, path, index, entry, entry_count, out_start_move, out_open, out_start_reorder
     );
     memory__free(t);
+    return result;
+}
+
+/* Lets the user reorder the menu at `path`, starting with `index` picked up,
+ * and saves the new order. `*out_next_selected` gets where that entry ended up. */
+static bruce_result_t bruce_launcher_menu_editor__reorder(
+    const bruce_launcher_menu_editor__path_t *path, const bruce_launcher_tree_entry_t *entries, size_t count,
+    size_t index, size_t *out_next_selected
+) {
+    *out_next_selected = index;
+    bruce_dialog_choice_t *choices = memory__calloc(count, sizeof(*choices));
+    size_t *order = memory__calloc(count, sizeof(*order));
+    if (choices == NULL || order == NULL) {
+        memory__free(choices);
+        memory__free(order);
+        return BRUCE_ERR_NO_MEMORY;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        choices[i] = (bruce_dialog_choice_t){
+            .label = entries[i].label,
+            .value = entries[i].label,
+            .icon_name = entries[i].icon_name[0] != '\0' ? entries[i].icon_name : NULL,
+        };
+        order[i] = i;
+    }
+    /* The Save row may have scrolled off the top: say where it is. */
+    bruce_result_t result =
+        dialog__reorder("Reorder - Save is at the top", choices, count, order, index, BRUCE_DIALOG_WINDOW);
+    bool changed = false;
+    for (size_t i = 0; result == BRUCE_OK && i < count; ++i) {
+        if (order[i] != i) changed = true;
+        if (order[i] == index) *out_next_selected = i;
+    }
+    if (result == BRUCE_ERR_CANCELLED) result = BRUCE_OK;
+    if (result == BRUCE_OK && changed) {
+        const char *path_ptrs[BRUCE_LAUNCHER_TREE_MAX_DEPTH];
+        bruce_launcher_menu_editor__path_ptrs(path, path_ptrs);
+        result = launcher__tree_reorder(path_ptrs, path->depth, order, count);
+        if (result != BRUCE_OK) {
+            (void)dialog__message(BRUCE_DIALOG_ERROR, "Reorder", "Couldn't save the new order");
+            *out_next_selected = index;
+            result = BRUCE_OK;
+        }
+    }
+    memory__free(choices);
+    memory__free(order);
     return result;
 }
 
@@ -209,7 +248,7 @@ bruce_result_t bruce_launcher_menu_editor__run(void) {
         return BRUCE_ERR_NO_MEMORY;
     }
 
-    /* Row remembered per tree depth, so acting on an entry (move up/down,
+    /* Row remembered per tree depth, so acting on an entry (reorder,
      * rename, ...) or backing out of a submenu redraws that same list with
      * the same row highlighted instead of always snapping back to the top. */
     size_t selected_at_depth[BRUCE_LAUNCHER_TREE_MAX_DEPTH + 1] = {0};
@@ -356,10 +395,14 @@ bruce_result_t bruce_launcher_menu_editor__run(void) {
 
         bool start_move = false;
         bool open_submenu = false;
+        bool start_reorder = false;
         size_t next_selected = index;
         bruce_result_t action_result = bruce_launcher_menu_editor__entry_actions(
-            path, index, entry, count, &start_move, &open_submenu, &next_selected
+            path, index, entry, count, &start_move, &open_submenu, &start_reorder
         );
+        if (action_result == BRUCE_OK && start_reorder) {
+            action_result = bruce_launcher_menu_editor__reorder(path, entries, count, index, &next_selected);
+        }
         if (action_result == BRUCE_OK && open_submenu) {
             if (path->depth < BRUCE_LAUNCHER_TREE_MAX_DEPTH) {
                 snprintf(path->labels[path->depth], BRUCE_LAUNCHER_ENTRY_LABEL_MAX, "%s", entry->label);

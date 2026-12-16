@@ -15,3 +15,10 @@ bruce_result_t dialog__gui_choice(
     const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
     size_t *out_selected, const bruce_dialog_options_t *options
 );
+
+/* dialog__reorder()'s GUI: the same list, under a "Save" row. `order` and
+ * `picked_up` are as dialog__reorder() documents, already validated. */
+bruce_result_t dialog__gui_reorder(
+    const char *title, const bruce_dialog_choice_t *choices, size_t choice_count, size_t *order, size_t picked_up,
+    const bruce_dialog_options_t *options
+);

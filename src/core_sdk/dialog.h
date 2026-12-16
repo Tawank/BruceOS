@@ -215,6 +215,31 @@ bruce_result_t dialog__choice_ex(
 );
 
 /**
+ * @brief Lets the user reorder a list, then save the new order or cancel.
+ *
+ * The rows show in `order` under a "Save" row. SELECT picks a row up, or
+ * puts it down so another can be picked; while one is picked up, UP/DOWN
+ * move it through the list. With touch, a tap picks a row up and a tap on
+ * another row moves the picked-up one there. "Save" returns BRUCE_OK with the
+ * new order in `order`; Back returns BRUCE_ERR_CANCELLED and leaves `order`
+ * as it was. On a terminal, picking a row offers Move up and Move down.
+ *
+ * @param title Optional short title shown at the top of the dialog.
+ * @param choices Rows to reorder; their label and icon are shown, value is unused.
+ * @param choice_count Number of entries in choices.
+ * @param order `choice_count` indices into choices, in the order the rows show
+ *              (fill it 0..choice_count-1 to start as given); holds the new
+ *              order on BRUCE_OK.
+ * @param picked_up Index into choices of the row to start picked up, or
+ *                  choice_count to start with none.
+ * @param options Options, or NULL; uses `style` and `keep_input`.
+ */
+bruce_result_t dialog__reorder(
+    const char *title, const bruce_dialog_choice_t *choices, size_t choice_count, size_t *order, size_t picked_up,
+    const bruce_dialog_options_t *options
+);
+
+/**
  * @brief Opens a file/directory picker.
  *
  * `title`, if non-NULL/non-empty, is shown in the GUI picker's top bar

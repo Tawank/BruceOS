@@ -62,32 +62,29 @@ size_t launcher__tree_list(
     return count;
 }
 
-bruce_result_t launcher__tree_move(const char *const *path, size_t path_depth, size_t index, int direction) {
-    if (path_depth > BRUCE_LAUNCHER_TREE_MAX_DEPTH || (direction != -1 && direction != 1)) {
+bruce_result_t launcher__tree_reorder(const char *const *path, size_t path_depth, const size_t *order, size_t order_count) {
+    if (path_depth > BRUCE_LAUNCHER_TREE_MAX_DEPTH || order == NULL || order_count > BRUCE_LAUNCHER_TREE_ENTRIES_MAX) {
         return BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    bool seen[BRUCE_LAUNCHER_TREE_ENTRIES_MAX] = {false};
+    for (size_t i = 0; i < order_count; ++i) {
+        if (order[i] >= order_count || seen[order[i]]) return BRUCE_ERR_INVALID_ARGUMENT;
+        seen[order[i]] = true;
     }
     cJSON *root = launcher__load_root();
     if (root == NULL) return BRUCE_ERR_NOT_FOUND;
     cJSON *menu = launcher__json_find_menu_at_path(root, path, path_depth);
-    if (menu == NULL) {
+    if (menu == NULL || cJSON_GetArraySize(menu) != (int)order_count) {
         cJSON_Delete(root);
-        return BRUCE_ERR_NOT_FOUND;
+        return menu == NULL ? BRUCE_ERR_NOT_FOUND : BRUCE_ERR_INVALID_ARGUMENT;
     }
 
-    int count = cJSON_GetArraySize(menu);
-    long new_index = (long)index + direction;
-    if (index >= (size_t)count || new_index < 0 || new_index >= count) {
-        cJSON_Delete(root);
-        return BRUCE_ERR_INVALID_ARGUMENT;
-    }
-
-    cJSON *item = cJSON_DetachItemFromArray(menu, (int)index);
-    if (item == NULL || !cJSON_InsertItemInArray(menu, (int)new_index, item)) {
-        cJSON_Delete(root);
-        return BRUCE_ERR_INTERNAL;
-    }
-
-    bruce_result_t result = launcher__save_root(root);
+    /* Detach every entry, then put them back in the new order. */
+    cJSON *items[BRUCE_LAUNCHER_TREE_ENTRIES_MAX];
+    for (size_t i = order_count; i-- > 0;) items[i] = cJSON_DetachItemFromArray(menu, (int)i);
+    bool ok = true;
+    for (size_t i = 0; i < order_count; ++i) ok = cJSON_AddItemToArray(menu, items[order[i]]) && ok;
+    bruce_result_t result = ok ? launcher__save_root(root) : BRUCE_ERR_INTERNAL;
     cJSON_Delete(root);
     return result;
 }

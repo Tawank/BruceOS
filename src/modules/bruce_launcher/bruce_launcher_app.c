@@ -1003,30 +1003,49 @@ static void bruce_launcher__run_command_palette(const bruce_launcher_menu_t *roo
 typedef enum {
     BRUCE_LAUNCHER_LAUNCH_NONE,
     BRUCE_LAUNCHER_LAUNCH_HOME,   /* A plain start, e.g. the launcher hotkey: show the main menu. */
-    BRUCE_LAUNCHER_LAUNCH_CONFIG, /* The settings ran. */
+    BRUCE_LAUNCHER_LAUNCH_CONFIG, /* The settings were asked for: unwind, see s_pending_config. */
 } bruce_launcher_launch_t;
+
+typedef struct {
+    char buffer[128];
+    char *argv[8];
+    int argc;
+} bruce_launcher_launch_args_t;
+
+/* A "bruce_launcher config ..." start handed to this running instance. The
+ * settings don't run where it is noticed, deep in the menus: they write to
+ * flash, which needs more stack than is left there. The menus unwind back to
+ * bruce_launcher_app_main() instead, which runs them and reopens the menu. */
+static bruce_launcher_launch_args_t *s_pending_config;
 
 /* bruce_launcher is single-instance: starting it again while the menu runs
  * brings this process back with the new start's arguments instead. */
 static bruce_launcher_launch_t bruce_launcher__take_launch_args(void) {
-    /* On the heap: the settings run below this frame, deep in the menus. */
-    typedef struct {
-        char buffer[128];
-        char *argv[8];
-    } launch_args_t;
-    launch_args_t *args = (launch_args_t *)memory__malloc(sizeof(*args));
+    bruce_launcher_launch_args_t *args = (bruce_launcher_launch_args_t *)memory__malloc(sizeof(*args));
     if (args == NULL) return BRUCE_LAUNCHER_LAUNCH_NONE;
-    int argc = runtime__take_launch_args(args->buffer, sizeof(args->buffer), args->argv, 8);
-    bruce_launcher_launch_t launch = BRUCE_LAUNCHER_LAUNCH_HOME;
-    if (argc == 0) {
-        launch = BRUCE_LAUNCHER_LAUNCH_NONE;
-    } else if (argc >= 2 && strcmp(args->argv[1], "config") == 0) {
-        (void)bruce_launcher_config__run(argc - 1, args->argv + 1);
-        (void)input__flush();
-        launch = BRUCE_LAUNCHER_LAUNCH_CONFIG;
+    args->argc = runtime__take_launch_args(args->buffer, sizeof(args->buffer), args->argv, 8);
+    if (args->argc == 0) {
+        memory__free(args);
+        return BRUCE_LAUNCHER_LAUNCH_NONE;
+    }
+    if (args->argc >= 2 && strcmp(args->argv[1], "config") == 0) {
+        memory__free(s_pending_config);
+        s_pending_config = args;
+        return BRUCE_LAUNCHER_LAUNCH_CONFIG;
     }
     memory__free(args);
-    return launch;
+    return BRUCE_LAUNCHER_LAUNCH_HOME;
+}
+
+/* Runs the settings s_pending_config asked for; false if none were. */
+static bool bruce_launcher__run_pending_config(void) {
+    bruce_launcher_launch_args_t *args = s_pending_config;
+    if (args == NULL) return false;
+    s_pending_config = NULL;
+    (void)bruce_launcher_config__run(args->argc - 1, args->argv + 1);
+    (void)input__flush();
+    memory__free(args);
+    return true;
 }
 
 /* After a cancelled dialog: true to show it again, false if Back cancelled it.
@@ -1090,6 +1109,7 @@ static bool bruce_launcher__run_root_grid(
 
         /* A start that brings this back also cancels the dialog. */
         if (bruce_launcher__take_launch_args() != BRUCE_LAUNCHER_LAUNCH_NONE) {
+            if (s_pending_config != NULL) break;
             bruce_launcher_config__load(render);
             continue;
         }
@@ -1119,8 +1139,8 @@ static bool bruce_launcher__run_root_grid(
         }
         if (entry->kind == BRUCE_LAUNCHER_ENTRY_SUBMENU) {
             (void)bruce_launcher__run_gui_menu(bruce_launcher__entry_submenu(menu, entry));
-            /* The settings may have run from inside it. */
-            bruce_launcher_config__load(render);
+            /* It may have stopped for the settings. */
+            if (s_pending_config != NULL) break;
         } else {
             (void)bruce_launcher__run_entry(entry);
         }
@@ -1159,7 +1179,7 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
         size_t selected = 0;
         bruce_dialog_options_t submenu_params = {.style = BRUCE_DIALOG_STYLE_WINDOW};
         for (;;) {
-            if (bruce_launcher__take_launch_args() == BRUCE_LAUNCHER_LAUNCH_HOME) break;
+            if (bruce_launcher__take_launch_args() != BRUCE_LAUNCHER_LAUNCH_NONE) break;
             const bruce_launcher_entry_t *entries = bruce_launcher__menu_entries(current);
             if (display__width() <= 0 || display__height() <= 0) {
                 (void)runtime__delay(20);
@@ -1181,9 +1201,7 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             submenu_params.keep_input = false; /* one-shot: only meant for the call just made */
             s_live_choices.count = 0;
             /* A start that brings this back also cancels the dialog. */
-            bruce_launcher_launch_t launch = bruce_launcher__take_launch_args();
-            if (launch == BRUCE_LAUNCHER_LAUNCH_HOME) break;
-            if (launch == BRUCE_LAUNCHER_LAUNCH_CONFIG) continue;
+            if (bruce_launcher__take_launch_args() != BRUCE_LAUNCHER_LAUNCH_NONE) break;
             if (result == BRUCE_ERR_CANCELLED) {
                 if (bruce_launcher__await_redraw()) {
                     /* Foreground was lost (alt-tab, system_menu, ...) and has
@@ -1255,10 +1273,9 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
     uint32_t icon_revision = UINT32_MAX;
     uint64_t status_drawn_at = 0;
     for (;;) {
-        if (bruce_launcher__take_launch_args() != BRUCE_LAUNCHER_LAUNCH_NONE) {
-            bruce_launcher_config__load(&render);
-            last_drawn = -1;
-        }
+        bool restarted = bruce_launcher__take_launch_args() != BRUCE_LAUNCHER_LAUNCH_NONE;
+        if (s_pending_config != NULL) return 0; /* Also when a submenu stopped for it. */
+        if (restarted) last_drawn = -1;
         if (render.layout == BRUCE_LAUNCHER_LAYOUT_GRID && menu->entry_count > 0) {
             if (!bruce_launcher__run_root_grid(menu, &render, &selected)) return 0;
             last_drawn = -1;
@@ -1378,8 +1395,8 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
                 if (entry->kind == BRUCE_LAUNCHER_ENTRY_BACK) { return 0; }
                 if (entry->kind == BRUCE_LAUNCHER_ENTRY_SUBMENU) {
                     (void)bruce_launcher__run_gui_menu(bruce_launcher__entry_submenu(menu, entry));
-                    /* The settings may have run from inside it. */
-                    bruce_launcher_config__load(&render);
+                    /* It may have stopped for the settings. */
+                    if (s_pending_config != NULL) return 0;
                 } else {
                     (void)bruce_launcher__run_entry(entry);
                 }
@@ -1491,7 +1508,9 @@ int bruce_launcher_app_main(int argc, char **argv) {
             .status_refresh_interval_ms = BRUCE_LAUNCHER_STATUS_REFRESH_MS,
         };
         dialog__set_window_renderer(&window_renderer, NULL);
-        result = bruce_launcher__run_gui_menu(root);
+        do {
+            result = bruce_launcher__run_gui_menu(root);
+        } while (bruce_launcher__run_pending_config());
         dialog__set_window_renderer(NULL, NULL);
         s_live_choices.count = 0;
     } else {

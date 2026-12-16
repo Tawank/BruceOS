@@ -207,8 +207,9 @@ static void dialog__gui_draw_scrollbar(
 static void dialog__gui_choice_draw_list(
     const bruce_dialog_choice_t *choices, const int *order, int total, int selected, int first_visible,
     int items_per_page, int list_y, int content_left, int content_w, int row_h, int list_h, int text_size,
-    int scale, bruce_display_color_t background_color, bruce_display_color_t text_color, uint16_t border,
-    uint64_t now, uint64_t selected_at, bool *out_selected_overflows
+    int scale, bruce_display_color_t background_color, bruce_display_color_t text_color,
+    bruce_display_color_t selected_color, bruce_display_color_t selected_text_color, uint16_t border, uint64_t now,
+    uint64_t selected_at, bool *out_selected_overflows
 ) {
     int margin = DIALOG__MARGIN * scale;
     /* One row more than fits, cut at the list's bottom edge, shows that the list scrolls. */
@@ -230,8 +231,8 @@ static void dialog__gui_choice_draw_list(
         int y = row_y + (row_h - text_h) / 2 - 1; /* Text top: centered in the row. */
         bool is_selected = i == selected;
         if (is_selected) {
-            display__fill_rect(content_left, row_y, row_w, row_h, text_color);
-            display__set_text_color(background_color);
+            display__fill_rect(content_left, row_y, row_w, row_h, selected_color);
+            display__set_text_color(selected_text_color);
         } else {
             display__set_text_color(text_color);
         }
@@ -250,7 +251,7 @@ static void dialog__gui_choice_draw_list(
                 icon->height,
                 icon_size,
                 icon_size,
-                is_selected ? background_color : text_color
+                is_selected ? selected_text_color : text_color
             );
             label_left += icon_size + margin;
         }
@@ -568,9 +569,35 @@ static bool dialog__is_navigation(int32_t code) {
     }
 }
 
-bruce_result_t dialog__gui_choice(
+/* dialog__gui_reorder()'s state inside dialog__gui_choice_run(): rows at
+ * positions >= `first` can be picked up and moved; `grab` is the picked-up
+ * row's position, -1 for none. `order` maps positions to choices. */
+typedef struct {
+    int *order;
+    int first;
+    int grab;
+    int selected;
+} dialog__reorder_t;
+
+/* Halfway between two RGB565 colors. */
+static uint16_t dialog__mix_half(uint16_t a, uint16_t b) {
+    unsigned r = (((a >> 11) & 0x1f) + ((b >> 11) & 0x1f)) / 2;
+    unsigned g = (((a >> 5) & 0x3f) + ((b >> 5) & 0x3f)) / 2;
+    unsigned bl = ((a & 0x1f) + (b & 0x1f)) / 2;
+    return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+
+/* Moves the row at position `from` to `to`, shifting the rows between. */
+static void dialog__reorder_move(int *order, int from, int to) {
+    int moved = order[from];
+    if (from < to) memmove(&order[from], &order[from + 1], (size_t)(to - from) * sizeof(*order));
+    else memmove(&order[to + 1], &order[to], (size_t)(from - to) * sizeof(*order));
+    order[to] = moved;
+}
+
+static bruce_result_t dialog__gui_choice_run(
     const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
-    size_t *out_selected, const bruce_dialog_options_t *options
+    size_t *out_selected, const bruce_dialog_options_t *options, dialog__reorder_t *reorder
 ) {
     static const bruce_dialog_options_t s_no_options = {0};
     const bruce_dialog_options_t *o = options != NULL ? options : &s_no_options;
@@ -622,8 +649,8 @@ bruce_result_t dialog__gui_choice(
     int content_h = viewport_h - 2 * inset;
     if (content_w <= 0 || content_h <= 0) { return BRUCE_ERR_INVALID_ARGUMENT; }
 
-    bool search = o->query != NULL;
-    bool grid = o->layout == BRUCE_DIALOG_LAYOUT_GRID && !compact;
+    bool search = o->query != NULL && reorder == NULL;
+    bool grid = o->layout == BRUCE_DIALOG_LAYOUT_GRID && !compact && reorder == NULL;
     bool has_title = title != NULL && title[0] != '\0';
     /* With touch or a mouse a tap picks a choice, a drag scrolls, and the
      * selection only shows once a navigation key is used. Rows are
@@ -662,7 +689,7 @@ bruce_result_t dialog__gui_choice(
     uint32_t refresh_interval_ms = framed && wr->draw_status != NULL ? wr->status_refresh_interval_ms : 0;
 
     size_t query_len = 0;
-    int *order = NULL;
+    int *order = reorder != NULL ? reorder->order : NULL;
     if (search) {
         o->query[o->query_size - 1] = '\0';
         query_len = strlen(o->query);
@@ -670,7 +697,10 @@ bruce_result_t dialog__gui_choice(
         if (order == NULL) { return BRUCE_ERR_NO_MEMORY; }
     }
     int total = search ? dialog__gui_choice_filter(choices, choice_count, o->query, order) : (int)choice_count;
-    int selected = !search && *out_selected < choice_count ? (int)*out_selected : 0;
+    int selected = reorder != NULL                         ? reorder->selected
+                   : !search && *out_selected < choice_count ? (int)*out_selected
+                                                             : 0;
+    int grab = reorder != NULL ? reorder->grab : -1;
     dialog__choice_rows_t rows =
         dialog__choice_rows(grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h, scale);
     int first_row = 0;
@@ -806,9 +836,13 @@ bruce_result_t dialog__gui_choice(
                     selected_label_overflows = selected_label_overflows || name_overflows;
                 }
             } else {
+                /* A picked-up row: the highlight dimmed halfway to the background. */
+                bool grabbed = grab >= 0 && grab == shown;
+                uint16_t row_fill = grabbed ? dialog__mix_half(pri, bg) : pri;
                 dialog__gui_choice_draw_list(
                     choices, order, total, shown, first_row, rows.rows, list_y, content_left, content_w, rows.row_h,
-                    list_h, text_size, scale, bg, pri, border, now, selected_at, &selected_label_overflows
+                    list_h, text_size, scale, bg, pri, row_fill, grabbed ? config__high_contrast_text_on(row_fill) : bg,
+                    border, now, selected_at, &selected_label_overflows
                 );
             }
 
@@ -893,7 +927,17 @@ bruce_result_t dialog__gui_choice(
                 }
             } else if (ev.action == BRUCE_INPUT_RELEASE && touch_y >= 0) {
                 touch_y = -1;
-                if (!touch_dragged && touch_index >= 0) {
+                if (!touch_dragged && touch_index >= 0 && reorder != NULL && touch_index >= reorder->first) {
+                    /* Reorder: a tap picks a row up, or drops the picked-up one here. */
+                    if (grab >= 0 && grab != touch_index) {
+                        dialog__reorder_move(order, grab, touch_index);
+                        grab = -1;
+                    } else {
+                        grab = grab == touch_index ? -1 : touch_index;
+                    }
+                    selected = touch_index;
+                    redraw = true;
+                } else if (!touch_dragged && touch_index >= 0) {
                     selected = touch_index;
                     tap_pending = true; /* Already highlighted: return it. */
                 }
@@ -928,7 +972,13 @@ bruce_result_t dialog__gui_choice(
                 case BRUCE_INPUT_CODE_UP:
                 case BRUCE_INPUT_CODE_PREV:
                     if (total == 0) break;
-                    if (grid && ev.code == BRUCE_INPUT_CODE_UP) {
+                    if (grab >= 0) { /* Reorder: move the picked-up row instead. */
+                        if (grab > reorder->first) {
+                            dialog__reorder_move(order, grab, grab - 1);
+                            selected = --grab;
+                            redraw = true;
+                        }
+                    } else if (grid && ev.code == BRUCE_INPUT_CODE_UP) {
                         selected = dialog__grid_step(selected, -1, rows.cols, total);
                     } else {
                         selected = selected > 0 ? selected - 1 : total - 1;
@@ -937,14 +987,20 @@ bruce_result_t dialog__gui_choice(
                 case BRUCE_INPUT_CODE_DOWN:
                 case BRUCE_INPUT_CODE_NEXT:
                     if (total == 0) break;
-                    if (grid && ev.code == BRUCE_INPUT_CODE_DOWN) {
+                    if (grab >= 0) {
+                        if (grab + 1 < total) {
+                            dialog__reorder_move(order, grab, grab + 1);
+                            selected = ++grab;
+                            redraw = true;
+                        }
+                    } else if (grid && ev.code == BRUCE_INPUT_CODE_DOWN) {
                         selected = dialog__grid_step(selected, 1, rows.cols, total);
                     } else {
                         selected = selected + 1 < total ? selected + 1 : 0;
                     }
                     break;
                 case BRUCE_INPUT_CODE_LEFT:
-                    if (total == 0) break;
+                    if (total == 0 || grab >= 0) break;
                     if (grid) {
                         selected = selected > 0 ? selected - 1 : total - 1;
                     } else {
@@ -952,7 +1008,7 @@ bruce_result_t dialog__gui_choice(
                     }
                     break;
                 case BRUCE_INPUT_CODE_RIGHT:
-                    if (total == 0) break;
+                    if (total == 0 || grab >= 0) break;
                     if (grid) {
                         selected = selected + 1 < total ? selected + 1 : 0;
                     } else {
@@ -962,13 +1018,26 @@ bruce_result_t dialog__gui_choice(
                 case BRUCE_INPUT_CODE_SELECT:
                 case BRUCE_INPUT_CODE_BUTTON_A:
                     if (total == 0) break;
+                    if (reorder != NULL && selected >= reorder->first) {
+                        /* Reorder: pick the row up, or put the picked-up one down. */
+                        grab = grab >= 0 ? -1 : selected;
+                        redraw = true;
+                        break;
+                    }
                     if (o->long_press) {
                         bool is_long_press = input__wait_long_press(&ev, DIALOG__LONG_PRESS_MS);
                         if (o->out_long_press != NULL) { *o->out_long_press = is_long_press; }
                     }
                     done = true;
                     break;
-                case '\r': done = total > 0; break;
+                case '\r':
+                    if (reorder != NULL && selected >= reorder->first) {
+                        grab = grab >= 0 ? -1 : selected;
+                        redraw = true;
+                        break;
+                    }
+                    done = total > 0;
+                    break;
                 case BRUCE_INPUT_CODE_BACK:
                 case BRUCE_INPUT_CODE_BUTTON_B:
                     result = BRUCE_ERR_CANCELLED;
@@ -1008,6 +1077,49 @@ bruce_result_t dialog__gui_choice(
     }
     /* Also on a cancel: the caller can redraw with the same choice highlighted. */
     if (total > 0) *out_selected = (size_t)(order != NULL ? order[selected] : selected);
-    free(order);
+    if (search) free(order);
+    if (reorder != NULL) {
+        reorder->selected = selected;
+        reorder->grab = grab;
+    }
+    return result;
+}
+
+bruce_result_t dialog__gui_choice(
+    const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
+    size_t *out_selected, const bruce_dialog_options_t *options
+) {
+    return dialog__gui_choice_run(title, message, choices, choice_count, out_selected, options, NULL);
+}
+
+bruce_result_t dialog__gui_reorder(
+    const char *title, const bruce_dialog_choice_t *choices, size_t choice_count, size_t *order, size_t picked_up,
+    const bruce_dialog_options_t *options
+) {
+    /* Row 0 is "Save"; choice i is row i + 1. */
+    bruce_dialog_choice_t *rows = (bruce_dialog_choice_t *)malloc((choice_count + 1) * sizeof(*rows));
+    int *positions = (int *)malloc((choice_count + 1) * sizeof(*positions));
+    if (rows == NULL || positions == NULL) {
+        free(rows);
+        free(positions);
+        return BRUCE_ERR_NO_MEMORY;
+    }
+    rows[0] = (bruce_dialog_choice_t){.label = "Save", .value = "save"};
+    positions[0] = 0;
+    dialog__reorder_t state = {.order = positions, .first = 1, .grab = -1, .selected = 1};
+    for (size_t i = 0; i < choice_count; ++i) {
+        rows[i + 1] = choices[i];
+        positions[i + 1] = (int)order[i] + 1;
+        if (order[i] == picked_up) state.grab = state.selected = (int)i + 1;
+    }
+
+    size_t selected = 0;
+    bruce_result_t result =
+        dialog__gui_choice_run(title, NULL, rows, choice_count + 1, &selected, options, &state);
+    if (result == BRUCE_OK && selected == 0) {
+        for (size_t i = 0; i < choice_count; ++i) order[i] = (size_t)(positions[i + 1] - 1);
+    }
+    free(rows);
+    free(positions);
     return result;
 }

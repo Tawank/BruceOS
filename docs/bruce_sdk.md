@@ -8861,6 +8861,46 @@ See bruce_dialog_options_t. NULL options is dialog__choice().
 
 ---
 
+## dialog__reorder()
+
+```c
+bruce_result_t dialog__reorder(
+    const char *title, const bruce_dialog_choice_t *choices, size_t choice_count, size_t *order, size_t picked_up,
+    const bruce_dialog_options_t *options
+);
+```
+
+Lets the user reorder a list, then save the new order or cancel.
+
+The rows show in `order` under a "Save" row. SELECT picks a row up, or
+puts it down so another can be picked; while one is picked up, UP/DOWN
+move it through the list. With touch, a tap picks a row up and a tap on
+another row moves the picked-up one there. "Save" returns BRUCE_OK with the
+new order in `order`; Back returns BRUCE_ERR_CANCELLED and leaves `order`
+as it was. On a terminal, picking a row offers Move up and Move down.
+
+             (fill it 0..choice_count-1 to start as given); holds the new
+             order on BRUCE_OK.
+                 choice_count to start with none.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `title` | `const char *` | Optional short title shown at the top of the dialog. |
+| `choices` | `const bruce_dialog_choice_t *` | Rows to reorder; their label and icon are shown, value is unused. |
+| `choice_count` | `size_t` | Number of entries in choices. |
+| `order` | `size_t *` | `choice_count` indices into choices, in the order the rows show |
+| `picked_up` | `size_t` | Index into choices of the row to start picked up, or |
+| `options` | `const bruce_dialog_options_t *` | Options, or NULL; uses `style` and `keep_input`. |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
 ## dialog__pick_file()
 
 ```c
@@ -15515,15 +15555,16 @@ child of the previous, walked from /config/launcher.conf's root;
 
 ---
 
-## launcher__tree_move()
+## launcher__tree_reorder()
 
 ```c
-bruce_result_t launcher__tree_move(const char *const *path, size_t path_depth, size_t index, int direction);
+bruce_result_t launcher__tree_reorder(const char *const *path, size_t path_depth, const size_t *order, size_t order_count);
 ```
 
-Moves the entry at `index` one slot within its own menu.
+Puts one menu's entries in a new order, saved in one write.
 
-@return BRUCE_ERR_INVALID_ARGUMENT if `index` is already at that edge or out of range.
+             dialog__reorder(): every index 0..order_count-1 once.
+@return BRUCE_ERR_INVALID_ARGUMENT if `order` isn't such a permutation.
 
 ### Parameters
 
@@ -15531,8 +15572,8 @@ Moves the entry at `index` one slot within its own menu.
 | --- | --- | --- |
 | `path` | `const char *const *` | Menu's path from the root; see launcher__tree_list(). |
 | `path_depth` | `size_t` | Number of labels in path. |
-| `index` | `size_t` | Entry to move. |
-| `direction` | `int` | -1 moves it up (earlier), +1 moves it down (later). |
+| `order` | `const size_t *` | The menu's current entry indices in their new order, e.g. from |
+| `order_count` | `size_t` | Number of entries in order; must be the menu's entry count. |
 
 ### Returns
 
