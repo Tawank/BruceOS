@@ -12,6 +12,7 @@
 | [`audio.h`](#audioh) | Tone and PCM audio playback, and recording. |
 | [`base64.h`](#base64h) | Base64 encoding (RFC 4648). |
 | [`bluetooth.h`](#bluetoothh) | BLE advertisement scanning and central connections. |
+| [`bluetooth_gatt.h`](#bluetooth_gatth) | Browse primary services on Bruce's current BLE connection. |
 | [`bluetooth_hid_device.h`](#bluetooth_hid_deviceh) | Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet. |
 | [`bluetooth_hid_host.h`](#bluetooth_hid_hosth) | Bruce uses a Bluetooth keyboard or gamepad (Classic Bluetooth: the original ESP32). |
 | [`cellular.h`](#cellularh) | Built-in cellular modem: voice calls, text messages and USSD. |
@@ -83,6 +84,10 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `bluetooth__connect` (bluetooth.h)
 - `bluetooth__forget` (bluetooth.h)
 - `bluetooth__bonded_devices` (bluetooth.h)
+- `bluetooth_gatt__item` (bluetooth_gatt.h)
+- `bluetooth_gatt__read` (bluetooth_gatt.h)
+- `bluetooth_gatt__watch` (bluetooth_gatt.h)
+- `bluetooth_gatt__take` (bluetooth_gatt.h)
 - `bluetooth_hid_device__start` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__keyboard` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__mouse` (bluetooth_hid_device.h)
@@ -3972,6 +3977,207 @@ param devices Buffer for addresses and address types. Names and RSSI are unavail
 #### Permissions
 
 - `bt`
+
+
+---
+
+# `bluetooth_gatt.h`
+
+**Browse primary services on Bruce's current BLE connection.**
+
+**Constants**
+
+| Name | Value |
+|---|---|
+| `BRUCE_GATT_MAX_ITEMS` | `96` |
+| `BRUCE_GATT_MAX_VALUE` | `512` |
+| `BRUCE_GATT_MAX_WATCHES` | `6` |
+
+---
+
+## enum {()
+
+```c
+enum {
+    BRUCE_GATT_READ = 0x02,
+    BRUCE_GATT_WRITE_NO_RESPONSE = 0x04,
+    BRUCE_GATT_WRITE = 0x08,
+    BRUCE_GATT_NOTIFY = 0x10,
+    BRUCE_GATT_INDICATE = 0x20,
+};
+```
+
+
+---
+
+## bluetooth_gatt__item_t()
+
+```c
+typedef struct {
+    char uuid[37];
+    uint16_t handle;
+    uint8_t properties;
+    uint8_t service; /**< Index of owning service, or this item's own index for a service. */
+    bool restricted; /**< HID input values are reserved for Core. */
+} bluetooth_gatt__item_t;
+```
+
+
+---
+
+## bluetooth_gatt__value_t()
+
+```c
+typedef struct {
+    uint64_t time_ms;
+    uint16_t length;
+    uint8_t index;
+    uint8_t data[BRUCE_GATT_MAX_VALUE];
+} bluetooth_gatt__value_t;
+```
+
+
+---
+
+## bluetooth_gatt__open()
+
+```c
+int bluetooth_gatt__open(void);
+```
+
+Discover services and characteristics. Returns item count or a negative Core error. One process owns the session until close, process exit or disconnection.
+
+permission bt
+
+### Returns
+
+`int`
+
+
+---
+
+## bluetooth_gatt__item()
+
+```c
+bruce_result_t bluetooth_gatt__item(int index, bluetooth_gatt__item_t *out);
+```
+
+Get one discovered service or characteristic.
+
+param index Zero-based session index.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `int` |  |
+| `out` | `bluetooth_gatt__item_t *` | Item to fill. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_gatt__read()
+
+```c
+bruce_result_t bluetooth_gatt__read(int index, bluetooth_gatt__value_t *out);
+```
+
+Read the current value of a readable characteristic.
+
+param index Zero-based characteristic index.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `int` |  |
+| `out` | `bluetooth_gatt__value_t *` | Value to fill. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_gatt__watch()
+
+```c
+bruce_result_t bluetooth_gatt__watch(int index, bool enable);
+```
+
+Subscribe to notifications or indications, or restore the previous subscription.
+
+param index Zero-based characteristic index.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `int` |  |
+| `enable` | `bool` | True to start watching. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_gatt__take()
+
+```c
+bruce_result_t bluetooth_gatt__take(bluetooth_gatt__value_t *out);
+```
+
+Take the next update without blocking. Returns BRUCE_ERR_TIMEOUT if empty.
+
+param out Value to fill.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `out` | `bluetooth_gatt__value_t *` |  |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_gatt__close()
+
+```c
+void bluetooth_gatt__close(void);
+```
+
+End this process's session and restore its subscriptions without disconnecting.
+
+### Returns
+
+`void`
 
 
 ---

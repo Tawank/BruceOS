@@ -1,5 +1,7 @@
 #include "bluetooth_app.h"
 
+#include "bluetooth_explorer.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -184,7 +186,12 @@ static bruce_result_t bluetooth_app__wait(bool gui, bool saved_only) {
     }
     if (link.state == BLUETOOTH_LINK_IDLE)
         return link.result == BRUCE_OK ? BRUCE_ERR_CANCELLED : link.result;
-    if (gui) (void)bluetooth_app__message(BRUCE_DIALOG_INFO, "Bluetooth", bluetooth_app__state(&link));
+    if (gui) {
+        const bruce_dialog_choice_t rows[] = {{.label = "Done"}, {.label = "Explore services"}};
+        size_t selected = 0;
+        if (dialog__choice(bluetooth_app__state(&link), NULL, rows, 2, &selected) == BRUCE_OK && selected == 1)
+            (void)bluetooth_explorer__run(true, false, -1, false);
+    }
     else stdio__printf("%s\n", bluetooth_app__state(&link));
     return BRUCE_OK;
 }
@@ -254,10 +261,12 @@ static bool bluetooth_app__manage(void) {
     if (bluetooth__link_status(&link) != BRUCE_OK || link.state == BLUETOOTH_LINK_IDLE) return true;
     char details[128];
     bluetooth_app__details(&link.device, details, sizeof(details));
-    bruce_dialog_choice_t actions[4];
+    bruce_dialog_choice_t actions[5];
     size_t count = 0;
     actions[count++] = (bruce_dialog_choice_t){.label = "Disconnect", .value = "disconnect"};
     if (link.bonded) actions[count++] = (bruce_dialog_choice_t){.label = "Forget device", .value = "forget"};
+    if (link.state == BLUETOOTH_LINK_READY)
+        actions[count++] = (bruce_dialog_choice_t){.label = "Explore services", .value = "explore"};
     actions[count++] = (bruce_dialog_choice_t){.label = "Continue scanning", .value = "scan"};
     actions[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
     size_t selected = 0;
@@ -266,6 +275,10 @@ static bool bluetooth_app__manage(void) {
         result = dialog__choice_ex(bluetooth_app__state(&link), details, actions, count, &selected, BRUCE_DIALOG_WINDOW);
     } while (result == BRUCE_ERR_CANCELLED && display__await_redraw());
     if (result != BRUCE_OK || selected == count - 1) return false;
+    if (!strcmp(actions[selected].value, "explore")) {
+        (void)bluetooth_explorer__run(true, false, -1, false);
+        return false;
+    }
     if (link.bonded && selected == 1) return bluetooth_app__forget(&link.device);
     if (selected == 0) (void)bluetooth__disconnect();
     return true;
@@ -399,10 +412,18 @@ int bluetooth_app_main(int argc, char **argv) {
     ArgParser *bonded = ap_new_cmd(root, "bonded");
     ArgParser *status_cmd = ap_new_cmd(root, "status");
     ArgParser *disconnect = ap_new_cmd(root, "disconnect");
-    if (!scan || !links[0] || !links[1] || !links[2] || !links[3] || !bonded || !status_cmd || !disconnect) {
+    ArgParser *explore = ap_new_cmd(root, "explore");
+    ArgParser *monitor = ap_new_cmd(root, "monitor");
+    ArgParser *remote = ap_new_cmd(root, "remote");
+    if (!explore || !monitor || !remote || !scan || !links[0] || !links[1] || !links[2] || !links[3] || !bonded || !status_cmd || !disconnect) {
         ap_free(root);
         return BRUCE_ERR_NO_MEMORY;
     }
+    ap_add_optional_arg(explore, "index", "Read a characteristic by index");
+    ap_add_required_arg(monitor, "index", "Watch a characteristic by index");
+    ap_set_helptext(explore, "List BLE services or read a characteristic.");
+    ap_set_helptext(monitor, "Stream characteristic updates until cancelled.");
+    ap_set_helptext(remote, "Show saved BLE readouts.");
     ap_set_helptext(scan, "List nearby BLE advertisements.");
     ap_set_helptext(links[0], "Connect and enable compatible keyboards and gamepads automatically.");
     ap_set_helptext(links[1], "Connect and request pairing.");
@@ -428,7 +449,14 @@ int bluetooth_app_main(int argc, char **argv) {
 
     ArgParser *command = ap_get_cmd_parser(root);
     int result;
-    if (command == disconnect) result = bluetooth__disconnect();
+    if (command == explore || command == monitor || command == remote) {
+        const char *arg = command == remote ? NULL : ap_get_arg(command, "index");
+        char *end = NULL;
+        long index = arg ? strtol(arg, &end, 10) : -1;
+        if (arg && (!*arg || *end || index < 0 || index > 255)) result = BRUCE_ERR_INVALID_ARGUMENT;
+        else result = bluetooth_explorer__run(!arg && runtime__is_gui_requested(), command == remote,
+                                               index, command == monitor);
+    } else if (command == disconnect) result = bluetooth__disconnect();
     else if (command == bonded) result = bluetooth_app__scan_terminal(true);
     else if (command == status_cmd) {
         bluetooth__link_t link;

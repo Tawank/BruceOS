@@ -18,3 +18,10 @@ void bluetooth_hid_device__synced(void);
 void bluetooth_hid_host__reset_input_state(void);
 bruce_result_t bluetooth_hid_host__translate_keyboard_report(const uint8_t *data, size_t length);
 bruce_result_t bluetooth_hid_host__translate_gamepad_report(const uint8_t *data, size_t length);
+
+/* NimBLE host task only. */
+struct os_mbuf;
+void bluetooth_gatt__init(void);
+void bluetooth_gatt__connected(uint16_t conn);
+void bluetooth_gatt__disconnected(void);
+void bluetooth_gatt__notify(uint16_t handle, const struct os_mbuf *value);

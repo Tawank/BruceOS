@@ -1,4 +1,5 @@
 #include "bluetooth_js.h"
+#include "core_sdk/bluetooth_gatt.h"
 #include "core_sdk/bluetooth.h"
 #include "core_sdk/memory.h"
 
@@ -86,4 +87,78 @@ JSValue native_bleStatus(JSContext *ctx, JSValue *self, int argc, JSValue *argv)
 
 JSValue native_bleDisconnect(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
     return JS_NewInt32(ctx, bluetooth__disconnect());
+}
+
+JSValue native_bleServices(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    int count = bluetooth_gatt__open();
+    if (count < 0) return JS_ThrowInternalError(ctx, "BLE discovery failed: %d", count);
+    JSGCRef array, row;
+    JS_PushGCRef(ctx, &array);
+    array.val = JS_NewArray(ctx, count);
+    for (int i = 0; i < count && !JS_IsException(array.val); ++i) {
+        bluetooth_gatt__item_t item;
+        if (bluetooth_gatt__item(i, &item) != BRUCE_OK) {
+            array.val = JS_ThrowInternalError(ctx, "BLE session ended");
+            break;
+        }
+        JS_PushGCRef(ctx, &row);
+        row.val = JS_NewObject(ctx);
+        JSValue uuid = JS_NewString(ctx, item.uuid);
+        bool failed = JS_IsException(row.val) || JS_IsException(uuid) ||
+            JS_IsException(JS_SetPropertyStr(ctx, row.val, "uuid", uuid)) ||
+            JS_IsException(JS_SetPropertyStr(ctx, row.val, "service", JS_NewInt32(ctx, item.service))) ||
+            JS_IsException(JS_SetPropertyStr(ctx, row.val, "properties", JS_NewInt32(ctx, item.properties))) ||
+            JS_IsException(JS_SetPropertyStr(ctx, row.val, "restricted", JS_NewBool(item.restricted))) ||
+            JS_IsException(JS_SetPropertyUint32(ctx, array.val, i, row.val));
+        JS_PopGCRef(ctx, &row);
+        if (failed) array.val = JS_EXCEPTION;
+    }
+    if (JS_IsException(array.val)) bluetooth_gatt__close();
+    return JS_PopGCRef(ctx, &array);
+}
+
+static JSValue bluetooth_js__value(JSContext *ctx, int index, bool next) {
+    bluetooth_gatt__value_t value;
+    int result = next ? bluetooth_gatt__take(&value) : bluetooth_gatt__read(index, &value);
+    if (next && result == BRUCE_ERR_TIMEOUT) return JS_NULL;
+    if (result != BRUCE_OK) return JS_ThrowInternalError(ctx, "BLE value failed: %d", result);
+    char hex[BRUCE_GATT_MAX_VALUE * 2 + 1];
+    static const char digits[] = "0123456789ABCDEF";
+    for (int i = 0; i < value.length; ++i) {
+        hex[2*i] = digits[value.data[i] >> 4];
+        hex[2*i + 1] = digits[value.data[i] & 15];
+    }
+    hex[2*value.length] = 0;
+    JSGCRef obj;
+    JS_PushGCRef(ctx, &obj);
+    obj.val = JS_NewObject(ctx);
+    JSValue data = JS_NewString(ctx, hex);
+    if (JS_IsException(obj.val) || JS_IsException(data) ||
+        JS_IsException(JS_SetPropertyStr(ctx, obj.val, "hex", data)) ||
+        JS_IsException(JS_SetPropertyStr(ctx, obj.val, "index", JS_NewInt32(ctx, value.index))))
+        obj.val = JS_EXCEPTION;
+    return JS_PopGCRef(ctx, &obj);
+}
+
+JSValue native_bleRead(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    int index;
+    if (!argc || !JS_IsNumber(ctx, argv[0]) || JS_ToInt32(ctx, &index, argv[0]))
+        return JS_ThrowTypeError(ctx, "bluetooth.read(index)");
+    return bluetooth_js__value(ctx, index, false);
+}
+
+JSValue native_bleWatch(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    int index;
+    if (argc < 2 || !JS_IsNumber(ctx, argv[0]) || JS_ToInt32(ctx, &index, argv[0]) || !JS_IsBool(argv[1]))
+        return JS_ThrowTypeError(ctx, "bluetooth.watch(index, enable)");
+    return JS_NewInt32(ctx, bluetooth_gatt__watch(index, JS_ToBool(ctx, argv[1])));
+}
+
+JSValue native_bleNext(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    return bluetooth_js__value(ctx, 0, true);
+}
+
+JSValue native_bleClose(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    bluetooth_gatt__close();
+    return JS_UNDEFINED;
 }

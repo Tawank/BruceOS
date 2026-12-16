@@ -55,12 +55,14 @@ static bluetooth__link_state_t link__state(void) {
 
 static void link__advance(bluetooth__link_state_t state) {
     if (state == BLUETOOTH_LINK_READY) ble_npl_callout_stop(&s_timeout);
+    if (state == BLUETOOTH_LINK_READY) bluetooth_gatt__connected(s_handle);
     portENTER_CRITICAL(&s_lock);
     if (s_link.state != BLUETOOTH_LINK_CLOSING) s_link.state = state;
     portEXIT_CRITICAL(&s_lock);
 }
 
 static void link__closed(bruce_result_t result) {
+    bluetooth_gatt__disconnected();
     ble_npl_callout_stop(&s_timeout);
     hid_keyboard__release_all(&s_keyboard);
     hid_gamepad__inject(&s_gamepad, &(hid_gamepad_state_t){0}, true);
@@ -315,6 +317,7 @@ static int link__gap(struct ble_gap_event *event, void *arg) {
             if (link__state() != BLUETOOTH_LINK_READY || event->notify_rx.conn_handle != s_handle) break;
             uint16_t handle = event->notify_rx.attr_handle;
             struct os_mbuf *om = event->notify_rx.om;
+            bluetooth_gatt__notify(handle, om);
             size_t size = OS_MBUF_PKTLEN(om);
             if (handle && handle == s_hid.keyboard_handle && size == 8 &&
                 !os_mbuf_copydata(om, 0, size, s_hid.data)) {

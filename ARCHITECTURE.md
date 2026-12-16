@@ -1233,6 +1233,30 @@ zero when accepted or a negative Core error. Poll `status()` for idle (0),
 connecting (1), pairing (2), discovering (3), ready (4), closing (5) or a
 negative error.
 
+On NimBLE central builds, Explore services opens a process-owned GATT
+session on the ready link. One process can browse up to 96 primary services
+and characteristics combined, read values up to 512 bytes and watch six
+characteristics. The eight-entry notification queue drops the oldest entry
+when full. Closing or exiting requests restoration of changed subscription
+descriptors and keeps the link alive. Disconnect invalidates the session.
+HID input reports are reserved for Core. Explorer displays write capability
+but exposes no characteristic writes.
+
+Use `bluetooth explore` for current indices, `bluetooth explore <index>`
+to read, and `bluetooth monitor <index>` to stream updates. JavaScript
+`services()` opens the session and returns a flat array. A service's
+`service` field equals its index. Each characteristic references its parent
+and includes `uuid`, `properties` and `restricted`. Use `read(index)`,
+`watch(index, true)`, `next()`, `watch(index, false)` and `close()`.
+Reads and updates return `{index, hex}`. An empty queue returns `null`.
+The SDK exposes these operations in `core_sdk/bluetooth_gatt.h`.
+
+BLE Remote lists up to 12 saved readouts for the connected address and
+address type. Matching requires service UUID, characteristic UUID and
+value handle. An address or database change can require adding a readout
+again. The GUI monitor shows the last 16 changes and appends them to
+`/BruceBLE/monitor.log` only on Save log. Timestamps are uptime in ms.
+
 Classic HID hosting is exposed separately through `bluetooth_hid_host__*`. It is
 available only when the SoC and build support Classic Bluetooth and otherwise
 returns `BRUCE_ERR_UNSUPPORTED` (notably on ESP32-S3). One Classic HID keyboard

@@ -39,6 +39,7 @@
 #include "core_sdk/audio.h"
 #include "core_sdk/base64.h"
 #include "core_sdk/bluetooth.h"
+#include "core_sdk/bluetooth_gatt.h"
 #include "core_sdk/bluetooth_hid_host.h"
 #include "core_sdk/bluetooth_hid_device.h"
 #include "core_sdk/clipboard.h"
@@ -2441,6 +2442,12 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(bluetooth__disconnect),
     ESP_ELFSYM_EXPORT(bluetooth__forget),
     ESP_ELFSYM_EXPORT(bluetooth__bonded_devices),
+    ESP_ELFSYM_EXPORT(bluetooth_gatt__open),
+    ESP_ELFSYM_EXPORT(bluetooth_gatt__item),
+    ESP_ELFSYM_EXPORT(bluetooth_gatt__read),
+    ESP_ELFSYM_EXPORT(bluetooth_gatt__watch),
+    ESP_ELFSYM_EXPORT(bluetooth_gatt__take),
+    ESP_ELFSYM_EXPORT(bluetooth_gatt__close),
     ESP_ELFSYM_EXPORT(bluetooth_hid_host__is_supported),
     ESP_ELFSYM_EXPORT(bluetooth_hid_host__scan),
     ESP_ELFSYM_EXPORT(bluetooth_hid_host__connect),

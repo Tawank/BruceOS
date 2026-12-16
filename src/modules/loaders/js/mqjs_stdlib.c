@@ -540,6 +540,11 @@ const JSClassDef js_i2c_obj = JS_OBJECT_DEF("I2C", js_i2c);
 #endif
 
 static const JSPropDef js_bluetooth[] = {
+    JS_CFUNC_DEF("services", 0, native_bleServices),
+    JS_CFUNC_DEF("read", 1, native_bleRead),
+    JS_CFUNC_DEF("watch", 2, native_bleWatch),
+    JS_CFUNC_DEF("next", 0, native_bleNext),
+    JS_CFUNC_DEF("close", 0, native_bleClose),
     JS_CFUNC_DEF("scan", 0, native_bleScan),
     JS_CFUNC_DEF("bonded", 0, native_bleBonded),
     JS_CFUNC_DEF("forget", 2, native_bleForget),

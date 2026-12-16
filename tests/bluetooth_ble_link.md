@@ -58,3 +58,25 @@ Bluetooth. On the receiving board open Bluetooth → BLE scan.
 4. With the original sender powered off, advertise another Bruce Keyboard.
    The first board's saved entry must not connect to the second keyboard.
    Cancel a pending lookup and verify another scan can start.
+
+## BLE Explorer
+
+1. Connect a BLE sensor. Select Explore services. Compare the service list,
+   UUIDs and R/W/N/I flags with the sensor documentation. Read Battery Level
+   and cycle Hex, Decimal and ASCII with Select. A byte of 0x50 should show 80%.
+2. Watch two changing characteristics and open View monitor. Check that
+   repeated identical readings are suppressed even after 16 changes on
+   the other channel. Pause, resume, save and clear. Check the saved bytes,
+   UUIDs and uptime in /BruceBLE/monitor.log.
+3. Add a readout to Remote. Leave Explorer, verify the connection remains
+   ready and reopen Bluetooth → BLE Remote. Remove the readout and verify
+   the change persists. Check another device has its own list.
+4. Run bluetooth explore and read a listed characteristic with bluetooth
+   explore <index>. Start bluetooth monitor <index> on a notifying value.
+   Check another process gets busy, cancel, then reopen Explorer. Verify
+   pre-existing subscriptions remain enabled and new ones are restored.
+5. Disconnect during discovery, read and monitoring. Reconnect and verify
+   a fresh session works. Connect a Bruce Keyboard and verify HID reports
+   cannot be read or watched and keyboard input still works after exit.
+6. On an IDÅSEN desk, compare Height and Speed with the desk app. A position
+   sample of 20 03 F6 FF should decode as 70.00 cm and -1.0 mm/s.

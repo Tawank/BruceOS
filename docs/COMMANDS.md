@@ -1629,6 +1629,14 @@ Commands:
     disconnect
               Close the BLE connection or cancel pairing.
 
+    explore [index]
+              List BLE services or read a characteristic.
+
+    monitor <index>
+              Stream characteristic updates until cancelled.
+
+    remote    Show saved BLE readouts.
+
 Options:
     -h, --help
               Show this help

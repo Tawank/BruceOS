@@ -235,6 +235,7 @@ bruce_result_t bluetooth__stack_init(void) {
     ble_hs_cfg.reset_cb = bluetooth__on_reset;
     ble_hs_cfg.sync_cb = bluetooth__on_sync;
     bluetooth_hid_device__register();
+    bluetooth_gatt__init();
 
     nimble_port_freertos_init(bluetooth__host_task);
 
