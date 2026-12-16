@@ -9,6 +9,7 @@
 #include "core_sdk/memory.h"
 #include "core_sdk/result.h"
 #include "core_sdk/runtime.h"
+#include "core_sdk/notification.h"
 #include "core_sdk/storage.h"
 
 /* A failed fetch is retried once before it's cached as a failure. On a board with no PSRAM, an HTTPS image fetch competes with
@@ -28,7 +29,12 @@ typedef struct {
     uint64_t retry_at_ms; /* failed slots only: don't retry before this. */
     bruce_result_t failure;
     bruce_http_response_t response;
-    image_bitmap_t bitmap;
+    image_bitmap_t bitmap; /* Borrowed canvas when gif is set, owned otherwise. */
+    bruce_gif_t *gif;
+    uint64_t next_frame;
+    uint32_t delay_ms;
+    bool visible;
+    bool advanced;
     uint16_t bitmap_box_width;
     uint16_t bitmap_box_height;
     bruce_display_color_t bitmap_background;
@@ -59,10 +65,21 @@ bruce_result_t browser_image_cache__create(browser_image_cache_t **out_cache) {
     return BRUCE_OK;
 }
 
+static void browser_image_cache__release_bitmap(browser_image_cache_slot_t *slot) {
+    if (slot->gif) {
+        image__gif_close(slot->gif);
+        slot->gif = NULL;
+        slot->bitmap = (image_bitmap_t){0};
+    } else {
+        image__bitmap_release(&slot->bitmap);
+    }
+    slot->visible = slot->advanced = false;
+    slot->next_frame = 0;
+}
+
 static void browser_image_cache__release_slot(browser_image_cache_slot_t *slot) {
-    if (slot == NULL) return;
+    browser_image_cache__release_bitmap(slot);
     http__response_free(&slot->response);
-    image__bitmap_release(&slot->bitmap);
 }
 
 void browser_image_cache__destroy(browser_image_cache_t *cache) {
@@ -226,18 +243,21 @@ bruce_result_t browser_image_cache__get(
     if (same_fit && slot->bitmap_failed && slot->bitmap_failure != BRUCE_ERR_NO_MEMORY)
         return slot->bitmap_failure;
 
-    image__bitmap_release(&slot->bitmap);
+    browser_image_cache__release_bitmap(slot);
     slot->bitmap_box_width = box_width;
     slot->bitmap_box_height = box_height;
     slot->bitmap_background = background;
     slot->bitmap_failed = false;
-    bruce_image_draw_options_t options = {.center = false, .fit = true, .background = background};
-    image_bitmap_t decoded = {0};
-    result = image__get_bitmap_from_memory(data, len, &options, &decoded);
-    if (result == BRUCE_OK) {
-        result = image__bitmap_resize(&decoded, box_width, box_height, &slot->bitmap);
+    if (len >= 6 && (memcmp(data, "GIF87a", 6) == 0 || memcmp(data, "GIF89a", 6) == 0)) {
+        result = image__gif_open_memory(data, len, box_width, box_height, background, &slot->gif);
+        if (result == BRUCE_OK) result = image__gif_frame(slot->gif, &slot->bitmap, &slot->delay_ms);
+    } else {
+        bruce_image_draw_options_t options = {.center = false, .fit = true, .background = background};
+        image_bitmap_t decoded = {0};
+        result = image__get_bitmap_from_memory(data, len, &options, &decoded);
+        if (result == BRUCE_OK) result = image__bitmap_resize(&decoded, box_width, box_height, &slot->bitmap);
+        image__bitmap_release(&decoded);
     }
-    image__bitmap_release(&decoded);
     if (result != BRUCE_OK) {
         slot->bitmap_failed = true;
         slot->bitmap_failure = result;
@@ -245,6 +265,65 @@ bruce_result_t browser_image_cache__get(
     }
     *out_bitmap = &slot->bitmap;
     return BRUCE_OK;
+}
+
+void browser_image_cache__begin_frame(browser_image_cache_t *cache) {
+    if (!cache) return;
+    for (size_t i = 0; i < BROWSER_IMAGE_CACHE_SLOTS; ++i) cache->slots[i].visible = false;
+}
+
+void browser_image_cache__shown(browser_image_cache_t *cache, const image_bitmap_t *bitmap) {
+    if (!cache || !bitmap || bitmap->format != BRUCE_IMAGE_FORMAT_GIF) return;
+    for (size_t i = 0; i < BROWSER_IMAGE_CACHE_SLOTS; ++i) {
+        browser_image_cache_slot_t *slot = &cache->slots[i];
+        if (&slot->bitmap != bitmap || !slot->gif) continue;
+        slot->visible = true;
+        if (!slot->next_frame) {
+            /* Match the viewer's zero-delay default and bound very fast GIFs. */
+            uint32_t delay = slot->delay_ms ? slot->delay_ms : 100;
+            slot->next_frame = runtime__now() + (delay < 20 ? 20 : delay);
+        }
+        return;
+    }
+}
+
+uint32_t browser_image_cache__frame_wait(const browser_image_cache_t *cache) {
+    uint64_t now = runtime__now();
+    uint32_t wait = UINT32_MAX;
+    for (size_t i = 0; i < BROWSER_IMAGE_CACHE_SLOTS; ++i) {
+        const browser_image_cache_slot_t *slot = &cache->slots[i];
+        if (!slot->visible || slot->next_frame == UINT64_MAX) continue;
+        if (slot->next_frame <= now) return 0;
+        uint64_t remaining = slot->next_frame - now;
+        if (remaining < wait) wait = (uint32_t)remaining;
+    }
+    return wait;
+}
+
+bool browser_image_cache__animate(browser_image_cache_t *cache) {
+    uint64_t now = runtime__now();
+    bool redraw = false;
+    for (size_t i = 0; i < BROWSER_IMAGE_CACHE_SLOTS; ++i) {
+        browser_image_cache_slot_t *slot = &cache->slots[i];
+        if (!slot->visible || slot->next_frame > now) continue;
+        bool looped = false;
+        bruce_result_t result = image__gif_increment(slot->gif, &looped);
+        if (result == BRUCE_OK) result = image__gif_frame(slot->gif, &slot->bitmap, &slot->delay_ms);
+        if (result != BRUCE_OK) {
+            browser_image_cache__release_bitmap(slot);
+            slot->bitmap_failed = true;
+            slot->bitmap_failure = result;
+            (void)notification__push(browser_image_cache__error(cache, slot->url, result), 4000);
+        } else if (looped && !slot->advanced) {
+            slot->next_frame = UINT64_MAX; /* Single-frame GIF. */
+            continue;
+        } else {
+            slot->advanced = true;
+            slot->next_frame = 0; /* Start the delay when this frame is drawn. */
+        }
+        redraw = true;
+    }
+    return redraw;
 }
 
 bruce_result_t browser_image_cache__peek(

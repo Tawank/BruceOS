@@ -59,10 +59,12 @@ static void gif__emit(gif_output_t *output, uint8_t color) {
     if (source_x >= output->source_width || source_y >= output->source_height) return;
     /* Fill the whole destination box this source pixel scales to, not just a single point, so
      * upscaling doesn't leave unwritten (background-colored) gaps between mapped pixels. */
-    uint32_t out_x0 = (uint32_t)(((uint64_t)source_x * output->canvas_width) / output->source_width);
-    uint32_t out_x1 = (uint32_t)((((uint64_t)source_x + 1) * output->canvas_width) / output->source_width);
-    uint32_t out_y0 = (uint32_t)(((uint64_t)source_y * output->canvas_height) / output->source_height);
-    uint32_t out_y1 = (uint32_t)((((uint64_t)source_y + 1) * output->canvas_height) / output->source_height);
+    /* Both dimensions fit in 16 bits and the bounds check above ensures
+     * x+1 and y+1 do too. Avoid software 64-bit division per pixel. */
+    uint32_t out_x0 = source_x * output->canvas_width / output->source_width;
+    uint32_t out_x1 = (source_x + 1) * output->canvas_width / output->source_width;
+    uint32_t out_y0 = source_y * output->canvas_height / output->source_height;
+    uint32_t out_y1 = (source_y + 1) * output->canvas_height / output->source_height;
     if (out_x1 <= out_x0) out_x1 = out_x0 + 1;
     if (out_y1 <= out_y0) out_y1 = out_y0 + 1;
     if (out_x1 > output->canvas_width) out_x1 = output->canvas_width;
@@ -74,40 +76,35 @@ static void gif__emit(gif_output_t *output, uint8_t color) {
 
 static bool gif__lzw(image_reader_t *reader, uint8_t minimum_code_size, gif_output_t *output) {
     if (minimum_code_size < 2 || minimum_code_size > 8) return false;
-    size_t compressed_start = reader->offset, compressed_size = 0;
-    uint8_t count = 1;
-    while (image__reader_read_u8(reader, &count) && count != 0) {
-        if (!image__reader_skip(reader, count)) return false;
-        compressed_size += count;
-    }
-    if (count != 0) return false;
-    uint8_t *compressed = memory__malloc(compressed_size);
+    /* Read the GIF sub-blocks in place. Copying an entire compressed
+     * frame into internal RAM on every tick can exceed the free heap. */
+    image_reader_t blocks = *reader;
+    if (!gif__skip_blocks(reader)) return false;
+    uint8_t remaining = 0;
     uint16_t *prefix = memory__malloc(GIF_DICTIONARY_SIZE * sizeof(*prefix));
     uint8_t *suffix = memory__malloc(GIF_DICTIONARY_SIZE);
     uint8_t *stack = memory__malloc(GIF_DICTIONARY_SIZE + 1);
-    if (compressed == NULL || prefix == NULL || suffix == NULL || stack == NULL) {
+    if (prefix == NULL || suffix == NULL || stack == NULL) {
         memory__free(stack);
         memory__free(suffix);
         memory__free(prefix);
-        memory__free(compressed);
         return false;
-    }
-    image_reader_t blocks = {.data = reader->data, .size = reader->size, .offset = compressed_start};
-    size_t copied = 0;
-    while (image__reader_read_u8(&blocks, &count) && count != 0) {
-        if (!image__reader_read(&blocks, compressed + copied, count)) break;
-        copied += count;
     }
     int clear = 1 << minimum_code_size, end = clear + 1, available = clear + 2;
     int code_size = minimum_code_size + 1, old_code = -1;
     uint8_t first = 0;
     uint32_t datum = 0;
     int bits = 0;
-    size_t input = 0;
     bool ok = true, saw_end = false;
-    while (input < copied || bits >= code_size) {
-        while (bits < code_size && input < copied) {
-            datum |= (uint32_t)compressed[input++] << bits;
+    for (;;) {
+        while (bits < code_size) {
+            /* skip_blocks validated every length and the zero terminator. */
+            if (!remaining) {
+                remaining = blocks.data[blocks.offset++];
+                if (!remaining) break;
+            }
+            datum |= (uint32_t)blocks.data[blocks.offset++] << bits;
+            remaining--;
             bits += 8;
         }
         if (bits < code_size) break;
@@ -166,7 +163,6 @@ static bool gif__lzw(image_reader_t *reader, uint8_t minimum_code_size, gif_outp
     memory__free(stack);
     memory__free(suffix);
     memory__free(prefix);
-    memory__free(compressed);
     return ok && saw_end && !output->invalid_output &&
            output->pixel_index == (size_t)output->frame_width * output->frame_height;
 }
@@ -281,9 +277,9 @@ static bruce_result_t gif__decode_next(bruce_gif_t *gif, bool *out_trailer) {
     }
 }
 
-bruce_result_t gif__open_memory(
+static bruce_result_t gif__open(
     const uint8_t *data, size_t size, const bruce_image_draw_options_t *options, const void *backing,
-    bruce_gif_t **out_gif
+    uint16_t box_width, uint16_t box_height, bruce_gif_t **out_gif
 ) {
     if (data == NULL || size < 13 || options == NULL || out_gif == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
     *out_gif = NULL;
@@ -316,15 +312,35 @@ bruce_result_t gif__open_memory(
         }
     }
     gif->frames_offset = gif->reader.offset;
-    image__fit_size(
-        gif->source_width, gif->source_height, options->fit, &gif->canvas_width, &gif->canvas_height
-    );
+    if (box_width && box_height) {
+        /* Composite straight into the requested box, avoiding a resize per frame. */
+        uint32_t w = gif->source_width, h = gif->source_height;
+        if ((uint32_t)box_width * h <= (uint32_t)box_height * w) {
+            gif->canvas_width = box_width;
+            gif->canvas_height = (uint16_t)(h * box_width / w);
+            if (!gif->canvas_height) gif->canvas_height = 1;
+        } else {
+            gif->canvas_width = (uint16_t)(w * box_height / h);
+            gif->canvas_height = box_height;
+            if (!gif->canvas_width) gif->canvas_width = 1;
+        }
+    } else {
+        image__fit_size(
+            gif->source_width, gif->source_height, options->fit, &gif->canvas_width, &gif->canvas_height
+        );
+    }
     if (gif->canvas_width == 0 || gif->canvas_height == 0 ||
         (size_t)gif->canvas_width > SIZE_MAX / ((size_t)gif->canvas_height * sizeof(*gif->canvas))) {
         image__gif_close(gif);
         return BRUCE_ERR_RESOURCE_LIMIT;
     }
-    gif->canvas = image__malloc_pixels((size_t)gif->canvas_width * gif->canvas_height * sizeof(*gif->canvas));
+    size_t bytes = (size_t)gif->canvas_width * gif->canvas_height * sizeof(*gif->canvas);
+    if (box_width) {
+        gif->canvas = (uint16_t *)memory__external_malloc_writable(bytes);
+        gif->external_canvas = gif->canvas != NULL;
+    } else {
+        gif->canvas = image__malloc_pixels(bytes);
+    }
     if (gif->canvas == NULL) {
         image__gif_close(gif);
         return BRUCE_ERR_NO_MEMORY;
@@ -338,6 +354,32 @@ bruce_result_t gif__open_memory(
     }
     if (backing != NULL) gif->backing = backing;
     *out_gif = gif;
+    return BRUCE_OK;
+}
+
+bruce_result_t gif__open_memory(
+    const uint8_t *data, size_t size, const bruce_image_draw_options_t *options, const void *backing,
+    bruce_gif_t **out_gif
+) {
+    return gif__open(data, size, options, backing, 0, 0, out_gif);
+}
+
+bruce_result_t image__gif_open_memory(
+    const void *data, size_t size, uint16_t box_width, uint16_t box_height,
+    bruce_display_color_t background, bruce_gif_t **out_gif
+) {
+    if (!box_width || !box_height) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_image_draw_options_t options = {.background = background};
+    return gif__open(data, size, &options, NULL, box_width, box_height, out_gif);
+}
+
+bruce_result_t image__gif_frame(const bruce_gif_t *gif, image_bitmap_t *out_frame, uint32_t *out_delay_ms) {
+    if (!gif || !gif->canvas || !out_frame) return BRUCE_ERR_INVALID_ARGUMENT;
+    *out_frame = (image_bitmap_t){
+        .pixels = gif->canvas, .width = gif->canvas_width, .height = gif->canvas_height,
+        .source_width = gif->source_width, .source_height = gif->source_height, .format = BRUCE_IMAGE_FORMAT_GIF
+    };
+    if (out_delay_ms) *out_delay_ms = gif->delay_ms;
     return BRUCE_OK;
 }
 
@@ -369,7 +411,8 @@ bruce_result_t image__gif_increment(bruce_gif_t *gif, bool *out_looped) {
 void image__gif_close(bruce_gif_t *gif) {
     if (gif == NULL) return;
     memory__free(gif->restore_canvas);
-    memory__free(gif->canvas);
+    if (gif->external_canvas) (void)memory__external_free(gif->canvas);
+    else memory__free(gif->canvas);
     if (gif->backing != NULL) (void)memory__external_free(gif->backing);
     memory__free(gif);
 }

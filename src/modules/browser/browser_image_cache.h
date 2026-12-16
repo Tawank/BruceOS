@@ -1,14 +1,10 @@
 #pragma once
 
 /*
- * Small bounded cache of fetched inline images, keyed by URL. Only the navigation logo loads
- * automatically. Other images load on demand. browser_render.c
- * only ever calls browser_image_cache__peek() while drawing, which never
- * touches the network -- a page with several images scrolls just as fast as
- * one with none. browser_app.c calls browser_image_cache__get() when the user
- * highlights an image and presses Select, which starts a background fetch;
- * browser_image_cache__poll() reports when it lands. After that, the cache decodes and box-fits it once into a memory__external-backed RGB565 bitmap. Redraws borrow that fitted bitmap and perform no
- * image decoding, scaling, or allocation. The slot also keeps the original
+ * Bounded cache of inline images, keyed by URL. Only the navigation logo
+ * loads automatically. The renderer borrows fitted bitmaps and marks visible
+ * GIFs for playback. Frame decoding runs in the app loop, outside layout and
+ * drawing. Each slot keeps the original
  * fetched bytes around (see browser_image_cache__save()/__raw()) so a loaded
  * image can be written out to storage, or put on the clipboard, as the real
  * file it is, not the decoded pixel data.
@@ -57,6 +53,16 @@ bool browser_image_cache__poll(browser_image_cache_t *cache, const char **out_ur
 
 /* True while a background image fetch is running. */
 bool browser_image_cache__loading(const browser_image_cache_t *cache);
+
+/* Start a visibility pass and mark the bitmaps actually drawn. Layout-only
+ * peeks must not wake animations below or above the viewport. */
+void browser_image_cache__begin_frame(browser_image_cache_t *cache);
+void browser_image_cache__shown(browser_image_cache_t *cache, const image_bitmap_t *bitmap);
+
+/* Time until the next visible GIF frame, or UINT32_MAX when idle. */
+uint32_t browser_image_cache__frame_wait(const browser_image_cache_t *cache);
+/* Advances each due animation once. True when the page needs redrawing. */
+bool browser_image_cache__animate(browser_image_cache_t *cache);
 
 /* Borrows an already-fitted bitmap without fetching, decoding, scaling, or
  * allocating. Returns BRUCE_ERR_NOT_FOUND until get() succeeds. */

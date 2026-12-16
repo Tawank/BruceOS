@@ -277,6 +277,7 @@ static void browser_render__draw_image_token(
             (int16_t)draw_x, (int16_t)draw_y, bitmap->pixels, (int16_t)bitmap->width, (int16_t)bitmap->height
         );
         if (result == BRUCE_OK) {
+            browser_image_cache__shown(ctx->image_cache, bitmap);
             if (selected) {
                 (void)display__draw_rect(box_x, screen_y, box_w, token->line_height, ctx->theme->primary);
             }
@@ -396,6 +397,7 @@ static void browser_render__draw_nav_header(
     if (doc->logo_image >= 0 &&
         browser_image_cache__peek(ctx->image_cache, doc->images[doc->logo_image].url, &logo) == BRUCE_OK &&
         logo->width <= token->x - 8 && logo->height <= h) {
+        browser_image_cache__shown(ctx->image_cache, logo);
         (void)display__draw_rgb_bitmap(x + 4, y + (h - logo->height) / 2, logo->pixels, logo->width, logo->height);
     } else {
         int16_t cw, ch;
@@ -578,6 +580,7 @@ bruce_result_t browser_render__draw(
         .y_top = browser_render__chrome_height(),
         .view_height = browser_render__view_height(),
     };
+    browser_image_cache__begin_frame(image_cache);
     if (ctx.view_height > 0) {
         if (doc->block_count > 0) browser_render__draw_blocks(doc, view, image_cache, char_width, char_height);
         browser_layout__walk(

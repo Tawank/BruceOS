@@ -3,7 +3,6 @@
 #include <stdio.h>
 
 #include "core/display/display.h"
-#include "core/image/gif/gif.h"
 #include "core_sdk/app_runner.h"
 #include "core_sdk/display.h"
 #include "core_sdk/environment.h"
@@ -102,12 +101,16 @@ bool selftest__run_image_decode_case(void) {
     uint32_t delay_ms = 0;
     bool looped = false;
     if (valid) {
-        valid = gif__open_memory(animated_gif, sizeof(animated_gif), &options, NULL, &gif) == BRUCE_OK &&
+        image_bitmap_t frame = {0};
+        valid = image__gif_open_memory(animated_gif, sizeof(animated_gif), 4, 2, BRUCE_COLOR_BLACK, &gif) == BRUCE_OK &&
+                image__gif_frame(gif, &frame, &delay_ms) == BRUCE_OK && delay_ms == 50 &&
+                frame.width == 2 && frame.height == 2 && frame.pixels[0] == BRUCE_COLOR_RED &&
                 image__gif_draw(gif, &delay_ms) == BRUCE_OK && delay_ms == 50 &&
                 image__gif_increment(gif, &looped) == BRUCE_OK && !looped &&
                 image__gif_draw(gif, &delay_ms) == BRUCE_OK &&
                 display__test_read_pixel(0, 0, &pixel) == BRUCE_OK && pixel == BRUCE_COLOR_BLUE &&
-                image__gif_increment(gif, &looped) == BRUCE_OK && looped;
+                frame.pixels[0] == BRUCE_COLOR_BLUE &&
+                image__gif_increment(gif, &looped) == BRUCE_OK && looped && frame.pixels[0] == BRUCE_COLOR_RED;
     }
     image__gif_close(gif);
     if (valid) {

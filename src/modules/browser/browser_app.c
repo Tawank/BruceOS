@@ -401,7 +401,7 @@ static void browser_app__move_up(browser_app_state_t *state) {
     browser_app__move_chrome(state, -1);
 }
 
-static void browser_app__edit_url(browser_app_state_t *state);
+static void browser_app__url_menu(browser_app_state_t *state);
 
 /* Select on the top bar: back, forward, or a new URL. */
 static void browser_app__press_chrome(browser_app_state_t *state) {
@@ -409,7 +409,7 @@ static void browser_app__press_chrome(browser_app_state_t *state) {
     switch (state->view.chrome_focus) {
     case BROWSER_CHROME_BACK: url = browser_history__back(state->history); break;
     case BROWSER_CHROME_FORWARD: url = browser_history__forward(state->history); break;
-    default: browser_app__edit_url(state); return;
+    default: browser_app__url_menu(state); return;
     }
     if (url != NULL) browser_app__navigate(state, url, false);
 }
@@ -465,6 +465,28 @@ static void browser_app__edit_url(browser_app_state_t *state) {
     if (dialog__text_input("Go to URL", NULL, buffer, false, buffer, sizeof(buffer)) != BRUCE_OK) return;
     if (buffer[0] == '\0') return;
     browser_app__navigate(state, buffer, true);
+}
+
+/* Keep favourite labels short for small screens. */
+static void browser_app__url_menu(browser_app_state_t *state) {
+    static const bruce_dialog_choice_t choices[] = {
+        {.label = "Cancel", .value = "cancel", .icon_name = "close"},
+        {.label = "Enter URL", .value = "edit", .icon_name = "pencil"},
+        {.label = "bruce.computer", .value = BROWSER_HOME_URL, .icon_name = "web"},
+        {.label = "wiki.bruce.computer", .value = "https://wiki.bruce.computer/", .icon_name = "web"},
+        {.label = "Bruce Forum", .value = "https://forum.bruce.computer/", .icon_name = "web"},
+        {.label = "Bruce App Store", .value = "https://bruce.computer/appstore", .icon_name = "web"},
+        {.label = "ESP-IDF Docs (ESP32)",
+         .value = "https://docs.espressif.com/projects/esp-idf/en/latest/esp32/",
+         .icon_name = "web"},
+        {.label = "Hackaday", .value = "https://hackaday.com/", .icon_name = "web"},
+    };
+    size_t selected = 0;
+    if (dialog__choice("Favourites", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected) != BRUCE_OK)
+        return;
+    if (selected == 0) return;
+    if (selected == 1) browser_app__edit_url(state);
+    else browser_app__navigate(state, choices[selected].value, true);
 }
 
 static void browser_app__show_keybindings(void) {
@@ -878,7 +900,7 @@ static void browser_app__tap(browser_app_state_t *state, int x, int y, bool held
                           : button > 0 ? browser_history__forward(state->history)
                                        : NULL;
         if (url != NULL) browser_app__navigate(state, url, false);
-        else if (button == 0) browser_app__edit_url(state);
+        else if (button == 0) browser_app__url_menu(state);
         return;
     }
     int link = -1, image = -1;
@@ -1053,7 +1075,10 @@ int browser_app_main(int argc, char **argv) {
     for (;;) {
         bruce_input_event_t event;
         bool busy = browser_app__busy(&state);
-        bruce_result_t read_result = input__read(&event, busy ? BROWSER_BUSY_POLL_MS : UINT32_MAX);
+        uint32_t wait = state.phase == BROWSER_LOAD_IDLE
+                            ? browser_image_cache__frame_wait(state.image_cache) : UINT32_MAX;
+        if (busy && wait > BROWSER_BUSY_POLL_MS) wait = BROWSER_BUSY_POLL_MS;
+        bruce_result_t read_result = input__read(&event, wait);
         if (busy) browser_app__step(&state);
         if (read_result == BRUCE_ERR_NOT_FOREGROUND) {
             if (display__await_redraw()) {
@@ -1069,6 +1094,8 @@ int browser_app_main(int argc, char **argv) {
             }
             break;
         }
+        if (state.phase == BROWSER_LOAD_IDLE && browser_image_cache__animate(state.image_cache))
+            browser_app__redraw(&state);
         if (read_result != BRUCE_OK) continue;
         if (event.type == BRUCE_INPUT_TOUCH) {
             if (browser_app__handle_touch(&state, &event)) browser_app__redraw(&state);

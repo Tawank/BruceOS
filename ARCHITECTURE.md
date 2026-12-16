@@ -1480,7 +1480,9 @@ frames, and remains open until input. File manager image viewing and
 terminal/serial direct paths use this same loader. Callers can independently
 open, draw, increment (looping at the trailer), and close an animated GIF with
 the `image__gif_*` API; drawing reports the current frame delay and leaves
-presentation to the caller.
+presentation to the caller. `image__gif_open_memory()` borrows encoded bytes
+until close and composites directly into a fitted canvas. `image__gif_frame()`
+returns a borrowed view of the current frame and its delay.
 
 HTML Core (`core/html`, `core_sdk/html.h`) is a small, hardware-independent
 streaming extractor, not a DOM: it is fed HTML a chunk at a time (directly
@@ -1508,7 +1510,11 @@ items over a shared text pool, capped and truncated rather than unbounded.
 calls, reused both to draw and to measure content height/a link's on-screen
 position; `modules/browser/browser_render.c` is the only file that calls
 `core_sdk/display.h`, drawing the top URL/back-forward chrome bar and the
-current scrolled page, highlighting the selected link. The browser replaces
+current scrolled page, highlighting the selected link. Selecting or tapping
+the URL bar opens Favourites with Cancel, Enter URL, the Bruce homepage,
+Bruce Wiki, Bruce Forum, Bruce App Store, ESP-IDF documentation for ESP32
+and Hackaday. The `g` shortcut and Go to URL in the page menu open
+the editor directly. The browser replaces
 navigation regions with one compact header. It fetches the site logo in the
 background and shows the page title as a fallback. Selecting the hamburger
 button or pressing `n` opens a navigation popup. Nested navigation sections
@@ -1528,10 +1534,10 @@ Other inline images load on Select through a bounded per-URL cache
 (`modules/browser/browser_image_cache.c`). The encoded download limit per
 image is 2 MiB with PSRAM and 256 KiB without it. A failed manual load
 shows a notification, including when the cache remembers the failure.
-Explicitly loading an image decodes
-it once and uses `image__bitmap_resize()` to retain a box-fitted RGB565 bitmap;
-subsequent redraws borrow and draw that bitmap directly, with no decode, scale,
-or allocation in the scrolling path. Up/Down navigate directly among visible
+Static images are decoded and fitted once. Loaded animated GIFs loop while
+visible, using their frame delays with a 20 ms minimum and a 100 ms default
+for zero delay. Offscreen GIFs stop advancing. Save and Copy use the original
+encoded file. Redraws borrow the fitted RGB565 pixels directly. Up/Down navigate directly among visible
 links, treating a wrapped multi-line
 link as one target; when no target is visible in that direction they scroll
 one rendered row, and only scroll within a selected link to reveal a clipped

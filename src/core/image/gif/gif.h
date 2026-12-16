@@ -14,6 +14,7 @@ struct bruce_gif {
     uint16_t global_palette[256];
     size_t global_palette_count;
     uint16_t *canvas;
+    bool external_canvas;
     uint16_t *restore_canvas;
     bruce_image_draw_options_t options;
     const void *backing; /* Non-NULL when data/canvas came from memory__external_malloc(). */

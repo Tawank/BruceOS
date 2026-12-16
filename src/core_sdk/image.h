@@ -160,6 +160,25 @@ bruce_result_t image__gif_open(
 );
 
 /**
+ * @brief Opens GIF bytes and fits the animation into a nonzero bounding box.
+ *
+ * The caller keeps data alive and unchanged until image__gif_close(). The
+ * decoder owns the scaled canvas and starts on the first frame.
+ */
+bruce_result_t image__gif_open_memory(
+    const void *data, size_t size, uint16_t box_width, uint16_t box_height,
+    bruce_display_color_t background, bruce_gif_t **out_gif
+);
+
+/**
+ * @brief Borrows the current RGB565 frame and optionally its delay in ms.
+ *
+ * Never release or modify the returned pixels. The canvas is updated in
+ * place by image__gif_increment() and freed by image__gif_close().
+ */
+bruce_result_t image__gif_frame(const bruce_gif_t *gif, image_bitmap_t *out_frame, uint32_t *out_delay_ms);
+
+/**
  * @brief Draws the current composited frame and optionally returns its display time.
  *
  * @param gif GIF object to draw.
@@ -179,7 +198,7 @@ bruce_result_t image__gif_draw(bruce_gif_t *gif, uint32_t *out_delay_ms);
 bruce_result_t image__gif_increment(bruce_gif_t *gif, bool *out_looped);
 
 /**
- * @brief Closes a GIF object opened by image__gif_open().
+ * @brief Closes a GIF opened from storage or memory.
  *
  * @param gif GIF object to close.
  */
