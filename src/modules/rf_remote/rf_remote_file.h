@@ -65,7 +65,8 @@ void rf_remote__free(rf_remote_t *remote);
 
 /* Adds `path`'s signals after the others. */
 bruce_result_t rf_remote__add_file(rf_remote_t *remote, const char *path);
-void rf_remote__move(rf_remote_t *remote, size_t index, bool up);
+/* Puts the signals in `order`: their indices, each once, e.g. from dialog__reorder(). */
+bruce_result_t rf_remote__reorder(rf_remote_t *remote, const size_t *order);
 void rf_remote__remove(rf_remote_t *remote, size_t index);
 
 /* By its name, else by its number from 1; NULL when neither. */

@@ -228,8 +228,7 @@ static int config_app__clock_cli(
 }
 
 /* Swaps the startup app at `from` with the one at `to` and persists the
- * whole list in one write. Shared by the "up"/"down" CLI actions and the
- * GUI's per-item "Move up"/"Move down" choices. */
+ * whole list in one write, for the "up"/"down" CLI actions. */
 static bruce_result_t config_app__startup_move(size_t from, size_t to) {
     const bruce_config_startup_apps_t *apps = config__get_startup_apps();
     if (apps == NULL || from >= apps->count || to >= apps->count) return BRUCE_ERR_INVALID_ARGUMENT;
@@ -1580,20 +1579,38 @@ static int config_app__mobile_cli(ArgParser *mobile) {
     return BRUCE_OK;
 }
 
-/* Per-item action sheet for one startup app: reorder it, remove it, or back
- * out unchanged. `index`/`count` place it within the current list so
- * "Move up"/"Move down" can be hidden at either edge. A successful move
- * updates `out_list_selected` to keep that entry selected in the list. */
+/* Reorders the startup apps, starting with `index` picked up, and persists
+ * the new order in one write; `out_list_selected` follows that app. */
+static bruce_result_t config_app__startup_reorder_gui(size_t index, size_t *out_list_selected) {
+    const bruce_config_startup_apps_t *apps = config__get_startup_apps();
+    if (apps == NULL || apps->count == 0) return BRUCE_OK;
+    bruce_dialog_choice_t choices[BRUCE_CONFIG_STARTUP_APP_MAX_COUNT];
+    size_t order[BRUCE_CONFIG_STARTUP_APP_MAX_COUNT];
+    for (size_t i = 0; i < apps->count; ++i) {
+        choices[i] = (bruce_dialog_choice_t){.label = apps->items[i], .value = apps->items[i]};
+        order[i] = i;
+    }
+    bruce_result_t result = dialog__reorder("Reorder - Save is at the top", choices, apps->count, order, index, BRUCE_DIALOG_WINDOW);
+    if (result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
+    if (result != BRUCE_OK) return result;
+    const char *names[BRUCE_CONFIG_STARTUP_APP_MAX_COUNT];
+    for (size_t i = 0; i < apps->count; ++i) {
+        names[i] = apps->items[order[i]];
+        if (order[i] == index) *out_list_selected = i;
+    }
+    return config__set_startup_apps(names, apps->count);
+}
+
+/* Per-item action sheet for one startup app: reorder the list, remove it, or
+ * back out unchanged. A reorder updates `out_list_selected` to keep that
+ * entry selected in the list. */
 static bruce_result_t
 config_app__startup_item_gui(const char *name, size_t index, size_t count, size_t *out_list_selected) {
-    bruce_dialog_choice_t choices[4];
+    bruce_dialog_choice_t choices[3];
     size_t n = 0;
-    bool has_up = index > 0;
-    bool has_down = index + 1 < count;
-    size_t up_index = n;
-    if (has_up) choices[n++] = (bruce_dialog_choice_t){.label = "Move up", .value = "up"};
-    size_t down_index = n;
-    if (has_down) choices[n++] = (bruce_dialog_choice_t){.label = "Move down", .value = "down"};
+    bool has_reorder = count > 1;
+    size_t reorder_index = n;
+    if (has_reorder) choices[n++] = (bruce_dialog_choice_t){.label = "Reorder", .value = "reorder"};
     size_t remove_index = n;
     choices[n++] = (bruce_dialog_choice_t){.label = "Remove", .value = "remove"};
     size_t back_index = n;
@@ -1603,16 +1620,7 @@ config_app__startup_item_gui(const char *name, size_t index, size_t count, size_
     bruce_result_t result = dialog__choice_ex(name, NULL, choices, n, &selected, BRUCE_DIALOG_WINDOW);
     if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == back_index)) return BRUCE_OK;
     if (result != BRUCE_OK) return result;
-    if (has_up && selected == up_index) {
-        bruce_result_t move_result = config_app__startup_move(index, index - 1);
-        if (move_result == BRUCE_OK) *out_list_selected = index - 1;
-        return move_result;
-    }
-    if (has_down && selected == down_index) {
-        bruce_result_t move_result = config_app__startup_move(index, index + 1);
-        if (move_result == BRUCE_OK) *out_list_selected = index + 1;
-        return move_result;
-    }
+    if (has_reorder && selected == reorder_index) return config_app__startup_reorder_gui(index, out_list_selected);
     if (selected == remove_index) return config__remove_startup_app(name);
     return BRUCE_OK;
 }

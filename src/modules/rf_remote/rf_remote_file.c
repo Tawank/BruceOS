@@ -322,13 +322,19 @@ bruce_result_t rf_remote__save(rf_remote_t *remote, const char *path) {
 
 /* ---- Editing ---- */
 
-void rf_remote__move(rf_remote_t *remote, size_t index, bool up) {
-    size_t other = up ? index - 1 : index + 1;
-    if (index >= remote->count || (up && index == 0) || other >= remote->count) return;
-    rf_remote_signal_t swap = remote->signals[index];
-    remote->signals[index] = remote->signals[other];
-    remote->signals[other] = swap;
-    remote->changed = true;
+bruce_result_t rf_remote__reorder(rf_remote_t *remote, const size_t *order) {
+    if (remote->count == 0) return BRUCE_OK;
+    rf_remote_signal_t *sorted = memory__malloc(remote->count * sizeof(*sorted));
+    if (sorted == NULL) return BRUCE_ERR_NO_MEMORY;
+    bool changed = false;
+    for (size_t i = 0; i < remote->count; ++i) {
+        sorted[i] = remote->signals[order[i]];
+        changed = changed || order[i] != i;
+    }
+    memcpy(remote->signals, sorted, remote->count * sizeof(*sorted));
+    memory__free(sorted);
+    remote->changed = remote->changed || changed;
+    return BRUCE_OK;
 }
 
 void rf_remote__remove(rf_remote_t *remote, size_t index) {

@@ -176,22 +176,45 @@ static void rf_remote_app__delete(rf_remote_app__gui_t *gui, size_t index) {
     if (gui->selected >= gui->remote.count && gui->selected > 0) gui->selected--;
 }
 
+/* Reorders the buttons, starting with `index` picked up; it stays selected. */
+static void rf_remote_app__reorder(rf_remote_app__gui_t *gui, size_t index) {
+    rf_remote_t *remote = &gui->remote;
+    bruce_dialog_choice_t *choices = memory__calloc(remote->count, sizeof(*choices));
+    size_t *order = memory__calloc(remote->count, sizeof(*order));
+    if (choices != NULL && order != NULL) {
+        for (size_t i = 0; i < remote->count; ++i) {
+            choices[i] = (bruce_dialog_choice_t){
+                .label = remote->signals[i].name, .icon_name = rf_remote_app__icon(&remote->signals[i])
+            };
+            order[i] = i;
+        }
+        if (dialog__reorder("Reorder - Save is at the top", choices, remote->count, order, index, BRUCE_DIALOG_WINDOW) ==
+                BRUCE_OK &&
+            rf_remote__reorder(remote, order) == BRUCE_OK) {
+            for (size_t i = 0; i < remote->count; ++i) {
+                if (order[i] == index) gui->selected = i;
+            }
+        }
+    }
+    memory__free(choices);
+    memory__free(order);
+}
+
 /* A button's menu: unlocked, or a long press. */
 static void rf_remote_app__edit(rf_remote_app__gui_t *gui, size_t index) {
-    enum { SEND, RENAME, ICON, UP, DOWN, DELETE, BACK, ENTRIES };
+    enum { SEND, RENAME, ICON, REORDER, DELETE, BACK, ENTRIES };
     rf_remote_signal_t *signal = &gui->remote.signals[index];
     const bruce_dialog_choice_t all[ENTRIES] = {
         [SEND] = {.label = "Send", .icon_name = "send"},
         [RENAME] = {.label = "Rename", .icon_name = "pencil"},
         [ICON] = {.label = "Change icon", .icon_name = rf_remote_app__icon(signal)},
-        [UP] = {.label = "Move up", .icon_name = "arrow-up"},
-        [DOWN] = {.label = "Move down", .icon_name = "arrow-down"},
+        [REORDER] = {.label = "Reorder", .icon_name = "arrow-up-down"},
         [DELETE] = {.label = "Delete", .icon_name = "delete"},
         [BACK] = {.label = "Back"},
     };
     const bool shown[ENTRIES] = {
-        [SEND] = true, [RENAME] = true, [ICON] = true, [UP] = index > 0,
-        [DOWN] = index + 1 < gui->remote.count, [DELETE] = true, [BACK] = true,
+        [SEND] = true, [RENAME] = true, [ICON] = true, [REORDER] = gui->remote.count > 1,
+        [DELETE] = true, [BACK] = true,
     };
     bruce_dialog_choice_t choices[ENTRIES];
     int ids[ENTRIES];
@@ -216,11 +239,7 @@ static void rf_remote_app__edit(rf_remote_app__gui_t *gui, size_t index) {
         }
         break;
     }
-    case UP:
-    case DOWN:
-        rf_remote__move(&gui->remote, index, ids[selected] == UP);
-        gui->selected = ids[selected] == UP ? index - 1 : index + 1;
-        break;
+    case REORDER: rf_remote_app__reorder(gui, index); break;
     case DELETE: rf_remote_app__delete(gui, index); break;
     default: break;
     }
