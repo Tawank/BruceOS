@@ -96,7 +96,11 @@ static size_t js_loader__vm_memory_size(void) {
     bruce_memory_stats_t stats;
     if (memory__get_stats(&stats) != BRUCE_OK) return JS_LOADER_VM_MEMORY_PREFERRED;
 
-    size_t largest = stats.internal_largest_block;
+    /* memory__malloc() serves from PSRAM when present (always, under
+     * BRUCE_MEMORY_FORCE_PSRAM), so size against whichever pool is larger. */
+    size_t largest = stats.internal_largest_block > stats.psram_largest_block
+                         ? stats.internal_largest_block
+                         : stats.psram_largest_block;
     if (largest >= 150000u) return JS_LOADER_VM_MEMORY_PREFERRED;
     if (largest <= 8192u) return 0;
     size_t adaptive = largest / 2u < 65536u ? largest - 8192u : 65536u;
