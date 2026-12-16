@@ -35,6 +35,8 @@ typedef struct {
 } bruce_config_wifi_credential_t;
 
 #define BRUCE_CONFIG_STARTUP_APP_MAX_COUNT 8
+/* One command, e.g. "BG=1 remote listen /BruceIR/tv.ir". */
+#define BRUCE_CONFIG_STARTUP_APP_MAX_LEN 96
 #define BRUCE_CONFIG_HOTKEY_MAX_COUNT 16
 #define BRUCE_CONFIG_HOTKEY_MAX_LEN 32
 #define BRUCE_CONFIG_HOTKEY_ACTION_MAX_LEN 64

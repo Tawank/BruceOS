@@ -445,10 +445,10 @@ static bool ir__normalize_hex(const char *text, char *out, size_t out_size) {
     return used > 0;
 }
 
-bruce_result_t
-ir__transmit_parsed(const char *protocol, const char *address_hex, const char *command_hex, uint8_t repeats) {
-    bruce_result_t permission = permission__check(BRUCE_PERMISSION_IR);
-    if (permission != BRUCE_OK) return permission;
+/* A Flipper record's address and command as the frame ir__transmit() sends. */
+static bruce_result_t ir__parsed_frame(
+    const char *protocol, const char *address_hex, const char *command_hex, uint32_t *out_frame, uint8_t *out_bits
+) {
     if (protocol == NULL || address_hex == NULL || command_hex == NULL) { return BRUCE_ERR_INVALID_ARGUMENT; }
     char normalized_address[9];
     char normalized_command[9];
@@ -476,9 +476,133 @@ ir__transmit_parsed(const char *protocol, const char *address_hex, const char *c
     } else {
         return BRUCE_ERR_UNSUPPORTED;
     }
+    *out_frame = frame;
+    *out_bits = bits;
+    return BRUCE_OK;
+}
+
+bruce_result_t
+ir__transmit_parsed(const char *protocol, const char *address_hex, const char *command_hex, uint8_t repeats) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_IR);
+    if (permission != BRUCE_OK) return permission;
+    uint32_t frame = 0;
+    uint8_t bits = 0;
+    bruce_result_t result = ir__parsed_frame(protocol, address_hex, command_hex, &frame, &bits);
+    if (result != BRUCE_OK) return result;
     char payload[9];
     snprintf(payload, sizeof(payload), "%08" PRIX32, frame);
     return ir__transmit(payload, protocol, bits, repeats);
+}
+
+/* One record's fields, as views into its text; `length` 0 when absent. */
+typedef struct {
+    const char *start;
+    size_t length;
+} ir__field_t;
+
+typedef struct {
+    ir__field_t type, protocol, value, address, command, data;
+} ir__record_fields_t;
+
+/* The first record's fields; a second record's "name:" ends it. */
+static void ir__record_fields(const char *record, ir__record_fields_t *out) {
+    memset(out, 0, sizeof(*out));
+    bool named = false;
+    for (const char *line = record; line != NULL && *line != '\0';) {
+        const char *end = strchr(line, '\n');
+        size_t length = end != NULL ? (size_t)(end - line) : strlen(line);
+        const char *colon = memchr(line, ':', length);
+        if (colon != NULL) {
+            size_t key_length = (size_t)(colon - line);
+            const char *field = colon + 1;
+            while (field < line + length && isspace((unsigned char)*field)) field++;
+            size_t field_length = (size_t)(line + length - field);
+            while (field_length > 0 && isspace((unsigned char)field[field_length - 1])) field_length--;
+            ir__field_t value = {field, field_length};
+#define IR__KEY(name) (key_length == sizeof(name) - 1 && strncasecmp(line, name, key_length) == 0)
+            if (IR__KEY("name")) {
+                if (named) break;
+                named = true;
+            } else if (IR__KEY("type")) out->type = value;
+            else if (IR__KEY("protocol")) out->protocol = value;
+            else if (IR__KEY("value") || IR__KEY("state")) out->value = value;
+            else if (IR__KEY("address")) out->address = value;
+            else if (IR__KEY("command")) out->command = value;
+            else if (IR__KEY("data")) out->data = value;
+#undef IR__KEY
+        }
+        line = end != NULL ? end + 1 : NULL;
+    }
+}
+
+static bool ir__field_copy(const ir__field_t *field, char *out, size_t size) {
+    if (field->length == 0 || field->length >= size) return false;
+    memcpy(out, field->start, field->length);
+    out[field->length] = '\0';
+    return true;
+}
+
+/* A parsed record's frame: its value, or its address and command. */
+static bool ir__record_frame(const ir__record_fields_t *fields, uint32_t *out_frame) {
+    char text[24];
+    if (ir__field_copy(&fields->value, text, sizeof(text))) {
+        char hex[17];
+        if (!ir__normalize_hex(text, hex, sizeof(hex))) return false;
+        *out_frame = (uint32_t)strtoull(hex, NULL, 16);
+        return true;
+    }
+    char protocol[16], address[24], command[24];
+    uint8_t bits = 0;
+    return ir__field_copy(&fields->protocol, protocol, sizeof(protocol)) &&
+           ir__field_copy(&fields->address, address, sizeof(address)) &&
+           ir__field_copy(&fields->command, command, sizeof(command)) &&
+           ir__parsed_frame(protocol, address, command, out_frame, &bits) == BRUCE_OK;
+}
+
+/* The next timing in [*at, end), moving past it; false at its end. */
+static bool ir__next_timing(const char **at, const char *end, unsigned long *out) {
+    while (*at < end && isspace((unsigned char)**at)) (*at)++;
+    if (*at >= end || !isdigit((unsigned char)**at)) return false;
+    char *next = NULL;
+    *out = strtoul(*at, &next, 10);
+    *at = next;
+    return true;
+}
+
+/* Raw timings alike within a quarter (and 60 us); one may have a timing
+ * more at the end, the gap a capture doesn't end with. */
+static bool ir__raw_alike(const ir__field_t *a, const ir__field_t *b) {
+    const char *x = a->start, *x_end = a->start + a->length;
+    const char *y = b->start, *y_end = b->start + b->length;
+    size_t compared = 0;
+    unsigned long p = 0, q = 0;
+    for (;;) {
+        bool x_more = ir__next_timing(&x, x_end, &p), y_more = ir__next_timing(&y, y_end, &q);
+        if (!x_more || !y_more) {
+            if (x_more || y_more) { /* That one may be the last. */
+                unsigned long extra = 0;
+                if (x_more ? ir__next_timing(&x, x_end, &extra) : ir__next_timing(&y, y_end, &extra)) return false;
+            }
+            return compared >= 6;
+        }
+        unsigned long high = p > q ? p : q, low = p > q ? q : p;
+        if (high - low > high / 4u + 60u) return false;
+        compared++;
+    }
+}
+
+bool ir__record_matches(const char *record, const char *heard) {
+    if (record == NULL || heard == NULL) return false;
+    ir__record_fields_t a, b;
+    ir__record_fields(record, &a);
+    ir__record_fields(heard, &b);
+    if (a.type.length == 0 || b.type.length == 0) return false;
+    bool a_raw = a.type.length == 3 && strncasecmp(a.type.start, "raw", 3) == 0;
+    bool b_raw = b.type.length == 3 && strncasecmp(b.type.start, "raw", 3) == 0;
+    if (a_raw != b_raw) return false;
+    if (a_raw) return a.data.length > 0 && b.data.length > 0 && ir__raw_alike(&a.data, &b.data);
+    uint32_t a_frame = 0, b_frame = 0;
+    return ir__record_frame(&a, &a_frame) && ir__record_frame(&b, &b_frame) && a_frame == b_frame;
 }
 
 static bruce_result_t ir__send_file_record(char *record, uint8_t repeats) {

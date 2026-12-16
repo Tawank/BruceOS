@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core_sdk/config.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/icon.h"
 #include "core_sdk/ir.h"
@@ -14,6 +15,7 @@
 #include "core_sdk/stdio.h"
 #include "core_sdk/storage.h"
 #include "remote_file.h"
+#include "remote_listen.h"
 
 #define REMOTE_APP__TITLE "Remote"
 #define REMOTE_APP__RF_DIR "/BruceRF" /* Where the scanner saves, and new remotes go. */
@@ -289,8 +291,60 @@ static void remote_app__add_from_file(remote_app__gui_t *gui) {
 }
 
 /* The last button's menu. True to leave. */
+/* ---- Starting as a remote for BruceOS itself ---- */
+
+#define REMOTE_APP__LISTEN_COMMAND "BG=1 remote listen "
+
+/* Whether startup already runs `remote listen` on `path`. */
+static bool remote_app__in_startup(const char *path) {
+    const bruce_config_startup_apps_t *apps = config__get_startup_apps();
+    for (size_t i = 0; apps != NULL && i < apps->count; ++i) {
+        const char *listen = strstr(apps->items[i], "remote listen ");
+        if (listen == NULL) continue;
+        const char *file = listen + strlen("remote listen ");
+        size_t length = strlen(path);
+        if (*file == '"') file++;
+        if (strncmp(file, path, length) == 0 && (file[length] == '\0' || file[length] == '"')) return true;
+    }
+    return false;
+}
+
+/* Adds "BG=1 remote listen <path>" to the startup apps, once: from the
+ * next boot this remote's UP, DOWN, ... buttons drive BruceOS. */
+static void remote_app__add_to_startup(remote_app__gui_t *gui) {
+    if (remote_listen__key_buttons(&gui->remote) == 0) {
+        remote_app__error("No button is named UP, DOWN, LEFT, RIGHT, OK, BACK or EXIT: rename them first");
+        return;
+    }
+    /* It listens for what the file holds. */
+    if (gui->remote.changed && !remote_app__save(gui)) return;
+    if (remote_app__in_startup(gui->path)) {
+        (void)dialog__message(BRUCE_DIALOG_INFO, REMOTE_APP__TITLE, "It's already in the startup apps");
+        return;
+    }
+    char command[BRUCE_CONFIG_STARTUP_APP_MAX_LEN + 2];
+    int length = strchr(gui->path, ' ') != NULL
+                     ? snprintf(command, sizeof(command), REMOTE_APP__LISTEN_COMMAND "\"%s\"", gui->path)
+                     : snprintf(command, sizeof(command), REMOTE_APP__LISTEN_COMMAND "%s", gui->path);
+    if (length < 0 || (size_t)length > BRUCE_CONFIG_STARTUP_APP_MAX_LEN) {
+        remote_app__error("Its path is too long for a startup app");
+        return;
+    }
+    bruce_result_t result = config__add_startup_app(command);
+    if (result == BRUCE_OK) {
+        (void)dialog__message(BRUCE_DIALOG_SUCCESS, REMOTE_APP__TITLE,
+                              "Added: from the next start this remote controls BruceOS");
+    } else if (result == BRUCE_ERR_RESOURCE_LIMIT) {
+        remote_app__error("The startup apps are full: remove one in Config first");
+    } else {
+        char text[64];
+        snprintf(text, sizeof(text), "Adding failed: %s", result__to_string(result));
+        remote_app__error(text);
+    }
+}
+
 static bool remote_app__options(remote_app__gui_t *gui) {
-    enum { LOCK, VIEW, ADD, SAVE, EXIT, BACK };
+    enum { LOCK, VIEW, ADD, STARTUP, SAVE, EXIT, BACK };
     remote_t *remote = &gui->remote;
     const bruce_dialog_choice_t choices[] = {
         [LOCK] = {.label = gui->unlocked ? "Lock" : "Unlock to edit",
@@ -298,6 +352,7 @@ static bool remote_app__options(remote_app__gui_t *gui) {
         [VIEW] = {.label = remote->grid ? "Show as list" : "Show as grid",
                   .icon_name = remote->grid ? "view-list" : "view-grid"},
         [ADD] = {.label = "Add from file", .icon_name = "plus"},
+        [STARTUP] = {.label = "Add to startup as a BruceOS remote", .icon_name = "remote-tv"},
         [SAVE] = {.label = "Save", .icon_name = "content-save", .right_text = remote->changed ? "unsaved" : NULL},
         [EXIT] = {.label = "Exit", .icon_name = "close"},
         [BACK] = {.label = "Back"},
@@ -314,6 +369,7 @@ static bool remote_app__options(remote_app__gui_t *gui) {
         remote->changed = true;
         break;
     case ADD: remote_app__add_from_file(gui); break;
+    case STARTUP: remote_app__add_to_startup(gui); break;
     case SAVE:
         if (remote_app__save(gui)) (void)dialog__message(BRUCE_DIALOG_SUCCESS, REMOTE_APP__TITLE, "Saved");
         break;
@@ -525,13 +581,16 @@ static bruce_result_t remote_app__import(const char *signal_path) {
 /* ---- The terminal ---- */
 
 static void remote_app__usage(void) {
-    stdio__printf("Usage: remote [ir | rf | file [send <button> | add <other>]]\n"
+    stdio__printf("Usage: remote [ir | rf | listen <file> | file [send <button> | add <other>]]\n"
                   "A .sub (Sub-GHz) or .ir (infrared) file's signals as a remote's buttons.\n"
                   "  remote                  pick a file (on screen)\n"
                   "  remote ir | rf          pick an infrared or Sub-GHz one (on screen)\n"
                   "  remote <file>           its buttons: on screen to press, else listed\n"
                   "  remote <file> send <b>  send button <b>, by name or number\n"
-                  "  remote <file> add <f>   add file <f>'s signals to it, of the same kind\n");
+                  "  remote <file> add <f>   add file <f>'s signals to it, of the same kind\n"
+                  "  remote listen <file>    no screen: its buttons named UP, DOWN, LEFT, RIGHT,\n"
+                  "                          OK, BACK or EXIT press those keys, until stopped;\n"
+                  "                          run it in the background: BG=1 remote listen <file>\n");
 }
 
 static void remote_app__list(const remote_t *remote) {
@@ -588,6 +647,11 @@ int remote_app_main(int argc, char **argv) {
     if (first != NULL && (strcmp(first, "--help") == 0 || strcmp(first, "-h") == 0)) {
         remote_app__usage();
         return BRUCE_OK;
+    }
+    if (first != NULL && strcmp(first, "listen") == 0) {
+        if (argc == 3) return remote_listen__run(argv[2]);
+        remote_app__usage();
+        return BRUCE_ERR_INVALID_ARGUMENT;
     }
     bool gui = runtime__is_gui_requested();
     if (first != NULL && strcmp(first, "import") == 0 && argc == 3 && gui) return remote_app__import(argv[2]);

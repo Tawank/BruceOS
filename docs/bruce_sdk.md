@@ -5703,6 +5703,7 @@ external processes.
 | Name | Value |
 |---|---|
 | `BRUCE_CONFIG_STARTUP_APP_MAX_COUNT` | `8` |
+| `BRUCE_CONFIG_STARTUP_APP_MAX_LEN` | `96` |
 | `BRUCE_CONFIG_HOTKEY_MAX_COUNT` | `16` |
 | `BRUCE_CONFIG_HOTKEY_MAX_LEN` | `32` |
 | `BRUCE_CONFIG_HOTKEY_ACTION_MAX_LEN` | `64` |
@@ -15362,6 +15363,33 @@ Stops listening, started with ir__listen_start().
 #### Permissions
 
 - `ir`
+
+
+---
+
+## ir__record_matches()
+
+```c
+bool ir__record_matches(const char *record, const char *heard);
+```
+
+Whether a captured record is the same button as a file's record.
+
+Parsed records match when they send the same frame: a "value:" and a
+Flipper "address:"/"command:" pair (NEC, NECext, Samsung32, SIRC) compare
+alike. Raw ones match when their timings agree within a quarter. Either
+text may be a whole .ir file: its first record is used.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `record` | `const char *` | A record, e.g. a remote button's lines. |
+| `heard` | `const char *` | Another, e.g. from ir__listen_take(). |
+
+### Returns
+
+`bool`
 
 
 ---

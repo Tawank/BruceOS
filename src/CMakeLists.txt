@@ -376,6 +376,7 @@ idf_component_register(SRCS
                     "modules/rf/rf_views.c"
                     "modules/remote/remote_app.c"
                     "modules/remote/remote_file.c"
+                    "modules/remote/remote_listen.c"
                     "modules/gps/gps_app.c"
                     "modules/serialmon/serialmon_app.c"
                     "modules/bparted/bparted_app.c"
@@ -789,7 +790,8 @@ bruce_use_lvgl(bruce_sdk_builtin_rf_check)
 
 add_library(bruce_sdk_builtin_remote_check OBJECT
             "modules/remote/remote_app.c"
-            "modules/remote/remote_file.c")
+            "modules/remote/remote_file.c"
+            "modules/remote/remote_listen.c")
 target_include_directories(bruce_sdk_builtin_remote_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/remote")

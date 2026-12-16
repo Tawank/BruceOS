@@ -138,6 +138,19 @@ bruce_result_t ir__listen_take(char *out, size_t out_size);
 bruce_result_t ir__listen_stop(void);
 
 /**
+ * @brief Whether a captured record is the same button as a file's record.
+ *
+ * Parsed records match when they send the same frame: a "value:" and a
+ * Flipper "address:"/"command:" pair (NEC, NECext, Samsung32, SIRC) compare
+ * alike. Raw ones match when their timings agree within a quarter. Either
+ * text may be a whole .ir file: its first record is used.
+ *
+ * @param record A record, e.g. a remote button's lines.
+ * @param heard Another, e.g. from ir__listen_take().
+ */
+bool ir__record_matches(const char *record, const char *heard);
+
+/**
  * @brief Replays every valid parsed/raw record in a Bruce/Flipper version-1 .ir file.
  *
  * Supported parsed records are the same protocols accepted by

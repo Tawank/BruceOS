@@ -1648,7 +1648,7 @@ static int config_app__startup_gui(void) {
         bruce_result_t action_result = BRUCE_OK;
         if (!back && result == BRUCE_OK) {
             if (can_add && selected == add_index) {
-                char entered[64] = {0};
+                char entered[BRUCE_CONFIG_STARTUP_APP_MAX_LEN + 1] = {0};
                 if (dialog__text_input(
                         "Startup apps", "Command to launch", "", false, entered, sizeof(entered)
                     ) == BRUCE_OK &&

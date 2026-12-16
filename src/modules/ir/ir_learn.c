@@ -160,25 +160,6 @@ static bool ir_learn__listen(ir_learn__t *learn, bool on) {
     return learn->listening == on;
 }
 
-/* Raw timings alike within a quarter: the same button again. */
-static bool ir_learn__raw_alike(const char *a, const char *b) {
-    a = strstr(a, "data:");
-    b = strstr(b, "data:");
-    if (a == NULL || b == NULL) return false;
-    a += 5;
-    b += 5;
-    for (;;) {
-        char *a_end = NULL, *b_end = NULL;
-        unsigned long x = strtoul(a, &a_end, 10), y = strtoul(b, &b_end, 10);
-        bool a_more = a_end != a, b_more = b_end != b;
-        if (!a_more || !b_more) return a_more == b_more;
-        unsigned long high = x > y ? x : y, low = x > y ? y : x;
-        if (high - low > high / 4u + 60u) return false;
-        a = a_end;
-        b = b_end;
-    }
-}
-
 /* The record's own lines, from after its "name:" line to its closing '#'. */
 static char *ir_learn__record_of(const char *file) {
     const char *name = strstr(file, "name:");
@@ -221,9 +202,7 @@ static void ir_learn__add(ir_learn__t *learn, const char *file) {
     bool raw = strstr(record, "type: raw") != NULL;
     for (size_t i = 0; i < learn->count; ++i) {
         ir_learn__button_t *button = &learn->buttons[i];
-        bool same = button->raw == raw && (raw ? ir_learn__raw_alike(button->record, record)
-                                               : strcmp(button->record, record) == 0);
-        if (!same) continue;
+        if (!ir__record_matches(button->record, record)) continue;
         memory__free(record);
         button->repeats++;
         snprintf(button->times, sizeof(button->times), "x%u", (unsigned)(button->repeats + 1u));

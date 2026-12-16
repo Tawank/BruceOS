@@ -1892,6 +1892,20 @@ sent as they are; an infrared button's record goes to `ir__transmit_record()`.
 A remote holds one kind only: "Add from file" offers files of its own kind.
 `remote ir` and `remote rf` pick from `/BruceIR` or `/BruceRF` only, for the
 Infrared and RF menus' Remotes.
+`remote listen <file>` has no screen and is meant for the background
+(`BG=1`): `remote_listen.c` listens for the remote's own signals and, for its
+buttons named UP, DOWN, LEFT, RIGHT, OK, BACK or EXIT (also SELECT, MENU,
+HOME, PREV, NEXT), presses those keys with `input__inject()`. Infrared uses
+`ir__listen_start()` and `ir__record_matches()`, which compares a capture
+with a button: the same frame for a value or a Flipper address/command, or
+raw timings within a quarter. Sub-GHz listens with `rf__listen()` on the
+first key button's frequency and matches decoded keys; raw .sub buttons are
+skipped. A press heard again within 250 ms is the same press. It stops on
+`process kill`, or Ctrl+C in the terminal. The remote's Options has "Add to startup as a
+BruceOS remote", which saves the remote and adds
+`BG=1 remote listen <path>` to the startup apps unless one already listens
+to that file; startup commands may be up to
+`BRUCE_CONFIG_STARTUP_APP_MAX_LEN` (96) characters.
 The scanner's Save opens it to add the signal to a remote.
 
 ## Public SDK and migration rules

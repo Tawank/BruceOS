@@ -2456,6 +2456,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(ir__listen_start),
     ESP_ELFSYM_EXPORT(ir__listen_take),
     ESP_ELFSYM_EXPORT(ir__listen_stop),
+    ESP_ELFSYM_EXPORT(ir__record_matches),
     ESP_ELFSYM_EXPORT(ir__transmit_file),
     ESP_ELFSYM_EXPORT(ir__transmit_record),
     ESP_ELFSYM_EXPORT(ir__tx_pin),
