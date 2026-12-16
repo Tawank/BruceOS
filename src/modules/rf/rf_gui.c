@@ -41,16 +41,22 @@ static void rf_gui__message(bruce_dialog_kind_t type, const char *text) {
     rf_gui__repaint();
 }
 
-/* rf_remote puts the saved signal into a remote, or leaves it in its own
- * file. Listening stops meanwhile, so its buttons can send. */
-static void rf_gui__to_remote(rf_gui_t *gui, const char *path) {
+/* rf_remote puts the saved signal into a remote, leaves it in its own
+ * file, or on Cancel deletes it: false then. Listening stops meanwhile, so
+ * its buttons can send. */
+static bool rf_gui__to_remote(rf_gui_t *gui, const char *path) {
     static const bruce_environment_variable_t gui_env[] = {{.name = "GUI", .value = "1"}};
     char arg[80];
     snprintf(arg, sizeof(arg), "import \"%s\"", path);
     rf_model__pause(&gui->model);
     int process = app_runner__run_with_environment("rf_remote", arg, BRUCE_LAUNCH_FOREGROUND, gui_env, 1);
+    bool kept = true;
     if (process > 0) {
+        bruce_process_status_t status = {0};
         (void)process__wait((bruce_process_id_t)process, UINT32_MAX);
+        if (process__wait_status((bruce_process_id_t)process, 0, &status) == BRUCE_OK) {
+            kept = !(status.reason == BRUCE_PROCESS_EXITED && status.exit_code == BRUCE_ERR_CANCELLED);
+        }
         (void)display__await_redraw();
     }
     if (rf_model__resume(&gui->model) != BRUCE_OK) rf_gui__message(BRUCE_DIALOG_ERROR, "Could not listen again");
@@ -61,6 +67,7 @@ static void rf_gui__to_remote(rf_gui_t *gui, const char *path) {
         snprintf(text, sizeof(text), "Saved %s", path);
         rf_gui__message(BRUCE_DIALOG_SUCCESS, text);
     }
+    return kept;
 }
 
 static void rf_gui__save(rf_gui_t *gui) {
@@ -72,7 +79,7 @@ static void rf_gui__save(rf_gui_t *gui) {
     char path[64], text[96];
     bruce_result_t result = rf_sub__save(&capture->burst, path, sizeof(path));
     if (result == BRUCE_OK) {
-        rf_gui__to_remote(gui, path);
+        (void)rf_gui__to_remote(gui, path);
         return;
     }
     snprintf(text, sizeof(text), "Saving failed: %s", result__to_string(result));
@@ -100,9 +107,11 @@ static void rf_gui__save_selected(rf_gui_t *gui) {
         rf_gui__message(BRUCE_DIALOG_ERROR, text);
         return;
     }
-    for (size_t i = 0; i < model->capture_count; ++i) model->captures[i].marked = false;
+    /* Cancelled: still selected, to save another way. */
+    if (rf_gui__to_remote(gui, path)) {
+        for (size_t i = 0; i < model->capture_count; ++i) model->captures[i].marked = false;
+    }
     rf_views__refresh(&gui->views, RF_PANEL_CAPTURES);
-    rf_gui__to_remote(gui, path);
 }
 
 static void rf_gui__toggle_mark(rf_gui_t *gui, size_t index) {

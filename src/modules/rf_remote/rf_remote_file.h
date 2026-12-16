@@ -69,6 +69,10 @@ bruce_result_t rf_remote__add_file(rf_remote_t *remote, const char *path);
 bruce_result_t rf_remote__reorder(rf_remote_t *remote, const size_t *order);
 void rf_remote__remove(rf_remote_t *remote, size_t index);
 
+/* Names `signal` after what it sends, e.g. "Princeton 4455CC", or after its
+ * protocol and `number` when it has no key, e.g. "RAW 2". */
+void rf_remote__name_by_code(rf_remote_signal_t *signal, size_t number);
+
 /* By its name, else by its number from 1; NULL when neither. */
 const rf_remote_signal_t *rf_remote__find(const rf_remote_t *remote, const char *name_or_number);
 

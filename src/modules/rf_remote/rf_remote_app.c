@@ -383,7 +383,7 @@ static bool rf_remote_app__new_path(char *path, size_t size) {
     char name[RF_REMOTE_NAME_MAX] = "";
     for (;;) {
         char typed[RF_REMOTE_NAME_MAX];
-        if (dialog__text_input("New remote", "Name", name, false, typed, sizeof(typed)) != BRUCE_OK ||
+        if (dialog__text_input("New remote", "Remote name", name, false, typed, sizeof(typed)) != BRUCE_OK ||
             typed[0] == '\0') {
             return false;
         }
@@ -399,8 +399,8 @@ static bool rf_remote_app__new_path(char *path, size_t size) {
 }
 
 /* Moves the signals in `signal_path` into `remote_path`, a new remote when
- * it doesn't exist, naming their buttons; `out_index` gets where the first
- * went. */
+ * it doesn't exist, each button named after what it sends; `out_index`
+ * gets where the first went. */
 static bruce_result_t rf_remote_app__move_in(const char *signal_path, const char *remote_path, size_t *out_index) {
     rf_remote_t *remote = memory__calloc(1, sizeof(*remote));
     if (remote == NULL) return BRUCE_ERR_NO_MEMORY;
@@ -410,17 +410,8 @@ static bruce_result_t rf_remote_app__move_in(const char *signal_path, const char
     size_t before = remote->count;
     if (result == BRUCE_OK) result = rf_remote__add_file(remote, signal_path);
     if (result == BRUCE_OK) {
-        for (size_t i = before; i < remote->count; ++i) {
-            rf_remote_signal_t *signal = &remote->signals[i];
-            char title[32];
-            if (remote->count - before > 1) {
-                snprintf(title, sizeof(title), "Name button %u of %u", (unsigned)(i - before + 1),
-                         (unsigned)(remote->count - before));
-            } else {
-                snprintf(title, sizeof(title), "Name this button");
-            }
-            (void)rf_remote_app__ask_name(title, signal->name, sizeof(signal->name));
-        }
+        /* The scanner's files carry no names: not the file's, as one alone would get. */
+        for (size_t i = before; i < remote->count; ++i) rf_remote__name_by_code(&remote->signals[i], i + 1);
         result = rf_remote__save(remote, remote_path);
     }
     if (result == BRUCE_OK) (void)storage__remove(signal_path);
@@ -431,22 +422,36 @@ static bruce_result_t rf_remote_app__move_in(const char *signal_path, const char
 }
 
 /* "rf_remote import <file>", from the scanner's Save: its signals go to a
- * new remote or one there is, or stay in their own file. */
+ * new remote or one there is, or stay in their own file. Cancel deletes the
+ * file and exits with BRUCE_ERR_CANCELLED, so the scanner keeps them. */
 static bruce_result_t rf_remote_app__import(const char *signal_path) {
+    enum { ADD, NEW, QUICK, CANCEL };
+    char file_name[RF_REMOTE_NAME_MAX], quick[RF_REMOTE_NAME_MAX + 16];
+    rf_remote__title(signal_path, file_name, sizeof(file_name));
+    snprintf(quick, sizeof(quick), "Quick save as %s", file_name);
     const bruce_dialog_choice_t choices[] = {
-        {.label = "Add to a remote", .icon_name = "plus"},
-        {.label = "New remote", .icon_name = "radio-handheld"},
-        {.label = "Keep as its own file", .icon_name = "content-save"},
+        [ADD] = {.label = "Add to remote", .icon_name = "plus"},
+        [NEW] = {.label = "New remote", .icon_name = "radio-handheld"},
+        [QUICK] = {.label = quick, .icon_name = "content-save"},
+        [CANCEL] = {.label = "Cancel"},
     };
-    char message[BRUCE_STORAGE_PATH_MAX + 8];
-    snprintf(message, sizeof(message), "Saved %s", signal_path);
     for (;;) {
-        size_t selected = 0;
-        bruce_result_t result =
-            dialog__choice_ex(RF_REMOTE_APP__TITLE, message, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
-        if (result != BRUCE_OK || selected == 2) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
+        size_t selected = ADD;
+        bruce_result_t result = dialog__choice_ex(RF_REMOTE_APP__TITLE, NULL, choices, sizeof(choices) / sizeof(choices[0]),
+                                                  &selected, BRUCE_DIALOG_WINDOW);
+        if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == CANCEL)) {
+            (void)storage__remove(signal_path);
+            return BRUCE_ERR_CANCELLED;
+        }
+        if (result != BRUCE_OK) return result;
+        if (selected == QUICK) {
+            (void)notification__post(&(bruce_notification_t){
+                .icon = "content-save", .title = "Saved", .text = file_name, .duration_ms = 1500
+            });
+            return BRUCE_OK;
+        }
         char remote_path[BRUCE_STORAGE_PATH_MAX];
-        if (selected == 0) {
+        if (selected == ADD) {
             if (dialog__pick_file(RF_REMOTE_APP__DIR, ".sub", remote_path, sizeof(remote_path), "Add to") != BRUCE_OK ||
                 strcmp(remote_path, signal_path) == 0) {
                 continue;
