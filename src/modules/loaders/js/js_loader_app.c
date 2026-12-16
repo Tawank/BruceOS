@@ -8,6 +8,7 @@
 
 #include "args.h"
 #include "core_sdk/app_runner.h"
+#include "core_sdk/config.h"
 #include "core_sdk/ext_mem_loader.h"
 #include "core_sdk/manifest.h"
 #include "core_sdk/memory.h"
@@ -45,6 +46,11 @@ typedef struct {
     js_source_t source;
     int argc;
     char **argv;
+    /* Theme colors for the legacy BRUCE_*COLOR globals, read by the launcher:
+     * config getters are permission-gated, and the app may not hold config. */
+    uint16_t color_primary;
+    uint16_t color_secondary;
+    uint16_t color_background;
 } js_loader_process_ctx_t;
 
 static const char *js_loader__basename(const char *path) {
@@ -107,6 +113,15 @@ static size_t js_loader__vm_memory_size(void) {
     return adaptive >= JS_LOADER_VM_MEMORY_MIN ? adaptive : 0;
 }
 
+/* Globals legacy Bruce scripts expect before their first line runs. */
+static void js_loader__define_legacy_globals(JSContext *js_ctx, const js_loader_process_ctx_t *ctx) {
+    JSValue global = JS_GetGlobalObject(js_ctx);
+    JS_SetPropertyStr(js_ctx, global, "BRUCE_VERSION", JS_NewString(js_ctx, "BruceIDF"));
+    JS_SetPropertyStr(js_ctx, global, "BRUCE_PRICOLOR", JS_NewInt32(js_ctx, ctx->color_primary));
+    JS_SetPropertyStr(js_ctx, global, "BRUCE_SECCOLOR", JS_NewInt32(js_ctx, ctx->color_secondary));
+    JS_SetPropertyStr(js_ctx, global, "BRUCE_BGCOLOR", JS_NewInt32(js_ctx, ctx->color_background));
+}
+
 static void js_loader__print_exception(JSContext *js_ctx, JSValue exception) {
     JSValue text = JS_ToString(js_ctx, exception);
     if (!JS_IsException(text)) {
@@ -160,6 +175,8 @@ static int js__app_main(void *context) {
         js_loader__free_process_ctx(ctx);
         return BRUCE_ERR_NO_MEMORY;
     }
+
+    js_loader__define_legacy_globals(js_ctx, ctx);
 
     JSValue val = JS_Eval(js_ctx, script, script_len, ctx->path, 0);
     js_source__release(source);
@@ -248,6 +265,9 @@ static int js_loader__open(
     ctx->permission_key[sizeof(ctx->permission_key) - 1] = '\0';
     ctx->argc = argc;
     ctx->argv = argv;
+    ctx->color_primary = config__get_color_primary();
+    ctx->color_secondary = config__get_color_secondary();
+    ctx->color_background = config__get_color_background();
 
     bruce_result_t source_result =
         js_source__load_transferable(ctx->path, JS_LOADER_SOURCE_MAX, &ctx->source);

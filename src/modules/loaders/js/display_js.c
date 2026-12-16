@@ -1,9 +1,13 @@
 #include "display_js.h"
 
+#include <string.h>
+
 #include "core_sdk/display.h"
 #include "core_sdk/image.h"
+#include "core_sdk/memory.h"
 
 #include "native_helpers_js.h"
+#include "user_classes_js.h"
 
 /* -------------------------------------------------------------------------- */
 /* Legacy mquickjs stdlib native functions (direct C bindings)             */
@@ -14,11 +18,6 @@ static int native_arg_int(JSContext *ctx, int argc, JSValue *argv, int idx, int 
     int v = def;
     JS_ToInt32(ctx, &v, argv[idx]);
     return v;
-}
-
-static const char *native_arg_string(JSContext *ctx, int argc, JSValue *argv, int idx, JSCStringBuf *buf) {
-    if (idx >= argc || !JS_IsString(ctx, argv[idx])) { return NULL; }
-    return JS_ToCString(ctx, argv[idx], buf);
 }
 
 JSValue native_beginFrame(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
@@ -77,24 +76,39 @@ JSValue native_setTextSize(JSContext *ctx, JSValue *this_val, int argc, JSValue 
     return JS_UNDEFINED;
 }
 
+/* Legacy setTextAlign(align, baseline): 0/"left", 1/"center", 2/"right", applied
+ * to drawText()/drawString(); the baseline is not supported. */
+static int s_text_align;
+
 JSValue native_setTextAlign(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
-    (void)ctx;
     (void)this_val;
-    (void)argc;
-    (void)argv;
-    /* Core display HAL has no text-alignment state; ignored. */
+    int align = native_arg_int(ctx, argc, argv, 0, 0);
+    JSCStringBuf buf;
+    const char *name = argc > 0 && JS_IsString(ctx, argv[0]) ? JS_ToCString(ctx, argv[0], &buf) : NULL;
+    if (name != NULL) align = strcmp(name, "center") == 0 ? 1 : strcmp(name, "right") == 0 ? 2 : 0;
+    s_text_align = align >= 0 && align <= 2 ? align : 0;
     return JS_UNDEFINED;
 }
 
 JSValue native_drawString(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
+    if (argc < 1) return JS_UNDEFINED;
+    /* Legacy scripts pass numbers too (e.g. a score). */
+    JSValue text = JS_IsString(ctx, argv[0]) ? argv[0] : JS_ToString(ctx, argv[0]);
+    if (JS_IsException(text)) return text;
     JSCStringBuf buf;
-    const char *s = native_arg_string(ctx, argc, argv, 0, &buf);
+    const char *s = JS_ToCString(ctx, text, &buf);
     int x = native_arg_int(ctx, argc, argv, 1, 0);
     int y = native_arg_int(ctx, argc, argv, 2, 0);
     if (s != NULL) {
-        display__set_cursor((int16_t)x, (int16_t)y);
-        display__print(s);
+        if (s_text_align == 1) {
+            display__draw_centre_string(s, (int16_t)x, (int16_t)y);
+        } else if (s_text_align == 2) {
+            display__draw_right_string(s, (int16_t)x, (int16_t)y);
+        } else {
+            display__set_cursor((int16_t)x, (int16_t)y);
+            display__print(s);
+        }
     }
     return JS_UNDEFINED;
 }
@@ -467,30 +481,110 @@ JSValue native_restoreBrightness(JSContext *ctx, JSValue *this_val, int argc, JS
     return JS_UNDEFINED;
 }
 
-JSValue native_createSprite(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
+/* -------------------------------------------------------------------------- */
+/* Sprite (legacy Bruce display.createSprite())                               */
+/* -------------------------------------------------------------------------- */
+
+/* The Core display HAL has no off-screen canvas, so a sprite is the caller's
+ * own viewport drawn inside one frame: its first draw leases a frame
+ * (display__begin_frame()), and pushSprite() presents it. That is exactly the
+ * double-buffered full-screen sprite legacy scripts use; a sprite's width,
+ * height and pushSprite() position are accepted and ignored. */
+typedef struct {
+    bool frame_open;
+} js_sprite_data_t;
+
+static js_sprite_data_t *js_sprite__data(JSContext *ctx, JSValue obj) {
+    if (!JS_IsObject(ctx, obj) || JS_GetClassID(ctx, obj) != JS_CLASS_SPRITE) return NULL;
+    return (js_sprite_data_t *)JS_GetOpaque(ctx, obj);
+}
+
+static void js_sprite__begin(JSContext *ctx, JSValue obj) {
+    js_sprite_data_t *sprite = js_sprite__data(ctx, obj);
+    if (sprite == NULL || sprite->frame_open) return;
+    bruce_result_t result = display__begin_frame();
+    /* INVALID_STATE: the script already opened a frame itself; present it on push. */
+    sprite->frame_open = result == BRUCE_OK || result == BRUCE_ERR_INVALID_STATE;
+}
+
+static bruce_result_t js_sprite__push(js_sprite_data_t *sprite) {
+    if (sprite != NULL) sprite->frame_open = false;
+    bruce_result_t result = display__present();
+    if (result == BRUCE_ERR_INVALID_STATE) {
+        result = display__begin_frame();
+        if (result == BRUCE_OK) result = display__present();
+    }
+    return result;
+}
+
+void native_sprite_finalizer(JSContext *ctx, void *opaque) {
     (void)ctx;
+    js_sprite_data_t *sprite = (js_sprite_data_t *)opaque;
+    if (sprite == NULL) return;
+    if (sprite->frame_open) (void)display__present();
+    memory__free(sprite);
+}
+
+JSValue native_createSprite(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     (void)argc;
     (void)argv;
-    /* Sprites are not implemented in the Core display HAL. */
-    return JS_UNDEFINED;
+    JSValue obj = JS_NewObjectClassUser(ctx, JS_CLASS_SPRITE);
+    if (JS_IsException(obj)) return obj;
+    js_sprite_data_t *sprite = (js_sprite_data_t *)memory__malloc(sizeof(*sprite));
+    if (sprite == NULL) return JS_ThrowOutOfMemory(ctx);
+    sprite->frame_open = false;
+    JS_SetOpaque(ctx, obj, sprite);
+    return obj;
 }
 
 JSValue native_pushSprite(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
-    (void)ctx;
-    (void)this_val;
     (void)argc;
     (void)argv;
-    return JS_UNDEFINED;
+    return JS_NewInt32(ctx, js_sprite__push(js_sprite__data(ctx, *this_val)));
 }
 
 JSValue native_deleteSprite(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
-    (void)ctx;
-    (void)this_val;
     (void)argc;
     (void)argv;
+    js_sprite_data_t *sprite = js_sprite__data(ctx, *this_val);
+    if (sprite == NULL) return JS_UNDEFINED;
+    /* Never leave the frame lease open: later frames would fail to begin. */
+    if (sprite->frame_open) (void)display__present();
+    memory__free(sprite);
+    JS_SetOpaque(ctx, *this_val, NULL);
     return JS_UNDEFINED;
 }
+
+/* Sprite drawing methods: the display.* call, inside the sprite's frame. */
+#define JS_SPRITE_DRAW(name)                                                                   \
+    JSValue native_sprite_##name(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) { \
+        js_sprite__begin(ctx, *this_val);                                                      \
+        return native_##name(ctx, this_val, argc, argv);                                       \
+    }
+
+JS_SPRITE_DRAW(drawString)
+JS_SPRITE_DRAW(print)
+JS_SPRITE_DRAW(println)
+JS_SPRITE_DRAW(fillScreen)
+JS_SPRITE_DRAW(drawPixel)
+JS_SPRITE_DRAW(drawLine)
+JS_SPRITE_DRAW(drawFastVLine)
+JS_SPRITE_DRAW(drawFastHLine)
+JS_SPRITE_DRAW(drawRect)
+JS_SPRITE_DRAW(drawFillRect)
+JS_SPRITE_DRAW(drawRoundRect)
+JS_SPRITE_DRAW(drawFillRoundRect)
+JS_SPRITE_DRAW(drawTriangle)
+JS_SPRITE_DRAW(drawFillTriangle)
+JS_SPRITE_DRAW(drawCircle)
+JS_SPRITE_DRAW(drawFillCircle)
+JS_SPRITE_DRAW(drawBitmap)
+JS_SPRITE_DRAW(drawXBitmap)
+JS_SPRITE_DRAW(drawArc)
+JS_SPRITE_DRAW(drawImage)
+
+#undef JS_SPRITE_DRAW
 
 /* -------------------------------------------------------------------------- */
 /* Overlays (see core_sdk/display.h)                                          */

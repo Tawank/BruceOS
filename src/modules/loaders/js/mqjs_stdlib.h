@@ -1225,47 +1225,59 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (4 << (JS_MTAG_BITS + 3)), /* "tone" (offset=1218) */
   0x656e6f74,
   0x00000000,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (10 << (JS_MTAG_BITS + 3)), /* "TextViewer" (offset=1221) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (6 << (JS_MTAG_BITS + 3)), /* "Sprite" (offset=1221) */
+  0x69727053,
+  0x00006574,
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (10 << (JS_MTAG_BITS + 3)), /* "pushSprite" (offset=1224) */
+  0x68737570,
+  0x69727053,
+  0x00006574,
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (12 << (JS_MTAG_BITS + 3)), /* "deleteSprite" (offset=1228) */
+  0x656c6564,
+  0x70536574,
+  0x65746972,
+  0x00000000,
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (10 << (JS_MTAG_BITS + 3)), /* "TextViewer" (offset=1233) */
   0x74786554,
   0x77656956,
   0x00007265,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (8 << (JS_MTAG_BITS + 3)), /* "scrollUp" (offset=1225) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (8 << (JS_MTAG_BITS + 3)), /* "scrollUp" (offset=1237) */
   0x6f726373,
   0x70556c6c,
   0x00000000,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (10 << (JS_MTAG_BITS + 3)), /* "scrollDown" (offset=1229) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (10 << (JS_MTAG_BITS + 3)), /* "scrollDown" (offset=1241) */
   0x6f726373,
   0x6f446c6c,
   0x00006e77,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (12 << (JS_MTAG_BITS + 3)), /* "scrollToLine" (offset=1233) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (12 << (JS_MTAG_BITS + 3)), /* "scrollToLine" (offset=1245) */
   0x6f726373,
   0x6f546c6c,
   0x656e694c,
   0x00000000,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (7 << (JS_MTAG_BITS + 3)), /* "getLine" (offset=1238) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (7 << (JS_MTAG_BITS + 3)), /* "getLine" (offset=1250) */
   0x4c746567,
   0x00656e69,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (11 << (JS_MTAG_BITS + 3)), /* "getMaxLines" (offset=1241) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (11 << (JS_MTAG_BITS + 3)), /* "getMaxLines" (offset=1253) */
   0x4d746567,
   0x694c7861,
   0x0073656e,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (14 << (JS_MTAG_BITS + 3)), /* "getVisibleText" (offset=1245) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (14 << (JS_MTAG_BITS + 3)), /* "getVisibleText" (offset=1257) */
   0x56746567,
   0x62697369,
   0x6554656c,
   0x00007478,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (5 << (JS_MTAG_BITS + 3)), /* "clear" (offset=1250) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (5 << (JS_MTAG_BITS + 3)), /* "clear" (offset=1262) */
   0x61656c63,
   0x00000072,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (7 << (JS_MTAG_BITS + 3)), /* "setText" (offset=1253) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (7 << (JS_MTAG_BITS + 3)), /* "setText" (offset=1265) */
   0x54746573,
   0x00747865,
-  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (5 << (JS_MTAG_BITS + 3)), /* "close" (offset=1256) */
+  (JS_MTAG_STRING << 1) | (1 << JS_MTAG_BITS) | (1 << (JS_MTAG_BITS + 1)) | (0 << (JS_MTAG_BITS + 2)) | (5 << (JS_MTAG_BITS + 3)), /* "close" (offset=1268) */
   0x736f6c63,
   0x00000065,
 
-  /* sorted atom table (offset=1259) */
-  JS_VALUE_ARRAY_HEADER(352),
+  /* sorted atom table (offset=1271) */
+  JS_VALUE_ARRAY_HEADER(355),
   JS_ROM_VALUE(134), /* empty */
   JS_ROM_VALUE(201), /* _Infinity */
   JS_ROM_VALUE(162), /* _eval_ */
@@ -1308,9 +1320,10 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(585), /* RegExp */
   JS_ROM_VALUE(519), /* SQRT1_2 */
   JS_ROM_VALUE(522), /* SQRT2 */
+  JS_ROM_VALUE(1221), /* Sprite */
   JS_ROM_VALUE(351), /* String */
   JS_ROM_VALUE(649), /* SyntaxError */
-  JS_ROM_VALUE(1221), /* TextViewer */
+  JS_ROM_VALUE(1233), /* TextViewer */
   JS_ROM_VALUE(653), /* TypeError */
   JS_ROM_VALUE(685), /* TypedArray */
   JS_ROM_VALUE(657), /* URIError */
@@ -1343,9 +1356,9 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(371), /* charCodeAt */
   JS_ROM_VALUE(1125), /* choice */
   JS_ROM_VALUE(84), /* class */
-  JS_ROM_VALUE(1250), /* clear */
+  JS_ROM_VALUE(1262), /* clear */
   JS_ROM_VALUE(776), /* clearTimeout */
-  JS_ROM_VALUE(1256), /* close */
+  JS_ROM_VALUE(1268), /* close */
   JS_ROM_VALUE(555), /* clz32 */
   JS_ROM_VALUE(1105), /* cmd */
   JS_ROM_VALUE(375), /* codePointAt */
@@ -1367,6 +1380,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(227), /* defineProperty */
   JS_ROM_VALUE(787), /* delay */
   JS_ROM_VALUE(22), /* delete */
+  JS_ROM_VALUE(1228), /* deleteSprite */
   JS_ROM_VALUE(1110), /* dialog */
   JS_ROM_VALUE(1081), /* disconnect */
   JS_ROM_VALUE(1180), /* dismiss */
@@ -1438,16 +1452,16 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(816), /* getEscPress */
   JS_ROM_VALUE(1094), /* getIPAddress */
   JS_ROM_VALUE(802), /* getKeysPressed */
-  JS_ROM_VALUE(1238), /* getLine */
+  JS_ROM_VALUE(1250), /* getLine */
   JS_ROM_VALUE(1089), /* getMACAddress */
-  JS_ROM_VALUE(1241), /* getMaxLines */
+  JS_ROM_VALUE(1253), /* getMaxLines */
   JS_ROM_VALUE(820), /* getNextPress */
   JS_ROM_VALUE(248), /* getOwnPropertyNames */
   JS_ROM_VALUE(807), /* getPrevPress */
   JS_ROM_VALUE(232), /* getPrototypeOf */
   JS_ROM_VALUE(997), /* getRotation */
   JS_ROM_VALUE(812), /* getSelPress */
-  JS_ROM_VALUE(1245), /* getVisibleText */
+  JS_ROM_VALUE(1257), /* getVisibleText */
   JS_ROM_VALUE(983), /* gifOpen */
   JS_ROM_VALUE(756), /* globalThis */
   JS_ROM_VALUE(254), /* hasOwnProperty */
@@ -1523,6 +1537,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179), /* prototype */
   JS_ROM_VALUE(125), /* public */
   JS_ROM_VALUE(436), /* push */
+  JS_ROM_VALUE(1224), /* pushSprite */
   JS_ROM_VALUE(549), /* random */
   JS_ROM_VALUE(1195), /* read */
   JS_ROM_VALUE(1198), /* readRaw */
@@ -1541,9 +1556,9 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1078), /* scan */
   JS_ROM_VALUE(1021), /* screenHeight */
   JS_ROM_VALUE(1017), /* screenWidth */
-  JS_ROM_VALUE(1229), /* scrollDown */
-  JS_ROM_VALUE(1233), /* scrollToLine */
-  JS_ROM_VALUE(1225), /* scrollUp */
+  JS_ROM_VALUE(1241), /* scrollDown */
+  JS_ROM_VALUE(1245), /* scrollToLine */
+  JS_ROM_VALUE(1237), /* scrollUp */
   JS_ROM_VALUE(406), /* search */
   JS_ROM_VALUE(1099), /* serial */
   JS_ROM_VALUE(177), /* set */
@@ -1554,7 +1569,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(857), /* setCursor */
   JS_ROM_VALUE(829), /* setLongPress */
   JS_ROM_VALUE(237), /* setPrototypeOf */
-  JS_ROM_VALUE(1253), /* setText */
+  JS_ROM_VALUE(1265), /* setText */
   JS_ROM_VALUE(876), /* setTextAlign */
   JS_ROM_VALUE(867), /* setTextColor */
   JS_ROM_VALUE(872), /* setTextSize */
@@ -1619,7 +1634,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1107), /* write */
   JS_ROM_VALUE(131), /* yield */
 
-  /* properties (offset=1612) */
+  /* properties (offset=1627) */
   JS_VALUE_ARRAY_HEADER(27),
   7 << 1, /* n_props */
   3 << 1, /* hash_mask */
@@ -1648,7 +1663,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_OBJECT << 1,
   (6 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=1640) */
+  /* properties (offset=1655) */
   JS_VALUE_ARRAY_HEADER(13),
   3 << 1, /* n_props */
   1 << 1, /* hash_mask */
@@ -1663,14 +1678,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_OBJECT - 1) << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=1654) */
+  /* class (offset=1669) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(1612),
+  JS_ROM_VALUE(1627),
   1,
-  JS_ROM_VALUE(1640),
+  JS_ROM_VALUE(1655),
   JS_NULL,
 
-  /* properties (offset=1659) */
+  /* properties (offset=1674) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -1678,22 +1693,22 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_CLOSURE << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* getset (offset=1666) */
+  /* getset (offset=1681) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 11),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 12),
 
-  /* getset (offset=1669) */
+  /* getset (offset=1684) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 13),
   JS_UNDEFINED,
 
-  /* getset (offset=1672) */
+  /* getset (offset=1687) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 14),
   JS_UNDEFINED,
 
-  /* properties (offset=1675) */
+  /* properties (offset=1690) */
   JS_VALUE_ARRAY_HEADER(30),
   8 << 1, /* n_props */
   3 << 1, /* hash_mask */
@@ -1702,7 +1717,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   27 << 1,
   0 << 1,
   JS_ROM_VALUE(179) /* prototype */,
-  JS_ROM_VALUE(1666),
+  JS_ROM_VALUE(1681),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(273) /* call */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 15),
@@ -1717,62 +1732,62 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 18),
   (12 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(187) /* length */,
-  JS_ROM_VALUE(1669),
+  JS_ROM_VALUE(1684),
   (15 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(205) /* name */,
-  JS_ROM_VALUE(1672),
+  JS_ROM_VALUE(1687),
   (9 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_CLOSURE - 1) << 1,
   (21 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=1706) */
+  /* class (offset=1721) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(1659),
+  JS_ROM_VALUE(1674),
   10,
-  JS_ROM_VALUE(1675),
+  JS_ROM_VALUE(1690),
   JS_NULL,
 
-  /* float64 (offset=1711) */
+  /* float64 (offset=1726) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0xffffffff,
   0x7fefffff,
 
-  /* float64 (offset=1714) */
+  /* float64 (offset=1729) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x00000001,
   0x00000000,
 
-  /* float64 (offset=1717) */
+  /* float64 (offset=1732) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x00000000,
   0x7ff80000,
 
-  /* float64 (offset=1720) */
+  /* float64 (offset=1735) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x00000000,
   0xfff00000,
 
-  /* float64 (offset=1723) */
+  /* float64 (offset=1738) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x00000000,
   0x7ff00000,
 
-  /* float64 (offset=1726) */
+  /* float64 (offset=1741) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x00000000,
   0x3cb00000,
 
-  /* float64 (offset=1729) */
+  /* float64 (offset=1744) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0xffffffff,
   0x433fffff,
 
-  /* float64 (offset=1732) */
+  /* float64 (offset=1747) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0xffffffff,
   0xc33fffff,
 
-  /* properties (offset=1735) */
+  /* properties (offset=1750) */
   JS_VALUE_ARRAY_HEADER(43),
   11 << 1, /* n_props */
   7 << 1, /* hash_mask */
@@ -1791,33 +1806,33 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 21),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(301) /* MAX_VALUE */,
-  JS_ROM_VALUE(1711),
+  JS_ROM_VALUE(1726),
   (10 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(305) /* MIN_VALUE */,
-  JS_ROM_VALUE(1714),
+  JS_ROM_VALUE(1729),
   (13 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(195) /* NaN */,
-  JS_ROM_VALUE(1717),
+  JS_ROM_VALUE(1732),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(309) /* NEGATIVE_INFINITY */,
-  JS_ROM_VALUE(1720),
+  JS_ROM_VALUE(1735),
   (16 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(315) /* POSITIVE_INFINITY */,
-  JS_ROM_VALUE(1723),
+  JS_ROM_VALUE(1738),
   (22 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(321) /* EPSILON */,
-  JS_ROM_VALUE(1726),
+  JS_ROM_VALUE(1741),
   (19 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(324) /* MAX_SAFE_INTEGER */,
-  JS_ROM_VALUE(1729),
+  JS_ROM_VALUE(1744),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(330) /* MIN_SAFE_INTEGER */,
-  JS_ROM_VALUE(1732),
+  JS_ROM_VALUE(1747),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_NUMBER << 1,
   (28 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=1779) */
+  /* properties (offset=1794) */
   JS_VALUE_ARRAY_HEADER(21),
   5 << 1, /* n_props */
   3 << 1, /* hash_mask */
@@ -1840,14 +1855,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_NUMBER - 1) << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=1801) */
+  /* class (offset=1816) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(1735),
+  JS_ROM_VALUE(1750),
   19,
-  JS_ROM_VALUE(1779),
+  JS_ROM_VALUE(1794),
   JS_NULL,
 
-  /* properties (offset=1806) */
+  /* properties (offset=1821) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -1855,7 +1870,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_BOOLEAN << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=1813) */
+  /* properties (offset=1828) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -1863,14 +1878,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_BOOLEAN - 1) << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=1820) */
+  /* class (offset=1835) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(1806),
+  JS_ROM_VALUE(1821),
   26,
-  JS_ROM_VALUE(1813),
+  JS_ROM_VALUE(1828),
   JS_NULL,
 
-  /* properties (offset=1825) */
+  /* properties (offset=1840) */
   JS_VALUE_ARRAY_HEADER(13),
   3 << 1, /* n_props */
   1 << 1, /* hash_mask */
@@ -1885,12 +1900,12 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_STRING << 1,
   (7 << 1) | (JS_PROP_SPECIAL << 30),
-  /* getset (offset=1839) */
+  /* getset (offset=1854) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 30),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 31),
 
-  /* properties (offset=1842) */
+  /* properties (offset=1857) */
   JS_VALUE_ARRAY_HEADER(81),
   21 << 1, /* n_props */
   15 << 1, /* hash_mask */
@@ -1911,7 +1926,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   48 << 1,
   33 << 1,
   JS_ROM_VALUE(187) /* length */,
-  JS_ROM_VALUE(1839),
+  JS_ROM_VALUE(1854),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(368) /* charAt */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 32),
@@ -1973,14 +1988,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_STRING - 1) << 1,
   (69 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=1924) */
+  /* class (offset=1939) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(1825),
+  JS_ROM_VALUE(1840),
   27,
-  JS_ROM_VALUE(1842),
+  JS_ROM_VALUE(1857),
   JS_NULL,
 
-  /* properties (offset=1929) */
+  /* properties (offset=1944) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -1991,12 +2006,12 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* getset (offset=1939) */
+  /* getset (offset=1954) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 53),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 54),
 
-  /* properties (offset=1942) */
+  /* properties (offset=1957) */
   JS_VALUE_ARRAY_HEADER(87),
   23 << 1, /* n_props */
   15 << 1, /* hash_mask */
@@ -2020,7 +2035,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 55),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(187) /* length */,
-  JS_ROM_VALUE(1939),
+  JS_ROM_VALUE(1954),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(436) /* push */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 56),
@@ -2085,54 +2100,54 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_ARRAY - 1) << 1,
   (27 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2030) */
+  /* class (offset=2045) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(1929),
+  JS_ROM_VALUE(1944),
   51,
-  JS_ROM_VALUE(1942),
+  JS_ROM_VALUE(1957),
   JS_NULL,
 
-  /* float64 (offset=2035) */
+  /* float64 (offset=2050) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x8b145769,
   0x4005bf0a,
 
-  /* float64 (offset=2038) */
+  /* float64 (offset=2053) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0xbbb55516,
   0x40026bb1,
 
-  /* float64 (offset=2041) */
+  /* float64 (offset=2056) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0xfefa39ef,
   0x3fe62e42,
 
-  /* float64 (offset=2044) */
+  /* float64 (offset=2059) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x652b82fe,
   0x3ff71547,
 
-  /* float64 (offset=2047) */
+  /* float64 (offset=2062) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x1526e50e,
   0x3fdbcb7b,
 
-  /* float64 (offset=2050) */
+  /* float64 (offset=2065) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x54442d18,
   0x400921fb,
 
-  /* float64 (offset=2053) */
+  /* float64 (offset=2068) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x667f3bcd,
   0x3fe6a09e,
 
-  /* float64 (offset=2056) */
+  /* float64 (offset=2071) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x667f3bcd,
   0x3ff6a09e,
 
-  /* properties (offset=2059) */
+  /* properties (offset=2074) */
   JS_VALUE_ARRAY_HEADER(133),
   33 << 1, /* n_props */
   31 << 1, /* hash_mask */
@@ -2193,28 +2208,28 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 82),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_STRING_CHAR, 69) /* E */,
-  JS_ROM_VALUE(2035),
+  JS_ROM_VALUE(2050),
   (46 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(506) /* LN10 */,
-  JS_ROM_VALUE(2038),
+  JS_ROM_VALUE(2053),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(509) /* LN2 */,
-  JS_ROM_VALUE(2041),
+  JS_ROM_VALUE(2056),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(511) /* LOG2E */,
-  JS_ROM_VALUE(2044),
+  JS_ROM_VALUE(2059),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(514) /* LOG10E */,
-  JS_ROM_VALUE(2047),
+  JS_ROM_VALUE(2062),
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(517) /* PI */,
-  JS_ROM_VALUE(2050),
+  JS_ROM_VALUE(2065),
   (37 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(519) /* SQRT1_2 */,
-  JS_ROM_VALUE(2053),
+  JS_ROM_VALUE(2068),
   (40 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(522) /* SQRT2 */,
-  JS_ROM_VALUE(2056),
+  JS_ROM_VALUE(2071),
   (43 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(525) /* sin */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 83),
@@ -2267,14 +2282,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(567) /* log10 */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 99),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=2193) */
+  /* class (offset=2208) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2059),
+  JS_ROM_VALUE(2074),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=2198) */
+  /* properties (offset=2213) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2285,7 +2300,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_DATE << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2208) */
+  /* properties (offset=2223) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2293,14 +2308,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_DATE - 1) << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2215) */
+  /* class (offset=2230) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2198),
+  JS_ROM_VALUE(2213),
   100,
-  JS_ROM_VALUE(2208),
+  JS_ROM_VALUE(2223),
   JS_NULL,
 
-  /* properties (offset=2220) */
+  /* properties (offset=2235) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2311,14 +2326,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(581) /* stringify */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 103),
   (3 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=2230) */
+  /* class (offset=2245) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2220),
+  JS_ROM_VALUE(2235),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=2235) */
+  /* properties (offset=2250) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2326,22 +2341,22 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_REGEXP << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* getset (offset=2242) */
+  /* getset (offset=2257) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 105),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 106),
 
-  /* getset (offset=2245) */
+  /* getset (offset=2260) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 107),
   JS_UNDEFINED,
 
-  /* getset (offset=2248) */
+  /* getset (offset=2263) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 108),
   JS_UNDEFINED,
 
-  /* properties (offset=2251) */
+  /* properties (offset=2266) */
   JS_VALUE_ARRAY_HEADER(24),
   6 << 1, /* n_props */
   3 << 1, /* hash_mask */
@@ -2350,13 +2365,13 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   21 << 1,
   9 << 1,
   JS_ROM_VALUE(588) /* lastIndex */,
-  JS_ROM_VALUE(2242),
+  JS_ROM_VALUE(2257),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(602) /* source */,
-  JS_ROM_VALUE(2245),
+  JS_ROM_VALUE(2260),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(609) /* flags */,
-  JS_ROM_VALUE(2248),
+  JS_ROM_VALUE(2263),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(616) /* exec */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 109),
@@ -2367,14 +2382,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_REGEXP - 1) << 1,
   (18 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2276) */
+  /* class (offset=2291) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2235),
+  JS_ROM_VALUE(2250),
   104,
-  JS_ROM_VALUE(2251),
+  JS_ROM_VALUE(2266),
   JS_NULL,
 
-  /* properties (offset=2281) */
+  /* properties (offset=2296) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2382,17 +2397,17 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_ERROR << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* getset (offset=2288) */
+  /* getset (offset=2303) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 112),
   JS_UNDEFINED,
 
-  /* getset (offset=2291) */
+  /* getset (offset=2306) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 113),
   JS_UNDEFINED,
 
-  /* properties (offset=2294) */
+  /* properties (offset=2309) */
   JS_VALUE_ARRAY_HEADER(21),
   5 << 1, /* n_props */
   3 << 1, /* hash_mask */
@@ -2407,22 +2422,22 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(208) /* Error */,
   (0 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(622) /* message */,
-  JS_ROM_VALUE(2288),
+  JS_ROM_VALUE(2303),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(629) /* stack */,
-  JS_ROM_VALUE(2291),
+  JS_ROM_VALUE(2306),
   (9 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_ERROR - 1) << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2316) */
+  /* class (offset=2331) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2281),
+  JS_ROM_VALUE(2296),
   111,
-  JS_ROM_VALUE(2294),
+  JS_ROM_VALUE(2309),
   JS_NULL,
 
-  /* properties (offset=2321) */
+  /* properties (offset=2336) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2430,7 +2445,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_EVAL_ERROR << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2328) */
+  /* properties (offset=2343) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2441,14 +2456,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_EVAL_ERROR - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2338) */
+  /* class (offset=2353) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2321),
+  JS_ROM_VALUE(2336),
   115,
-  JS_ROM_VALUE(2328),
-  JS_ROM_VALUE(2316),
+  JS_ROM_VALUE(2343),
+  JS_ROM_VALUE(2331),
 
-  /* properties (offset=2343) */
+  /* properties (offset=2358) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2456,7 +2471,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_RANGE_ERROR << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2350) */
+  /* properties (offset=2365) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2467,14 +2482,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_RANGE_ERROR - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2360) */
+  /* class (offset=2375) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2343),
+  JS_ROM_VALUE(2358),
   116,
-  JS_ROM_VALUE(2350),
-  JS_ROM_VALUE(2316),
+  JS_ROM_VALUE(2365),
+  JS_ROM_VALUE(2331),
 
-  /* properties (offset=2365) */
+  /* properties (offset=2380) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2482,7 +2497,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_REFERENCE_ERROR << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2372) */
+  /* properties (offset=2387) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2493,14 +2508,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_REFERENCE_ERROR - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2382) */
+  /* class (offset=2397) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2365),
+  JS_ROM_VALUE(2380),
   117,
-  JS_ROM_VALUE(2372),
-  JS_ROM_VALUE(2316),
+  JS_ROM_VALUE(2387),
+  JS_ROM_VALUE(2331),
 
-  /* properties (offset=2387) */
+  /* properties (offset=2402) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2508,7 +2523,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_SYNTAX_ERROR << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2394) */
+  /* properties (offset=2409) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2519,14 +2534,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_SYNTAX_ERROR - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2404) */
+  /* class (offset=2419) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2387),
+  JS_ROM_VALUE(2402),
   118,
-  JS_ROM_VALUE(2394),
-  JS_ROM_VALUE(2316),
+  JS_ROM_VALUE(2409),
+  JS_ROM_VALUE(2331),
 
-  /* properties (offset=2409) */
+  /* properties (offset=2424) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2534,7 +2549,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_TYPE_ERROR << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2416) */
+  /* properties (offset=2431) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2545,14 +2560,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_TYPE_ERROR - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2426) */
+  /* class (offset=2441) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2409),
+  JS_ROM_VALUE(2424),
   119,
-  JS_ROM_VALUE(2416),
-  JS_ROM_VALUE(2316),
+  JS_ROM_VALUE(2431),
+  JS_ROM_VALUE(2331),
 
-  /* properties (offset=2431) */
+  /* properties (offset=2446) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2560,7 +2575,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_URI_ERROR << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2438) */
+  /* properties (offset=2453) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2571,14 +2586,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_URI_ERROR - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2448) */
+  /* class (offset=2463) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2431),
+  JS_ROM_VALUE(2446),
   120,
-  JS_ROM_VALUE(2438),
-  JS_ROM_VALUE(2316),
+  JS_ROM_VALUE(2453),
+  JS_ROM_VALUE(2331),
 
-  /* properties (offset=2453) */
+  /* properties (offset=2468) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2586,7 +2601,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_INTERNAL_ERROR << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2460) */
+  /* properties (offset=2475) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2597,14 +2612,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_INTERNAL_ERROR - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2470) */
+  /* class (offset=2485) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2453),
+  JS_ROM_VALUE(2468),
   121,
-  JS_ROM_VALUE(2460),
-  JS_ROM_VALUE(2316),
+  JS_ROM_VALUE(2475),
+  JS_ROM_VALUE(2331),
 
-  /* properties (offset=2475) */
+  /* properties (offset=2490) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2612,30 +2627,30 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_ARRAY_BUFFER << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* getset (offset=2482) */
+  /* getset (offset=2497) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 123),
   JS_UNDEFINED,
 
-  /* properties (offset=2485) */
+  /* properties (offset=2500) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
   6 << 1,
   JS_ROM_VALUE(670) /* byteLength */,
-  JS_ROM_VALUE(2482),
+  JS_ROM_VALUE(2497),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_ARRAY_BUFFER - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2495) */
+  /* class (offset=2510) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2475),
+  JS_ROM_VALUE(2490),
   122,
-  JS_ROM_VALUE(2485),
+  JS_ROM_VALUE(2500),
   JS_NULL,
 
-  /* properties (offset=2500) */
+  /* properties (offset=2515) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2643,27 +2658,27 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_TYPED_ARRAY << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* getset (offset=2507) */
+  /* getset (offset=2522) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 125),
   JS_UNDEFINED,
 
-  /* getset (offset=2510) */
+  /* getset (offset=2525) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 126),
   JS_UNDEFINED,
 
-  /* getset (offset=2513) */
+  /* getset (offset=2528) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 127),
   JS_UNDEFINED,
 
-  /* getset (offset=2516) */
+  /* getset (offset=2531) */
   JS_VALUE_ARRAY_HEADER(2),
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 128),
   JS_UNDEFINED,
 
-  /* properties (offset=2519) */
+  /* properties (offset=2534) */
   JS_VALUE_ARRAY_HEADER(37),
   9 << 1, /* n_props */
   7 << 1, /* hash_mask */
@@ -2676,16 +2691,16 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   34 << 1,
   13 << 1,
   JS_ROM_VALUE(187) /* length */,
-  JS_ROM_VALUE(2507),
+  JS_ROM_VALUE(2522),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(670) /* byteLength */,
-  JS_ROM_VALUE(2510),
+  JS_ROM_VALUE(2525),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(689) /* byteOffset */,
-  JS_ROM_VALUE(2513),
+  JS_ROM_VALUE(2528),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(698) /* buffer */,
-  JS_ROM_VALUE(2516),
+  JS_ROM_VALUE(2531),
   (0 << 1) | (JS_PROP_GETSET << 30),
   JS_ROM_VALUE(441) /* join */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 58),
@@ -2702,14 +2717,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_TYPED_ARRAY - 1) << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2557) */
+  /* class (offset=2572) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2500),
+  JS_ROM_VALUE(2515),
   124,
-  JS_ROM_VALUE(2519),
+  JS_ROM_VALUE(2534),
   JS_NULL,
 
-  /* properties (offset=2562) */
+  /* properties (offset=2577) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2720,7 +2735,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_UINT8C_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2572) */
+  /* properties (offset=2587) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2731,14 +2746,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_UINT8C_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2582) */
+  /* class (offset=2597) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2562),
+  JS_ROM_VALUE(2577),
   131,
+  JS_ROM_VALUE(2587),
   JS_ROM_VALUE(2572),
-  JS_ROM_VALUE(2557),
 
-  /* properties (offset=2587) */
+  /* properties (offset=2602) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2749,7 +2764,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_INT8_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2597) */
+  /* properties (offset=2612) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2760,14 +2775,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_INT8_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2607) */
+  /* class (offset=2622) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2587),
+  JS_ROM_VALUE(2602),
   132,
-  JS_ROM_VALUE(2597),
-  JS_ROM_VALUE(2557),
+  JS_ROM_VALUE(2612),
+  JS_ROM_VALUE(2572),
 
-  /* properties (offset=2612) */
+  /* properties (offset=2627) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2778,7 +2793,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_UINT8_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2622) */
+  /* properties (offset=2637) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2789,14 +2804,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_UINT8_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2632) */
+  /* class (offset=2647) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2612),
+  JS_ROM_VALUE(2627),
   133,
-  JS_ROM_VALUE(2622),
-  JS_ROM_VALUE(2557),
+  JS_ROM_VALUE(2637),
+  JS_ROM_VALUE(2572),
 
-  /* properties (offset=2637) */
+  /* properties (offset=2652) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2807,7 +2822,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_INT16_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2647) */
+  /* properties (offset=2662) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2818,14 +2833,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_INT16_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2657) */
+  /* class (offset=2672) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2637),
+  JS_ROM_VALUE(2652),
   134,
-  JS_ROM_VALUE(2647),
-  JS_ROM_VALUE(2557),
+  JS_ROM_VALUE(2662),
+  JS_ROM_VALUE(2572),
 
-  /* properties (offset=2662) */
+  /* properties (offset=2677) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2836,7 +2851,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_UINT16_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2672) */
+  /* properties (offset=2687) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2847,14 +2862,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_UINT16_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2682) */
+  /* class (offset=2697) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2662),
+  JS_ROM_VALUE(2677),
   135,
-  JS_ROM_VALUE(2672),
-  JS_ROM_VALUE(2557),
+  JS_ROM_VALUE(2687),
+  JS_ROM_VALUE(2572),
 
-  /* properties (offset=2687) */
+  /* properties (offset=2702) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2865,7 +2880,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_INT32_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2697) */
+  /* properties (offset=2712) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2876,14 +2891,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_INT32_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2707) */
+  /* class (offset=2722) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2687),
+  JS_ROM_VALUE(2702),
   136,
-  JS_ROM_VALUE(2697),
-  JS_ROM_VALUE(2557),
+  JS_ROM_VALUE(2712),
+  JS_ROM_VALUE(2572),
 
-  /* properties (offset=2712) */
+  /* properties (offset=2727) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2894,7 +2909,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_UINT32_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2722) */
+  /* properties (offset=2737) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2905,14 +2920,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_UINT32_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2732) */
+  /* class (offset=2747) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2712),
+  JS_ROM_VALUE(2727),
   137,
-  JS_ROM_VALUE(2722),
-  JS_ROM_VALUE(2557),
+  JS_ROM_VALUE(2737),
+  JS_ROM_VALUE(2572),
 
-  /* properties (offset=2737) */
+  /* properties (offset=2752) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2923,7 +2938,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_FLOAT32_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2747) */
+  /* properties (offset=2762) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2934,14 +2949,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_FLOAT32_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2757) */
+  /* class (offset=2772) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2737),
+  JS_ROM_VALUE(2752),
   138,
-  JS_ROM_VALUE(2747),
-  JS_ROM_VALUE(2557),
+  JS_ROM_VALUE(2762),
+  JS_ROM_VALUE(2572),
 
-  /* properties (offset=2762) */
+  /* properties (offset=2777) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2952,7 +2967,7 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_FLOAT64_ARRAY << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=2772) */
+  /* properties (offset=2787) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2963,24 +2978,24 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_FLOAT64_ARRAY - 1) << 1,
   (3 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=2782) */
+  /* class (offset=2797) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2762),
+  JS_ROM_VALUE(2777),
   139,
-  JS_ROM_VALUE(2772),
-  JS_ROM_VALUE(2557),
+  JS_ROM_VALUE(2787),
+  JS_ROM_VALUE(2572),
 
-  /* float64 (offset=2787) */
+  /* float64 (offset=2802) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x00000000,
   0x7ff00000,
 
-  /* float64 (offset=2790) */
+  /* float64 (offset=2805) */
   JS_MB_HEADER_DEF(JS_MTAG_FLOAT64),
   0x00000000,
   0x7ff80000,
 
-  /* properties (offset=2793) */
+  /* properties (offset=2808) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -2988,14 +3003,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(545) /* log */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 140),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=2800) */
+  /* class (offset=2815) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2793),
+  JS_ROM_VALUE(2808),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=2805) */
+  /* properties (offset=2820) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -3003,26 +3018,26 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(573) /* now */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 141),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=2812) */
+  /* class (offset=2827) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2805),
+  JS_ROM_VALUE(2820),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=2817) */
+  /* properties (offset=2832) */
   JS_VALUE_ARRAY_HEADER(3),
   0 << 1, /* n_props */
   0 << 1, /* hash_mask */
   0 << 1,
-  /* class (offset=2821) */
+  /* class (offset=2836) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2817),
+  JS_ROM_VALUE(2832),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=2826) */
+  /* properties (offset=2841) */
   JS_VALUE_ARRAY_HEADER(43),
   11 << 1, /* n_props */
   7 << 1, /* hash_mask */
@@ -3067,14 +3082,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(834) /* pollEvent */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 152),
   (19 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=2870) */
+  /* class (offset=2885) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2826),
+  JS_ROM_VALUE(2841),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=2875) */
+  /* properties (offset=2890) */
   JS_VALUE_ARRAY_HEADER(187),
   51 << 1, /* n_props */
   31 << 1, /* hash_mask */
@@ -3263,14 +3278,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1053) /* overlayEnd */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 203),
   (163 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3063) */
+  /* class (offset=3078) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(2875),
+  JS_ROM_VALUE(2890),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3068) */
+  /* properties (offset=3083) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -3278,14 +3293,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1060) /* draw */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 204),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3075) */
+  /* class (offset=3090) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3068),
+  JS_ROM_VALUE(3083),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3080) */
+  /* properties (offset=3095) */
   JS_VALUE_ARRAY_HEADER(30),
   8 << 1, /* n_props */
   3 << 1, /* hash_mask */
@@ -3317,14 +3332,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1094) /* getIPAddress */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 212),
   (15 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3111) */
+  /* class (offset=3126) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3080),
+  JS_ROM_VALUE(3095),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3116) */
+  /* properties (offset=3131) */
   JS_VALUE_ARRAY_HEADER(21),
   5 << 1, /* n_props */
   3 << 1, /* hash_mask */
@@ -3347,14 +3362,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1107) /* write */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 217),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3138) */
+  /* class (offset=3153) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3116),
+  JS_ROM_VALUE(3131),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3143) */
+  /* properties (offset=3158) */
   JS_VALUE_ARRAY_HEADER(46),
   12 << 1, /* n_props */
   7 << 1, /* hash_mask */
@@ -3402,14 +3417,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1149) /* drawStatusBar */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 229),
   (25 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3190) */
+  /* class (offset=3205) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3143),
+  JS_ROM_VALUE(3158),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3195) */
+  /* properties (offset=3210) */
   JS_VALUE_ARRAY_HEADER(16),
   4 << 1, /* n_props */
   1 << 1, /* hash_mask */
@@ -3427,14 +3442,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1172) /* main */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 233),
   (7 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3212) */
+  /* class (offset=3227) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3195),
+  JS_ROM_VALUE(3210),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3217) */
+  /* properties (offset=3232) */
   JS_VALUE_ARRAY_HEADER(9),
   2 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -3445,14 +3460,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1180) /* dismiss */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 235),
   (3 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3227) */
+  /* class (offset=3242) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3217),
+  JS_ROM_VALUE(3232),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3232) */
+  /* properties (offset=3247) */
   JS_VALUE_ARRAY_HEADER(13),
   3 << 1, /* n_props */
   1 << 1, /* hash_mask */
@@ -3467,14 +3482,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1190) /* list */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 238),
   (4 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3246) */
+  /* class (offset=3261) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3232),
+  JS_ROM_VALUE(3247),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3251) */
+  /* properties (offset=3266) */
   JS_VALUE_ARRAY_HEADER(21),
   5 << 1, /* n_props */
   3 << 1, /* hash_mask */
@@ -3497,14 +3512,14 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1211) /* transmit */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 243),
   (6 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3273) */
+  /* class (offset=3288) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3251),
+  JS_ROM_VALUE(3266),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3278) */
+  /* properties (offset=3293) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -3512,14 +3527,179 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(1218) /* tone */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 244),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  /* class (offset=3285) */
+  /* class (offset=3300) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3278),
+  JS_ROM_VALUE(3293),
   -1,
   JS_NULL,
   JS_NULL,
 
-  /* properties (offset=3290) */
+  /* properties (offset=3305) */
+  JS_VALUE_ARRAY_HEADER(6),
+  1 << 1, /* n_props */
+  0 << 1, /* hash_mask */
+  3 << 1,
+  JS_ROM_VALUE(179) /* prototype */,
+  JS_CLASS_SPRITE << 1,
+  (0 << 1) | (JS_PROP_SPECIAL << 30),
+  /* properties (offset=3312) */
+  JS_VALUE_ARRAY_HEADER(148),
+  38 << 1, /* n_props */
+  31 << 1, /* hash_mask */
+  0 << 1,
+  118 << 1,
+  91 << 1,
+  0 << 1,
+  127 << 1,
+  0 << 1,
+  94 << 1,
+  55 << 1,
+  130 << 1,
+  139 << 1,
+  76 << 1,
+  97 << 1,
+  0 << 1,
+  142 << 1,
+  0 << 1,
+  133 << 1,
+  103 << 1,
+  79 << 1,
+  136 << 1,
+  0 << 1,
+  46 << 1,
+  64 << 1,
+  145 << 1,
+  121 << 1,
+  112 << 1,
+  0 << 1,
+  0 << 1,
+  106 << 1,
+  115 << 1,
+  0 << 1,
+  88 << 1,
+  0 << 1,
+  JS_ROM_VALUE(867) /* setTextColor */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 161),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(872) /* setTextSize */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 162),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(876) /* setTextAlign */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 163),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(881) /* drawText */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 246),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(885) /* drawString */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 247),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(889) /* drawPixel */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 248),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(893) /* drawLine */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 249),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(902) /* drawFastVLine */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 250),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(907) /* drawFastHLine */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 251),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(912) /* drawRect */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 252),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(916) /* drawFillRect */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 253),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(921) /* drawFillRectGradient */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 173),
+  (49 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(928) /* drawRoundRect */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 254),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(933) /* drawFillRoundRect */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 255),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(939) /* drawTriangle */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 256),
+  (58 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(944) /* drawFillTriangle */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 257),
+  (61 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(950) /* drawCircle */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 258),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(954) /* drawFillCircle */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 259),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(959) /* drawBitmap */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 260),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(963) /* drawXBitmap */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 261),
+  (34 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(967) /* drawArc */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 262),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(970) /* drawImage */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 263),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(974) /* drawJpg */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 264),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(977) /* drawPng */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 265),
+  (43 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(986) /* width */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 188),
+  (85 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(989) /* height */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 189),
+  (52 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(857) /* setCursor */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 158),
+  (67 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(861) /* print */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 266),
+  (109 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(864) /* println */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 267),
+  (70 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(854) /* fill */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 268),
+  (82 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(851) /* color */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 156),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(997) /* getRotation */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 191),
+  (73 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(1001) /* getBrightness */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 192),
+  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(1006) /* setBrightness */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 193),
+  (100 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(1011) /* restoreBrightness */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 194),
+  (124 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(1224) /* pushSprite */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 269),
+  (37 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(1228) /* deleteSprite */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 270),
+  (40 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(183) /* constructor */,
+  (uint32_t)(-JS_CLASS_SPRITE - 1) << 1,
+  (0 << 1) | (JS_PROP_SPECIAL << 30),
+  /* class (offset=3461) */
+  JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
+  JS_ROM_VALUE(3305),
+  245,
+  JS_ROM_VALUE(3312),
+  JS_NULL,
+
+  /* properties (offset=3466) */
   JS_VALUE_ARRAY_HEADER(6),
   1 << 1, /* n_props */
   0 << 1, /* hash_mask */
@@ -3527,180 +3707,182 @@ static const uint32_t __attribute((aligned(256))) js_stdlib_table[] = {
   JS_ROM_VALUE(179) /* prototype */,
   JS_CLASS_TEXTVIEWER << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* properties (offset=3297) */
+  /* properties (offset=3473) */
   JS_VALUE_ARRAY_HEADER(43),
   11 << 1, /* n_props */
   7 << 1, /* hash_mask */
+  34 << 1,
+  0 << 1,
+  0 << 1,
+  22 << 1,
   25 << 1,
   37 << 1,
-  0 << 1,
-  31 << 1,
-  34 << 1,
-  10 << 1,
   40 << 1,
-  22 << 1,
+  31 << 1,
   JS_ROM_VALUE(1060) /* draw */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 246),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 272),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1225) /* scrollUp */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 247),
+  JS_ROM_VALUE(1237) /* scrollUp */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 273),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1229) /* scrollDown */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 248),
+  JS_ROM_VALUE(1241) /* scrollDown */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 274),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1233) /* scrollToLine */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 249),
+  JS_ROM_VALUE(1245) /* scrollToLine */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 275),
   (13 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1238) /* getLine */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 250),
+  JS_ROM_VALUE(1250) /* getLine */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 276),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1241) /* getMaxLines */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 251),
+  JS_ROM_VALUE(1253) /* getMaxLines */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 277),
   (19 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1245) /* getVisibleText */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 252),
+  JS_ROM_VALUE(1257) /* getVisibleText */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 278),
   (16 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1250) /* clear */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 253),
+  JS_ROM_VALUE(1262) /* clear */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 279),
   (0 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1253) /* setText */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 254),
+  JS_ROM_VALUE(1265) /* setText */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 280),
   (28 << 1) | (JS_PROP_NORMAL << 30),
-  JS_ROM_VALUE(1256) /* close */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 255),
-  (0 << 1) | (JS_PROP_NORMAL << 30),
+  JS_ROM_VALUE(1268) /* close */,
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 281),
+  (10 << 1) | (JS_PROP_NORMAL << 30),
   JS_ROM_VALUE(183) /* constructor */,
   (uint32_t)(-JS_CLASS_TEXTVIEWER - 1) << 1,
   (0 << 1) | (JS_PROP_SPECIAL << 30),
-  /* class (offset=3341) */
+  /* class (offset=3517) */
   JS_MB_HEADER_DEF(JS_MTAG_OBJECT),
-  JS_ROM_VALUE(3290),
-  245,
-  JS_ROM_VALUE(3297),
+  JS_ROM_VALUE(3466),
+  271,
+  JS_ROM_VALUE(3473),
   JS_NULL,
 
-  /* global object properties (offset=3346) */
-  JS_VALUE_ARRAY_HEADER(120),
+  /* global object properties (offset=3522) */
+  JS_VALUE_ARRAY_HEADER(122),
   JS_ROM_VALUE(224) /* Object */,
-  JS_ROM_VALUE(1654),
+  JS_ROM_VALUE(1669),
   JS_ROM_VALUE(259) /* Function */,
-  JS_ROM_VALUE(1706),
+  JS_ROM_VALUE(1721),
   JS_ROM_VALUE(290) /* Number */,
-  JS_ROM_VALUE(1801),
+  JS_ROM_VALUE(1816),
   JS_ROM_VALUE(348) /* Boolean */,
-  JS_ROM_VALUE(1820),
+  JS_ROM_VALUE(1835),
   JS_ROM_VALUE(351) /* String */,
-  JS_ROM_VALUE(1924),
+  JS_ROM_VALUE(1939),
   JS_ROM_VALUE(430) /* Array */,
-  JS_ROM_VALUE(2030),
+  JS_ROM_VALUE(2045),
   JS_ROM_VALUE(480) /* Math */,
-  JS_ROM_VALUE(2193),
+  JS_ROM_VALUE(2208),
   JS_ROM_VALUE(570) /* Date */,
-  JS_ROM_VALUE(2215),
-  JS_ROM_VALUE(575) /* JSON */,
   JS_ROM_VALUE(2230),
+  JS_ROM_VALUE(575) /* JSON */,
+  JS_ROM_VALUE(2245),
   JS_ROM_VALUE(585) /* RegExp */,
-  JS_ROM_VALUE(2276),
+  JS_ROM_VALUE(2291),
   JS_ROM_VALUE(208) /* Error */,
-  JS_ROM_VALUE(2316),
+  JS_ROM_VALUE(2331),
   JS_ROM_VALUE(636) /* EvalError */,
-  JS_ROM_VALUE(2338),
+  JS_ROM_VALUE(2353),
   JS_ROM_VALUE(640) /* RangeError */,
-  JS_ROM_VALUE(2360),
+  JS_ROM_VALUE(2375),
   JS_ROM_VALUE(644) /* ReferenceError */,
-  JS_ROM_VALUE(2382),
+  JS_ROM_VALUE(2397),
   JS_ROM_VALUE(649) /* SyntaxError */,
-  JS_ROM_VALUE(2404),
+  JS_ROM_VALUE(2419),
   JS_ROM_VALUE(653) /* TypeError */,
-  JS_ROM_VALUE(2426),
+  JS_ROM_VALUE(2441),
   JS_ROM_VALUE(657) /* URIError */,
-  JS_ROM_VALUE(2448),
+  JS_ROM_VALUE(2463),
   JS_ROM_VALUE(661) /* InternalError */,
-  JS_ROM_VALUE(2470),
+  JS_ROM_VALUE(2485),
   JS_ROM_VALUE(666) /* ArrayBuffer */,
-  JS_ROM_VALUE(2495),
+  JS_ROM_VALUE(2510),
   JS_ROM_VALUE(679) /* Uint8ClampedArray */,
-  JS_ROM_VALUE(2582),
+  JS_ROM_VALUE(2597),
   JS_ROM_VALUE(715) /* Int8Array */,
-  JS_ROM_VALUE(2607),
+  JS_ROM_VALUE(2622),
   JS_ROM_VALUE(719) /* Uint8Array */,
-  JS_ROM_VALUE(2632),
+  JS_ROM_VALUE(2647),
   JS_ROM_VALUE(723) /* Int16Array */,
-  JS_ROM_VALUE(2657),
+  JS_ROM_VALUE(2672),
   JS_ROM_VALUE(727) /* Uint16Array */,
-  JS_ROM_VALUE(2682),
+  JS_ROM_VALUE(2697),
   JS_ROM_VALUE(731) /* Int32Array */,
-  JS_ROM_VALUE(2707),
+  JS_ROM_VALUE(2722),
   JS_ROM_VALUE(735) /* Uint32Array */,
-  JS_ROM_VALUE(2732),
+  JS_ROM_VALUE(2747),
   JS_ROM_VALUE(739) /* Float32Array */,
-  JS_ROM_VALUE(2757),
+  JS_ROM_VALUE(2772),
   JS_ROM_VALUE(744) /* Float64Array */,
-  JS_ROM_VALUE(2782),
+  JS_ROM_VALUE(2797),
   JS_ROM_VALUE(293) /* parseInt */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 20),
   JS_ROM_VALUE(297) /* parseFloat */,
   JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 21),
   JS_ROM_VALUE(165) /* eval */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 256),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 282),
   JS_ROM_VALUE(749) /* isNaN */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 257),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 283),
   JS_ROM_VALUE(752) /* isFinite */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 258),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 284),
   JS_ROM_VALUE(197) /* Infinity */,
-  JS_ROM_VALUE(2787),
+  JS_ROM_VALUE(2802),
   JS_ROM_VALUE(195) /* NaN */,
-  JS_ROM_VALUE(2790),
+  JS_ROM_VALUE(2805),
   JS_ROM_VALUE(149) /* undefined */,
   JS_UNDEFINED,
   JS_ROM_VALUE(756) /* globalThis */,
   JS_NULL,
   JS_ROM_VALUE(760) /* console */,
-  JS_ROM_VALUE(2800),
+  JS_ROM_VALUE(2815),
   JS_ROM_VALUE(763) /* performance */,
-  JS_ROM_VALUE(2812),
+  JS_ROM_VALUE(2827),
   JS_ROM_VALUE(767) /* gc */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 259),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 285),
   JS_ROM_VALUE(769) /* load */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 260),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 286),
   JS_ROM_VALUE(772) /* setTimeout */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 261),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 287),
   JS_ROM_VALUE(776) /* clearTimeout */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 262),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 288),
   JS_ROM_VALUE(781) /* exports */,
-  JS_ROM_VALUE(2821),
+  JS_ROM_VALUE(2836),
   JS_ROM_VALUE(784) /* require */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 263),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 289),
   JS_ROM_VALUE(573) /* now */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 264),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 290),
   JS_ROM_VALUE(787) /* delay */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 265),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 291),
   JS_ROM_VALUE(549) /* random */,
-  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 266),
+  JS_VALUE_MAKE_SPECIAL(JS_TAG_SHORT_FUNC, 292),
   JS_ROM_VALUE(790) /* keyboard */,
-  JS_ROM_VALUE(2870),
+  JS_ROM_VALUE(2885),
   JS_ROM_VALUE(838) /* display */,
-  JS_ROM_VALUE(3063),
+  JS_ROM_VALUE(3078),
   JS_ROM_VALUE(1057) /* icon */,
-  JS_ROM_VALUE(3075),
+  JS_ROM_VALUE(3090),
   JS_ROM_VALUE(1063) /* wifi */,
-  JS_ROM_VALUE(3111),
+  JS_ROM_VALUE(3126),
   JS_ROM_VALUE(1099) /* serial */,
-  JS_ROM_VALUE(3138),
+  JS_ROM_VALUE(3153),
   JS_ROM_VALUE(1110) /* dialog */,
-  JS_ROM_VALUE(3190),
+  JS_ROM_VALUE(3205),
   JS_ROM_VALUE(1154) /* runtime */,
-  JS_ROM_VALUE(3212),
-  JS_ROM_VALUE(1175) /* notification */,
   JS_ROM_VALUE(3227),
+  JS_ROM_VALUE(1175) /* notification */,
+  JS_ROM_VALUE(3242),
   JS_ROM_VALUE(1183) /* statusIcon */,
-  JS_ROM_VALUE(3246),
+  JS_ROM_VALUE(3261),
   JS_ROM_VALUE(1193) /* ir */,
-  JS_ROM_VALUE(3273),
+  JS_ROM_VALUE(3288),
   JS_ROM_VALUE(1215) /* audio */,
-  JS_ROM_VALUE(3285),
-  JS_ROM_VALUE(1221) /* TextViewer */,
-  JS_ROM_VALUE(3341),
+  JS_ROM_VALUE(3300),
+  JS_ROM_VALUE(1221) /* Sprite */,
+  JS_ROM_VALUE(3461),
+  JS_ROM_VALUE(1233) /* TextViewer */,
+  JS_ROM_VALUE(3517),
 };
 
 static const JSCFunctionDef js_c_function_table[] = {
@@ -4439,38 +4621,116 @@ static const JSCFunctionDef js_c_function_table[] = {
   { { .generic = native_tone },
     JS_ROM_VALUE(1218) /* tone */,
     JS_CFUNC_generic, 3, 0 },
+  { { .constructor = native_createSprite },
+    JS_ROM_VALUE(1221) /* Sprite */,
+    JS_CFUNC_constructor, 0, JS_CLASS_SPRITE },
+  { { .generic = native_sprite_drawString },
+    JS_ROM_VALUE(881) /* drawText */,
+    JS_CFUNC_generic, 3, 0 },
+  { { .generic = native_sprite_drawString },
+    JS_ROM_VALUE(885) /* drawString */,
+    JS_CFUNC_generic, 3, 0 },
+  { { .generic = native_sprite_drawPixel },
+    JS_ROM_VALUE(889) /* drawPixel */,
+    JS_CFUNC_generic, 3, 0 },
+  { { .generic = native_sprite_drawLine },
+    JS_ROM_VALUE(893) /* drawLine */,
+    JS_CFUNC_generic, 5, 0 },
+  { { .generic = native_sprite_drawFastVLine },
+    JS_ROM_VALUE(902) /* drawFastVLine */,
+    JS_CFUNC_generic, 4, 0 },
+  { { .generic = native_sprite_drawFastHLine },
+    JS_ROM_VALUE(907) /* drawFastHLine */,
+    JS_CFUNC_generic, 4, 0 },
+  { { .generic = native_sprite_drawRect },
+    JS_ROM_VALUE(912) /* drawRect */,
+    JS_CFUNC_generic, 5, 0 },
+  { { .generic = native_sprite_drawFillRect },
+    JS_ROM_VALUE(916) /* drawFillRect */,
+    JS_CFUNC_generic, 5, 0 },
+  { { .generic = native_sprite_drawRoundRect },
+    JS_ROM_VALUE(928) /* drawRoundRect */,
+    JS_CFUNC_generic, 6, 0 },
+  { { .generic = native_sprite_drawFillRoundRect },
+    JS_ROM_VALUE(933) /* drawFillRoundRect */,
+    JS_CFUNC_generic, 6, 0 },
+  { { .generic = native_sprite_drawTriangle },
+    JS_ROM_VALUE(939) /* drawTriangle */,
+    JS_CFUNC_generic, 7, 0 },
+  { { .generic = native_sprite_drawFillTriangle },
+    JS_ROM_VALUE(944) /* drawFillTriangle */,
+    JS_CFUNC_generic, 7, 0 },
+  { { .generic = native_sprite_drawCircle },
+    JS_ROM_VALUE(950) /* drawCircle */,
+    JS_CFUNC_generic, 4, 0 },
+  { { .generic = native_sprite_drawFillCircle },
+    JS_ROM_VALUE(954) /* drawFillCircle */,
+    JS_CFUNC_generic, 4, 0 },
+  { { .generic = native_sprite_drawBitmap },
+    JS_ROM_VALUE(959) /* drawBitmap */,
+    JS_CFUNC_generic, 7, 0 },
+  { { .generic = native_sprite_drawXBitmap },
+    JS_ROM_VALUE(963) /* drawXBitmap */,
+    JS_CFUNC_generic, 7, 0 },
+  { { .generic = native_sprite_drawArc },
+    JS_ROM_VALUE(967) /* drawArc */,
+    JS_CFUNC_generic, 6, 0 },
+  { { .generic = native_sprite_drawImage },
+    JS_ROM_VALUE(970) /* drawImage */,
+    JS_CFUNC_generic, 5, 0 },
+  { { .generic = native_sprite_drawImage },
+    JS_ROM_VALUE(974) /* drawJpg */,
+    JS_CFUNC_generic, 4, 0 },
+  { { .generic = native_sprite_drawImage },
+    JS_ROM_VALUE(977) /* drawPng */,
+    JS_CFUNC_generic, 4, 0 },
+  { { .generic = native_sprite_print },
+    JS_ROM_VALUE(861) /* print */,
+    JS_CFUNC_generic, 1, 0 },
+  { { .generic = native_sprite_println },
+    JS_ROM_VALUE(864) /* println */,
+    JS_CFUNC_generic, 1, 0 },
+  { { .generic = native_sprite_fillScreen },
+    JS_ROM_VALUE(854) /* fill */,
+    JS_CFUNC_generic, 1, 0 },
+  { { .generic = native_pushSprite },
+    JS_ROM_VALUE(1224) /* pushSprite */,
+    JS_CFUNC_generic, 0, 0 },
+  { { .generic = native_deleteSprite },
+    JS_ROM_VALUE(1228) /* deleteSprite */,
+    JS_CFUNC_generic, 0, 0 },
   { { .constructor = native_dialogCreateTextViewer },
-    JS_ROM_VALUE(1221) /* TextViewer */,
+    JS_ROM_VALUE(1233) /* TextViewer */,
     JS_CFUNC_constructor, 0, JS_CLASS_TEXTVIEWER },
   { { .generic = native_dialogCreateTextViewerDraw },
     JS_ROM_VALUE(1060) /* draw */,
     JS_CFUNC_generic, 0, 0 },
   { { .generic = native_dialogCreateTextViewerScrollUp },
-    JS_ROM_VALUE(1225) /* scrollUp */,
+    JS_ROM_VALUE(1237) /* scrollUp */,
     JS_CFUNC_generic, 0, 0 },
   { { .generic = native_dialogCreateTextViewerScrollDown },
-    JS_ROM_VALUE(1229) /* scrollDown */,
+    JS_ROM_VALUE(1241) /* scrollDown */,
     JS_CFUNC_generic, 0, 0 },
   { { .generic = native_dialogCreateTextViewerScrollToLine },
-    JS_ROM_VALUE(1233) /* scrollToLine */,
+    JS_ROM_VALUE(1245) /* scrollToLine */,
     JS_CFUNC_generic, 1, 0 },
   { { .generic = native_dialogCreateTextViewerGetLine },
-    JS_ROM_VALUE(1238) /* getLine */,
+    JS_ROM_VALUE(1250) /* getLine */,
     JS_CFUNC_generic, 1, 0 },
   { { .generic = native_dialogCreateTextViewerGetMaxLines },
-    JS_ROM_VALUE(1241) /* getMaxLines */,
+    JS_ROM_VALUE(1253) /* getMaxLines */,
     JS_CFUNC_generic, 0, 0 },
   { { .generic = native_dialogCreateTextViewerGetVisibleText },
-    JS_ROM_VALUE(1245) /* getVisibleText */,
+    JS_ROM_VALUE(1257) /* getVisibleText */,
     JS_CFUNC_generic, 0, 0 },
   { { .generic = native_dialogCreateTextViewerClear },
-    JS_ROM_VALUE(1250) /* clear */,
+    JS_ROM_VALUE(1262) /* clear */,
     JS_CFUNC_generic, 0, 0 },
   { { .generic = native_dialogCreateTextViewerFromString },
-    JS_ROM_VALUE(1253) /* setText */,
+    JS_ROM_VALUE(1265) /* setText */,
     JS_CFUNC_generic, 1, 0 },
   { { .generic = native_dialogCreateTextViewerClose },
-    JS_ROM_VALUE(1256) /* close */,
+    JS_ROM_VALUE(1268) /* close */,
     JS_CFUNC_generic, 0, 0 },
   { { .generic = js_global_eval },
     JS_ROM_VALUE(165) /* eval */,
@@ -4512,6 +4772,7 @@ static const JSCFunctionDef js_c_function_table[] = {
 #endif
 
 static const JSCFinalizer js_c_finalizer_table[] = {
+  native_sprite_finalizer,
   native_textviewer_finalizer,
 };
 
@@ -4519,10 +4780,10 @@ const JSSTDLibraryDef js_stdlib = {
   js_stdlib_table,
   js_c_function_table,
   js_c_finalizer_table,
-  3467,
+  3645,
   256,
-  1259,
-  3346,
+  1271,
+  3522,
   JS_CLASS_COUNT,
 };
 

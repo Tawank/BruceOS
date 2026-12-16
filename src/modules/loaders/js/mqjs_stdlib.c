@@ -750,32 +750,38 @@ static const JSClassDef js_textviewer_class = JS_CLASS_DEF(
     NULL, native_textviewer_finalizer
 );
 
-/* Sprite, Gif, Buffer, TimersState and InternalFunctions are not implemented */
-#if 0
+/* Sprite: draws into the caller's viewport inside one frame, see display_js.c. */
 static const JSPropDef js_sprite_proto[] = {
     JS_CFUNC_DEF("setTextColor", 1, native_setTextColor),
     JS_CFUNC_DEF("setTextSize", 1, native_setTextSize),
     JS_CFUNC_DEF("setTextAlign", 2, native_setTextAlign),
-    JS_CFUNC_DEF("drawText", 3, native_drawString),
-    JS_CFUNC_DEF("drawString", 3, native_drawString),
-    JS_CFUNC_DEF("drawPixel", 3, native_drawPixel),
-    JS_CFUNC_DEF("drawLine", 5, native_drawLine),
-    JS_CFUNC_DEF("drawRect", 5, native_drawRect),
-    JS_CFUNC_DEF("drawFillRect", 5, native_drawFillRect),
+    JS_CFUNC_DEF("drawText", 3, native_sprite_drawString),
+    JS_CFUNC_DEF("drawString", 3, native_sprite_drawString),
+    JS_CFUNC_DEF("drawPixel", 3, native_sprite_drawPixel),
+    JS_CFUNC_DEF("drawLine", 5, native_sprite_drawLine),
+    JS_CFUNC_DEF("drawFastVLine", 4, native_sprite_drawFastVLine),
+    JS_CFUNC_DEF("drawFastHLine", 4, native_sprite_drawFastHLine),
+    JS_CFUNC_DEF("drawRect", 5, native_sprite_drawRect),
+    JS_CFUNC_DEF("drawFillRect", 5, native_sprite_drawFillRect),
     JS_CFUNC_DEF("drawFillRectGradient", 7, native_drawFillRectGradient),
-    JS_CFUNC_DEF("drawRoundRect", 6, native_drawRoundRect),
-    JS_CFUNC_DEF("drawFillRoundRect", 6, native_drawFillRoundRect),
-    JS_CFUNC_DEF("drawCircle", 4, native_drawCircle),
-    JS_CFUNC_DEF("drawFillCircle", 4, native_drawFillCircle),
-    JS_CFUNC_DEF("drawBitmap", 7, native_drawBitmap),
-    JS_CFUNC_DEF("drawXBitmap", 7, native_drawXBitmap),
-    JS_CFUNC_DEF("drawJpg", 4, native_drawJpg),
+    JS_CFUNC_DEF("drawRoundRect", 6, native_sprite_drawRoundRect),
+    JS_CFUNC_DEF("drawFillRoundRect", 6, native_sprite_drawFillRoundRect),
+    JS_CFUNC_DEF("drawTriangle", 7, native_sprite_drawTriangle),
+    JS_CFUNC_DEF("drawFillTriangle", 7, native_sprite_drawFillTriangle),
+    JS_CFUNC_DEF("drawCircle", 4, native_sprite_drawCircle),
+    JS_CFUNC_DEF("drawFillCircle", 4, native_sprite_drawFillCircle),
+    JS_CFUNC_DEF("drawBitmap", 7, native_sprite_drawBitmap),
+    JS_CFUNC_DEF("drawXBitmap", 7, native_sprite_drawXBitmap),
+    JS_CFUNC_DEF("drawArc", 6, native_sprite_drawArc),
+    JS_CFUNC_DEF("drawImage", 5, native_sprite_drawImage),
+    JS_CFUNC_DEF("drawJpg", 4, native_sprite_drawImage),
+    JS_CFUNC_DEF("drawPng", 4, native_sprite_drawImage),
     JS_CFUNC_DEF("width", 0, native_width),
     JS_CFUNC_DEF("height", 0, native_height),
     JS_CFUNC_DEF("setCursor", 2, native_setCursor),
-    JS_CFUNC_DEF("print", 1, native_print),
-    JS_CFUNC_DEF("println", 1, native_println),
-    JS_CFUNC_DEF("fill", 1, native_fillScreen),
+    JS_CFUNC_DEF("print", 1, native_sprite_print),
+    JS_CFUNC_DEF("println", 1, native_sprite_println),
+    JS_CFUNC_DEF("fill", 1, native_sprite_fillScreen),
     JS_CFUNC_DEF("color", 4, native_color),
     JS_CFUNC_DEF("getRotation", 0, native_getRotation),
     JS_CFUNC_DEF("getBrightness", 0, native_getBrightness),
@@ -793,6 +799,8 @@ static const JSPropDef js_sprite[] = {
 static const JSClassDef js_sprite_class =
     JS_CLASS_DEF("Sprite", 0, native_createSprite, JS_CLASS_SPRITE, js_sprite, js_sprite_proto, NULL, native_sprite_finalizer);
 
+/* Gif, Buffer, TimersState and InternalFunctions are not implemented */
+#if 0
 static const JSPropDef js_gif_proto[] = {
     JS_CFUNC_DEF("gifPlayFrame", 3, native_gifPlayFrame),
     JS_CFUNC_DEF("gifDimensions", 0, native_gifDimensions),
@@ -944,9 +952,7 @@ static const JSPropDef js_global_object[] = {
 #if 0
     JS_PROP_CLASS_DEF("TimersState", &js_timers_state_class),
 #endif
-#if 0
     JS_PROP_CLASS_DEF("Sprite", &js_sprite_class),
-#endif
     JS_PROP_CLASS_DEF("TextViewer", &js_textviewer_class),
 #if 0
     JS_PROP_CLASS_DEF("Gif", &js_gif_class),
