@@ -9,7 +9,7 @@
 
 #define RF_MODEL_ROWS BRUCE_RF_SWEEP_MAX
 #define RF_MODEL_HISTORY 128 /* Sweeps each row remembers, for the waterfall. */
-#define RF_MODEL_CAPTURES 8
+#define RF_MODEL_CAPTURES 16
 #define RF_MODEL_NO_SIGNAL_DBM -128
 
 typedef struct {
@@ -78,4 +78,10 @@ size_t rf_model__marked_count(const rf_model_t *model);
 
 /* One line about `capture`: "433.920 Princeton 4455C3 x3". */
 void rf_model__describe(const rf_capture_t *capture, char *out, size_t size);
+/* What `capture` is, without where or how often: "Princeton 4455C3", or
+ * "RAW 120 pulses" when it didn't decode. */
+void rf_model__name(const rf_capture_t *capture, char *out, size_t size);
+/* The newest capture that decoded to the same code as capture `index` (the
+ * same button pressed again), or `index` itself when none did. */
+size_t rf_model__first_of(const rf_model_t *model, size_t index);
 void rf_model__format_khz(uint32_t khz, char *out, size_t size);

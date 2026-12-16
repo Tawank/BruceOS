@@ -257,19 +257,38 @@ void rf_model__format_khz(uint32_t khz, char *out, size_t size) {
     snprintf(out, size, "%3u.%03u", (unsigned)(khz / 1000u), (unsigned)(khz % 1000u));
 }
 
+void rf_model__name(const rf_capture_t *capture, char *out, size_t size) {
+    const bruce_rf_burst_t *burst = &capture->burst;
+    if (burst->decoded && burst->code.rcswitch != 0) {
+        uint32_t high = (uint32_t)(burst->code.code >> 32), low = (uint32_t)burst->code.code;
+        if (high != 0) snprintf(out, size, "%s %lX%08lX", burst->code.protocol, (unsigned long)high, (unsigned long)low);
+        else snprintf(out, size, "%s %lX", burst->code.protocol, (unsigned long)low);
+    } else if (burst->decoded) {
+        snprintf(out, size, "%s %s", burst->code.protocol, burst->code.details);
+    } else {
+        snprintf(out, size, "RAW %u pulses", (unsigned)burst->count);
+    }
+}
+
+size_t rf_model__first_of(const rf_model_t *model, size_t index) {
+    const bruce_rf_burst_t *burst = &model->captures[index].burst;
+    if (!burst->decoded) return index; /* Raw pulses never come out the same twice. */
+    for (size_t i = 0; i < index; ++i) {
+        const bruce_rf_burst_t *newer = &model->captures[i].burst;
+        if (newer->decoded && newer->code.rcswitch == burst->code.rcswitch && newer->code.bits == burst->code.bits &&
+            newer->code.code == burst->code.code && strcmp(newer->code.protocol, burst->code.protocol) == 0 &&
+            strcmp(newer->code.details, burst->code.details) == 0) {
+            return i;
+        }
+    }
+    return index;
+}
+
 void rf_model__describe(const rf_capture_t *capture, char *out, size_t size) {
     const bruce_rf_burst_t *burst = &capture->burst;
     char khz[12], what[sizeof(burst->code.protocol) + sizeof(burst->code.details) + 2];
     rf_model__format_khz(burst->frequency_khz, khz, sizeof(khz));
-    if (burst->decoded && burst->code.rcswitch != 0) {
-        uint32_t high = (uint32_t)(burst->code.code >> 32), low = (uint32_t)burst->code.code;
-        if (high != 0) snprintf(what, sizeof(what), "%s %lX%08lX", burst->code.protocol, (unsigned long)high, (unsigned long)low);
-        else snprintf(what, sizeof(what), "%s %lX", burst->code.protocol, (unsigned long)low);
-    } else if (burst->decoded) {
-        snprintf(what, sizeof(what), "%s %s", burst->code.protocol, burst->code.details);
-    } else {
-        snprintf(what, sizeof(what), "RAW %u pulses", (unsigned)burst->count);
-    }
+    rf_model__name(capture, what, sizeof(what));
     if (capture->repeats > 1) snprintf(out, size, "%s %s x%u", khz, what, (unsigned)capture->repeats);
     else snprintf(out, size, "%s %s", khz, what);
 }

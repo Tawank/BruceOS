@@ -177,13 +177,23 @@ static void rf_remote__free_signal(rf_remote_signal_t *signal) {
     memory__free(signal->extra);
 }
 
-/* Unnamed signals: the file's name when it holds only the one. */
+/* Unnamed signals: the file's name when it holds only the one, else what
+ * they send, e.g. "Princeton 4455CC", or "RAW 2" for raw pulses. */
 static void rf_remote__name_new(rf_remote_t *remote, size_t first, const char *path) {
     for (size_t i = first; i < remote->count; ++i) {
         rf_remote_signal_t *signal = &remote->signals[i];
         if (signal->name[0] != '\0') continue;
-        if (remote->count - first == 1) rf_remote__title(path, signal->name, sizeof(signal->name));
-        else snprintf(signal->name, sizeof(signal->name), "Signal %u", (unsigned)(i + 1));
+        if (remote->count - first == 1) {
+            rf_remote__title(path, signal->name, sizeof(signal->name));
+        } else {
+            /* Cut to fit a name: a long protocol with a 64-bit key doesn't. */
+            char text[RF_REMOTE_PROTOCOL_MAX + 24];
+            uint32_t high = (uint32_t)(signal->key >> 32), low = (uint32_t)signal->key;
+            if (!signal->has_key) snprintf(text, sizeof(text), "%s %u", signal->protocol, (unsigned)(i + 1));
+            else if (high != 0) snprintf(text, sizeof(text), "%s %lX%08lX", signal->protocol, (unsigned long)high, (unsigned long)low);
+            else snprintf(text, sizeof(text), "%s %lX", signal->protocol, (unsigned long)low);
+            snprintf(signal->name, sizeof(signal->name), "%.*s", (int)sizeof(signal->name) - 1, text);
+        }
     }
 }
 

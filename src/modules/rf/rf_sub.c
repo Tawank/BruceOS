@@ -63,31 +63,34 @@ static bruce_result_t rf_sub__new_path(const bruce_rf_burst_t *const *bursts, si
     return exists ? BRUCE_ERR_RESOURCE_LIMIT : BRUCE_OK;
 }
 
-static bruce_result_t rf_sub__write(const char *path, const char *text, size_t length) {
-    bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
-    bruce_result_t result = storage__open(path, BRUCE_STORAGE_OPEN_WRITE | BRUCE_STORAGE_OPEN_CREATE, &file);
-    if (result != BRUCE_OK) return result;
-    size_t written = 0;
-    result = storage__write(file, text, length, &written);
-    bruce_result_t closed = storage__close(file);
-    if (result == BRUCE_OK && written != length) result = BRUCE_ERR_IO;
-    return result == BRUCE_OK ? closed : result;
-}
-
+/* Each burst formatted in turn into one buffer and written on, so saving
+ * many takes no more memory than saving one. */
 bruce_result_t rf_sub__save_many(const bruce_rf_burst_t *const *bursts, size_t count, char *out_path, size_t path_size) {
     if (count == 0) return BRUCE_ERR_INVALID_ARGUMENT;
-    size_t size = RF_SUB_MAX * count;
-    char *text = memory__malloc(size);
+    char *text = memory__malloc(RF_SUB_MAX);
     if (text == NULL) return BRUCE_ERR_NO_MEMORY;
-    size_t length = 0;
-    bruce_result_t result = BRUCE_OK;
-    for (size_t i = 0; i < count && result == BRUCE_OK; ++i) {
-        size_t added = rf_sub__format(bursts[i], text + length, size - length);
-        if (added == 0) result = BRUCE_ERR_RESOURCE_LIMIT;
-        length += added;
+    bruce_result_t result = rf_sub__new_path(bursts, count, out_path, path_size);
+    bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
+    if (result == BRUCE_OK) {
+        result = storage__open(out_path, BRUCE_STORAGE_OPEN_WRITE | BRUCE_STORAGE_OPEN_CREATE, &file);
     }
-    if (result == BRUCE_OK) result = rf_sub__new_path(bursts, count, out_path, path_size);
-    if (result == BRUCE_OK) result = rf_sub__write(out_path, text, length);
+    if (result != BRUCE_OK) {
+        memory__free(text);
+        return result;
+    }
+    for (size_t i = 0; i < count && result == BRUCE_OK; ++i) {
+        size_t length = rf_sub__format(bursts[i], text, RF_SUB_MAX);
+        if (length == 0) {
+            result = BRUCE_ERR_RESOURCE_LIMIT;
+            break;
+        }
+        size_t written = 0;
+        result = storage__write(file, text, length, &written);
+        if (result == BRUCE_OK && written != length) result = BRUCE_ERR_IO;
+    }
+    bruce_result_t closed = storage__close(file);
+    if (result == BRUCE_OK) result = closed;
+    if (result != BRUCE_OK) (void)storage__remove(out_path); /* Not half a remote. */
     memory__free(text);
     return result;
 }

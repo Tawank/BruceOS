@@ -86,7 +86,8 @@ static void rf_gui__save_selected(rf_gui_t *gui) {
     size_t count = 0;
     /* Oldest first: the order they were pressed in. */
     for (size_t i = model->capture_count; i-- > 0;) {
-        if (model->captures[i].marked) bursts[count++] = &model->captures[i].burst;
+        /* A button pressed twice is saved once. */
+        if (model->captures[i].marked && rf_model__first_of(model, i) == i) bursts[count++] = &model->captures[i].burst;
     }
     if (count == 0) {
         rf_gui__message(BRUCE_DIALOG_INFO, "No signals selected");
@@ -110,20 +111,36 @@ static void rf_gui__toggle_mark(rf_gui_t *gui, size_t index) {
     rf_views__refresh(&gui->views, RF_PANEL_CAPTURES);
 }
 
-/* The captures with a switch each, to pick several to save at once. */
+/* The captures with a switch each, to pick several to save at once: each
+ * code once, by its name alone. */
 static void rf_gui__select(rf_gui_t *gui) {
     rf_model_t *model = &gui->model;
-    size_t selected = model->capture_selected;
+    /* A repeat's mark goes to the newest capture of its code, which stands for it here. */
+    for (size_t i = 0; i < model->capture_count; ++i) {
+        size_t first = rf_model__first_of(model, i);
+        if (first == i || !model->captures[i].marked) continue;
+        model->captures[i].marked = false;
+        model->captures[first].marked = true;
+    }
+    size_t selected = 0;
+    size_t start = model->capture_count > 0 ? rf_model__first_of(model, model->capture_selected) : 0;
+    bool first_pass = true;
     for (;;) {
-        size_t count = model->capture_count, marked = rf_model__marked_count(model);
+        size_t rows[RF_MODEL_CAPTURES];
+        size_t count = 0, marked = 0;
         bruce_dialog_choice_t choices[RF_MODEL_CAPTURES + 3];
-        for (size_t i = 0; i < count; ++i) {
-            rf_model__describe(&model->captures[i], gui->select_lines[i], sizeof(gui->select_lines[i]));
-            choices[i] = (bruce_dialog_choice_t){
-                .label = gui->select_lines[i],
+        for (size_t i = 0; i < model->capture_count; ++i) {
+            if (rf_model__first_of(model, i) != i) continue;
+            rf_model__name(&model->captures[i], gui->select_lines[count], sizeof(gui->select_lines[count]));
+            choices[count] = (bruce_dialog_choice_t){
+                .label = gui->select_lines[count],
                 .icon_name = model->captures[i].marked ? "toggle-switch" : "toggle-switch-off",
             };
+            if (first_pass && i == start) selected = count;
+            marked += model->captures[i].marked;
+            rows[count++] = i;
         }
+        first_pass = false;
         char save[32];
         snprintf(save, sizeof(save), "Save selected (%u)", (unsigned)marked);
         size_t n = count, save_at = count, all_at, back_at;
@@ -135,9 +152,9 @@ static void rf_gui__select(rf_gui_t *gui) {
         bruce_result_t result = dialog__choice_ex("Select signals", NULL, choices, n, &selected, BRUCE_DIALOG_WINDOW);
         if (result != BRUCE_OK || selected == back_at) break;
         if (selected < count) {
-            model->captures[selected].marked = !model->captures[selected].marked;
+            model->captures[rows[selected]].marked = !model->captures[rows[selected]].marked;
         } else if (selected == all_at) {
-            for (size_t i = 0; i < count; ++i) model->captures[i].marked = marked != count;
+            for (size_t i = 0; i < count; ++i) model->captures[rows[i]].marked = marked != count;
         } else if (marked > 0 && selected == save_at) {
             (void)input__flush();
             rf_gui__repaint();
