@@ -23,6 +23,7 @@
 typedef struct {
     char url[BROWSER_URL_MAX];
     bool valid;
+    bool oversized; /* HTTP body exceeded the download limit. */
     bool failed;         /* Slot remembers a failed fetch rather than data. */
     uint64_t retry_at_ms; /* failed slots only: don't retry before this. */
     bruce_result_t failure;
@@ -39,6 +40,7 @@ typedef struct {
 struct browser_image_cache {
     browser_image_cache_slot_t slots[BROWSER_IMAGE_CACHE_SLOTS];
     uint32_t clock;
+    size_t max_bytes;
     /* The one image being fetched in the background, if any. */
     bruce_http_job_id_t job;
     char job_url[BROWSER_URL_MAX];
@@ -50,6 +52,9 @@ bruce_result_t browser_image_cache__create(browser_image_cache_t **out_cache) {
     browser_image_cache_t *cache = memory__malloc(sizeof(*cache));
     if (cache == NULL) return BRUCE_ERR_NO_MEMORY;
     memset(cache, 0, sizeof(*cache));
+    bruce_memory_stats_t stats = {0};
+    bool psram = memory__get_stats(&stats) == BRUCE_OK && stats.psram_total > 0;
+    cache->max_bytes = psram ? BROWSER_IMAGE_PSRAM_MAX_BYTES : BROWSER_IMAGE_MAX_BYTES;
     *out_cache = cache;
     return BRUCE_OK;
 }
@@ -89,7 +94,7 @@ static bruce_result_t browser_image_cache__start_fetch(browser_image_cache_t *ca
     bruce_http_request_t request = {
         .url = url,
         .method = "GET",
-        .max_response_bytes = BROWSER_IMAGE_MAX_BYTES,
+        .max_response_bytes = cache->max_bytes,
     };
     bruce_result_t result = http__request_start(&request, &cache->job);
     if (result == BRUCE_OK) cache->job_attempts++;
@@ -109,6 +114,9 @@ static void browser_image_cache__store(
     snprintf(slot->url, sizeof(slot->url), "%s", url);
     slot->last_used = ++cache->clock;
     slot->valid = true;
+    /* A start failure can also be RESOURCE_LIMIT (no free HTTP jobs).
+     * Only a completed transfer can have exceeded the byte limit. */
+    slot->oversized = response != NULL && result == BRUCE_ERR_RESOURCE_LIMIT;
     slot->failed = result != BRUCE_OK;
     slot->bitmap_failed = false;
     if (slot->failed) {
@@ -132,13 +140,30 @@ bool browser_image_cache__poll(browser_image_cache_t *cache, const char **out_ur
         http__response_free(&response);
         result = BRUCE_ERR_IO;
     }
-    if (result != BRUCE_OK && cache->job_attempts < BROWSER_IMAGE_FETCH_ATTEMPTS &&
+    if (result != BRUCE_OK && result != BRUCE_ERR_RESOURCE_LIMIT &&
+        cache->job_attempts < BROWSER_IMAGE_FETCH_ATTEMPTS &&
         browser_image_cache__start_fetch(cache, cache->job_url) == BRUCE_OK) {
         return false;
     }
     browser_image_cache__store(cache, cache->job_url, result, &response);
     if (out_url != NULL) *out_url = cache->job_url;
     return true;
+}
+
+const char *browser_image_cache__error(browser_image_cache_t *cache, const char *url, bruce_result_t result) {
+    browser_image_cache_slot_t *slot = browser_image_cache__find(cache, url);
+    if (slot && slot->oversized) {
+        return cache->max_bytes == BROWSER_IMAGE_PSRAM_MAX_BYTES ? "Image exceeds 2 MiB download limit"
+                                                                : "Image exceeds 256 KiB download limit";
+    }
+    if (result == BRUCE_ERR_NO_MEMORY) return "Not enough memory to load image";
+    if (slot && slot->bitmap_failed) {
+        if (result == BRUCE_ERR_UNSUPPORTED) return "Unsupported image format or encoding";
+        if (result == BRUCE_ERR_RESOURCE_LIMIT) return "Image dimensions too large";
+        return "Could not decode image";
+    }
+    if (result == BRUCE_ERR_IO) return "Image download failed";
+    return result__to_string(result);
 }
 
 bool browser_image_cache__loading(const browser_image_cache_t *cache) {
@@ -168,7 +193,7 @@ static bruce_result_t browser_image_cache__get_encoded(
         http__request_cancel(cache->job); /* the user moved on to another image */
         cache->job = BRUCE_HTTP_JOB_ID_INVALID;
     }
-    snprintf(cache->job_url, sizeof(cache->job_url), "%s", url);
+    if (url != cache->job_url) snprintf(cache->job_url, sizeof(cache->job_url), "%s", url);
     cache->job_attempts = 0;
     bruce_result_t result = browser_image_cache__start_fetch(cache, url);
     if (result != BRUCE_OK) {
@@ -197,7 +222,9 @@ bruce_result_t browser_image_cache__get(
         *out_bitmap = &slot->bitmap;
         return BRUCE_OK;
     }
-    if (same_fit && slot->bitmap_failed) return slot->bitmap_failure;
+    /* A later explicit Select may have enough memory to decode the same bytes. */
+    if (same_fit && slot->bitmap_failed && slot->bitmap_failure != BRUCE_ERR_NO_MEMORY)
+        return slot->bitmap_failure;
 
     image__bitmap_release(&slot->bitmap);
     slot->bitmap_box_width = box_width;

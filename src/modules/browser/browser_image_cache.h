@@ -22,6 +22,7 @@
 
 #define BROWSER_IMAGE_CACHE_SLOTS 4
 #define BROWSER_IMAGE_MAX_BYTES (256u * 1024u)
+#define BROWSER_IMAGE_PSRAM_MAX_BYTES (2u * 1024u * 1024u)
 
 /* How long a failed fetch is remembered before it's worth retrying. Without
  * this, an image that fails once (a transient network hiccup, or the page
@@ -45,6 +46,9 @@ bruce_result_t browser_image_cache__get(
     browser_image_cache_t *cache, const char *url, uint16_t box_width, uint16_t box_height,
     bruce_display_color_t background, const image_bitmap_t **out_bitmap
 );
+
+/* Describes the last get() failure, including cached fetch and decode errors. */
+const char *browser_image_cache__error(browser_image_cache_t *cache, const char *url, bruce_result_t result);
 
 /* Collects the background fetch. Returns true once it has finished, either
  * way, with `*out_url` set to the image's URL -- get() for it then returns the

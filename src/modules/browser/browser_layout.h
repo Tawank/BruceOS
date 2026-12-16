@@ -23,7 +23,7 @@
  * so most of the time there is nothing decoded yet to size the row from) --
  * see browser_render.c's "Select to load" placeholder. Once an image is in
  * `image_cache`, browser_layout__walk() sizes its row to the image's actual
- * fitted height instead (see browser_app.c's browser_app__load_image(),
+ * fitted height instead (see browser_app.c's browser_app__fit_image(),
  * which fits square/vertical images up to the full viewport height and
  * leaves horizontal ones sized by width, same as before). */
 #define BROWSER_IMAGE_BOX_HEIGHT 72

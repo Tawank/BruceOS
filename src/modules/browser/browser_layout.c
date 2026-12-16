@@ -739,7 +739,7 @@ int browser_layout__walk(
         case BROWSER_ITEM_IMAGE: {
             if (walk->x != 0 || walk->row_count > 0) browser_layout__end_row(walk, base_line_height);
             /* Once loaded, size the row to the image's real fitted height
-             * (see browser_app__load_image()) instead of the placeholder --
+             * (see browser_app__fit_image()) instead of the placeholder --
              * a square/vertical image fit up to the full viewport height
              * needs far more than BROWSER_IMAGE_BOX_HEIGHT to avoid the next
              * row overlapping it. */

@@ -1524,9 +1524,11 @@ words or use the directional controls and Select to mark each word. The
 second mark copies the range to the clipboard. Tap the top bar or press
 Back or Escape to cancel selection.
 
-Other inline images are
-fetched through a small bounded per-URL cache
-(`modules/browser/browser_image_cache.c`). Explicitly loading an image decodes
+Other inline images load on Select through a bounded per-URL cache
+(`modules/browser/browser_image_cache.c`). The encoded download limit per
+image is 2 MiB with PSRAM and 256 KiB without it. A failed manual load
+shows a notification, including when the cache remembers the failure.
+Explicitly loading an image decodes
 it once and uses `image__bitmap_resize()` to retain a box-fitted RGB565 bitmap;
 subsequent redraws borrow and draw that bitmap directly, with no decode, scale,
 or allocation in the scrolling path. Up/Down navigate directly among visible

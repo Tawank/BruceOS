@@ -266,7 +266,7 @@ static void browser_render__draw_image_token(
     bool selected = token->image_index == ctx->view->selected_image;
 
     /* Never fetches: images load only on an explicit Select press (see
-     * browser_app.c's browser_app__load_image()), so a page with several of
+     * browser_app.c's browser_app__fit_image()), so a page with several of
      * them scrolls at the same speed as one with none. */
     const image_bitmap_t *bitmap = NULL;
     bruce_result_t result = browser_image_cache__peek(ctx->image_cache, image->url, &bitmap);

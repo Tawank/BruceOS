@@ -207,8 +207,8 @@ static void browser_app__stop_load(browser_app_state_t *state) {
     if (state->phase != BROWSER_LOAD_IDLE) browser_app__finish_load(state, BRUCE_ERR_CANCELLED, 0, NULL);
 }
 
-static void
-browser_app__fit_image(browser_app_state_t *state, const char *url, const image_bitmap_t **bitmap) {
+static void browser_app__fit_image(browser_app_state_t *state, const char *url) {
+    const image_bitmap_t *bitmap = NULL;
     /* box_height is the full viewport, not BROWSER_IMAGE_BOX_HEIGHT: fit
      * (see image__bitmap_resize()) preserves aspect and never upscales, so a
      * square/vertical image naturally comes out height-constrained -- filling
@@ -221,9 +221,14 @@ browser_app__fit_image(browser_app_state_t *state, const char *url, const image_
         (uint16_t)browser_render__content_width(),
         (uint16_t)browser_render__view_height(),
         BRUCE_COLOR_BLACK,
-        bitmap
+        &bitmap
     );
-    if (result == BRUCE_ERR_BUSY) (void)notification__push("Loading image...", 30000);
+    if (result == BRUCE_ERR_BUSY) {
+        (void)notification__push("Loading image...", 30000);
+    } else if (result != BRUCE_OK) {
+        const char *message = browser_image_cache__error(state->image_cache, url, result);
+        (void)notification__push(message, 4000);
+    }
 }
 
 /* One slice of background work: getting online, page streaming, image fetch. */
@@ -252,9 +257,7 @@ static void browser_app__step(browser_app_state_t *state) {
             browser_app__load_logo(state);
         } else {
             (void)notification__dismiss();
-            const image_bitmap_t *bitmap = NULL;
-            browser_app__fit_image(state, image_url, &bitmap);
-            if (bitmap == NULL) (void)notification__push("Could not load image", 2000);
+            if (state->phase == BROWSER_LOAD_IDLE) browser_app__fit_image(state, image_url);
         }
         if (state->phase == BROWSER_LOAD_IDLE) browser_app__redraw(state);
     }
@@ -262,20 +265,6 @@ static void browser_app__step(browser_app_state_t *state) {
 
 static bool browser_app__busy(const browser_app_state_t *state) {
     return state->phase != BROWSER_LOAD_IDLE || browser_image_cache__loading(state->image_cache);
-}
-
-/* Starts fetching the currently selected image, if it hasn't been already.
- * See browser_image_cache.h's file comment for why this is the only place
- * that ever fetches one -- drawing only ever peek()s, so a page with several
- * images scrolls exactly as fast as one with none; loading one is a
- * deliberate, explicit action. It lands in browser_app__step(). */
-static void browser_app__load_image(browser_app_state_t *state) {
-    if (state->view.selected_image < 0) return;
-    const char *url = state->doc->images[state->view.selected_image].url;
-    const image_bitmap_t *bitmap = NULL;
-    if (browser_image_cache__peek(state->image_cache, url, &bitmap) == BRUCE_ERR_NOT_FOUND) {
-        browser_app__fit_image(state, url, &bitmap);
-    }
 }
 
 /* Adjusts scroll_y by the minimum amount needed to bring [top, top +
@@ -617,7 +606,7 @@ static void browser_app__image_menu(browser_app_state_t *state, const char *url,
             error_message, sizeof(error_message), "Could not %s image: %s", copy ? "copy" : "save",
             result__to_string(result)
         );
-        (void)dialog__message(BRUCE_DIALOG_ERROR, "Image", error_message);
+        (void)notification__push(error_message, 4000);
     }
 }
 
@@ -774,7 +763,7 @@ static void browser_app__open_selected(browser_app_state_t *state) {
         if (browser_image_cache__peek(state->image_cache, url, &bitmap) == BRUCE_OK) {
             browser_app__image_menu(state, url, bitmap->format);
         } else {
-            browser_app__load_image(state);
+            browser_app__fit_image(state, url);
         }
     }
 }
