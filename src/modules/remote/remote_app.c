@@ -8,6 +8,7 @@
 #include "core_sdk/clipboard.h"
 #include "core_sdk/config.h"
 #include "core_sdk/dialog.h"
+#include "core_sdk/display.h"
 #include "core_sdk/icon.h"
 #include "core_sdk/input.h"
 #include "core_sdk/ir.h"
@@ -752,6 +753,8 @@ static bruce_result_t remote_app__loop(remote_app__gui_t *gui) {
         bruce_result_t result = dialog__choice_ex(title, NULL, choices, count + 1, &gui->selected, &options);
         memory__free(choices);
         if (result == BRUCE_ERR_CANCELLED) {
+            /* Switched away, not Back: show it again once it's in front. */
+            if (display__await_redraw()) continue;
             if (remote_app__may_leave(gui)) return BRUCE_OK;
             continue;
         }
@@ -875,6 +878,8 @@ static bruce_result_t remote_app__import(const char *signal_path) {
         size_t selected = ADD;
         bruce_result_t result = dialog__choice_ex(REMOTE_APP__TITLE, NULL, choices, sizeof(choices) / sizeof(choices[0]),
                                                   &selected, BRUCE_DIALOG_WINDOW);
+        /* Switched away isn't Cancel: that would delete what was just saved. */
+        if (result == BRUCE_ERR_CANCELLED && display__await_redraw()) continue;
         if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == CANCEL)) {
             (void)storage__remove(signal_path);
             return BRUCE_ERR_CANCELLED;

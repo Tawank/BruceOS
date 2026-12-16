@@ -441,6 +441,8 @@ static bruce_result_t ir_learn__loop(ir_learn__t *learn) {
         keep_input = heard;
         if (heard) continue;
         if (result == BRUCE_ERR_CANCELLED) {
+            /* Switched away, not Back: still listening, shown again once in front. */
+            if (display__await_redraw()) continue;
             (void)ir_learn__listen(learn, false);
             if (ir_learn__may_leave(learn)) return BRUCE_OK;
             continue;

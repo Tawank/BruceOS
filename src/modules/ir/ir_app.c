@@ -247,6 +247,8 @@ static int ir_app__gui(void) {
         bruce_result_t result = dialog__choice_ex(
             "Infrared", message, choices, sizeof(choices) / sizeof(choices[0]), &selected, BRUCE_DIALOG_WINDOW
         );
+        /* Switched away, not Back: shown again once in front. */
+        if (result == BRUCE_ERR_CANCELLED && display__await_redraw()) continue;
         const char *action = choices[selected].value;
         if (result == BRUCE_ERR_CANCELLED || strcmp(action, "exit") == 0) return 0;
         if (result != BRUCE_OK) return result;
