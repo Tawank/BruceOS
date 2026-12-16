@@ -117,10 +117,15 @@ static void bluetooth__collect_scan_result(const struct ble_gap_disc_desc *resul
 
     uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN];
     bluetooth__copy_address(address, &result->addr);
+    /* Controller-resolved identities use types 2/3. The bond store and
+     * public SDK use the equivalent public/random types 0/1. */
+    uint8_t type = result->addr.type;
+    if (type == BLE_ADDR_PUBLIC_ID) type = BLE_ADDR_PUBLIC;
+    if (type == BLE_ADDR_RANDOM_ID) type = BLE_ADDR_RANDOM;
 
     size_t index = s_scan_cache_count;
     for (size_t i = 0; i < s_scan_cache_count; ++i) {
-        if (s_scan_cache[i].address_type == result->addr.type &&
+        if (s_scan_cache[i].address_type == type &&
             memcmp(s_scan_cache[i].address, address, sizeof(address)) == 0) {
             index = i;
             break;
@@ -137,7 +142,7 @@ static void bluetooth__collect_scan_result(const struct ble_gap_disc_desc *resul
     }
 
     bluetooth__device_t *device = &s_scan_cache[index];
-    device->address_type = result->addr.type;
+    device->address_type = type;
     device->rssi = result->rssi;
 
     struct ble_hs_adv_fields fields;

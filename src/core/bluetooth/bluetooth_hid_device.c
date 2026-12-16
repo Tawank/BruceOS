@@ -294,6 +294,9 @@ static const int s_record_types[] = {
 #define BLUETOOTH_HID_DEVICE__RECORD_TYPES (sizeof(s_record_types) / sizeof(s_record_types[0]))
 
 static struct ble_npl_event s_save_event;
+static struct ble_npl_callout s_advertise_retry;
+static bool s_retry_ready;
+static void bluetooth_hid_device__retry(struct ble_npl_event *event);
 
 static int bluetooth_hid_device__collect(int type, union ble_store_value *value, void *cookie) {
     bluetooth_hid_device__records_t *all = cookie;
@@ -376,6 +379,9 @@ static int bluetooth_hid_device__store_delete(int type, const union ble_store_ke
 
 void bluetooth_hid_device__register(void) {
     ble_npl_event_init(&s_save_event, bluetooth_hid_device__save, NULL);
+    s_retry_ready = ble_npl_callout_init(
+        &s_advertise_retry, nimble_port_get_dflt_eventq(), bluetooth_hid_device__retry, NULL
+    ) == 0;
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_sc = 1;
@@ -438,6 +444,16 @@ static int bluetooth_hid_device__advertise(void) {
     return rc;
 }
 
+/* GAP may still be busy when a connection ends or the resolving list
+ * changes. A failed restart otherwise leaves Input Bridge waiting silently. */
+static void bluetooth_hid_device__retry(struct ble_npl_event *event) {
+    (void)event;
+    if (!bluetooth_hid_device__active() || s_forgetting ||
+        s_connection != BLE_HS_CONN_HANDLE_NONE || ble_gap_adv_active()) return;
+    if (bluetooth_hid_device__advertise() && s_retry_ready)
+        (void)ble_npl_callout_reset(&s_advertise_retry, ble_npl_time_ms_to_ticks32(500));
+}
+
 /* For the log (warnings: info is compiled out): who connected, and whether
  * Bruce still has its key. */
 static void bluetooth_hid_device__log_peer(uint16_t connection) {
@@ -475,9 +491,7 @@ static int bluetooth_hid_device__gap_event(struct ble_gap_event *event, void *ar
             s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = false;
             /* fall through */
         case BLE_GAP_EVENT_ADV_COMPLETE:
-            if (bluetooth_hid_device__active() && !s_forgetting && s_connection == BLE_HS_CONN_HANDLE_NONE) {
-                (void)bluetooth_hid_device__advertise();
-            }
+            bluetooth_hid_device__retry(NULL);
             break;
         case BLE_GAP_EVENT_ENC_CHANGE:
             s_encrypted = event->enc_change.status == 0;
@@ -536,6 +550,7 @@ static void bluetooth_hid_device__close(void *context) {
     portENTER_CRITICAL(&s_mux);
     s_owner = BRUCE_PROCESS_ID_INVALID;
     portEXIT_CRITICAL(&s_mux);
+    if (s_retry_ready) ble_npl_callout_stop(&s_advertise_retry);
     (void)ble_gap_adv_stop();
     uint16_t connection = s_connection;
     if (connection != BLE_HS_CONN_HANDLE_NONE)
@@ -671,7 +686,7 @@ bruce_result_t bluetooth_hid_device__forget(void) {
     for (int i = 0; rc == 0 && i < count; ++i) rc = ble_gap_unpair(&peers[i]);
     s_forgetting = false;
     /* Otherwise it advertises once the connected device is gone. */
-    if (s_connection == BLE_HS_CONN_HANDLE_NONE) (void)bluetooth_hid_device__advertise();
+    bluetooth_hid_device__retry(NULL);
     return rc == 0 ? BRUCE_OK : rc == BLE_HS_EBUSY ? BRUCE_ERR_BUSY : BRUCE_ERR_IO;
 }
 

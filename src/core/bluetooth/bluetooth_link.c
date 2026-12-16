@@ -9,6 +9,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "host/ble_hs.h"
+#include "host/ble_esp_gap.h"
 #include "nimble/nimble_port.h"
 
 /* Only the NimBLE host task touches the connection and GATT procedure.
@@ -19,6 +20,9 @@ static struct ble_npl_event s_start, s_cancel;
 static struct ble_npl_callout s_timeout;
 static bool s_initialized;
 static bool s_allow_input;
+static bool s_finding;
+static ble_addr_t s_target;
+static uint8_t s_own_type;
 static uint16_t s_handle = BLE_HS_CONN_HANDLE_NONE;
 static hid_keyboard_t s_keyboard;
 static hid_gamepad_state_t s_gamepad;
@@ -74,7 +78,12 @@ static void link__close(bruce_result_t result) {
     if (s_link.state != BLUETOOTH_LINK_CLOSING) s_link.result = result;
     s_link.state = BLUETOOTH_LINK_CLOSING;
     portEXIT_CRITICAL(&s_lock);
-    if (s_handle == BLE_HS_CONN_HANDLE_NONE) {
+    if (s_finding) {
+        if (ble_gap_disc_cancel() == 0) {
+            s_finding = false;
+            link__closed(result);
+        }
+    } else if (s_handle == BLE_HS_CONN_HANDLE_NONE) {
         (void)ble_gap_conn_cancel();
     } else {
         int rc = ble_gap_terminate(s_handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -374,17 +383,69 @@ bruce_result_t bluetooth__forget(const bluetooth__device_t *device) {
     return rc == BLE_HS_EBUSY ? BRUCE_ERR_BUSY : BRUCE_ERR_IO;
 }
 
+static void link__open(const ble_addr_t *peer, int32_t timeout_ms) {
+    int rc = ble_gap_connect(s_own_type, peer, timeout_ms, NULL, link__gap, NULL);
+    if (rc) link__closed(rc == BLE_HS_EBUSY || rc == BLE_HS_EALREADY ? BRUCE_ERR_BUSY : BRUCE_ERR_IO);
+}
+
+/* A saved identity is not necessarily the address being advertised now.
+ * Match only the selected peer, never another keyboard with the same name. */
+static bool link__matches(ble_addr_t address) {
+    if (address.type == BLE_ADDR_PUBLIC_ID) address.type = BLE_ADDR_PUBLIC;
+    if (address.type == BLE_ADDR_RANDOM_ID) address.type = BLE_ADDR_RANDOM;
+    if (!ble_addr_cmp(&address, &s_target)) return true;
+    if (!BLE_ADDR_IS_RPA(&address)) return false;
+    ble_addr_t identity = {0};
+    return ble_gap_rpa_resolve(address.val, identity.val, &identity.type) &&
+           ble_addr_cmp(&identity, BLE_ADDR_ANY) && !ble_addr_cmp(&identity, &s_target);
+}
+
+static int link__find_event(struct ble_gap_event *event, void *arg) {
+    if (!s_finding) return 0;
+    if (event->type == BLE_GAP_EVENT_DISC_COMPLETE) {
+        s_finding = false;
+        link__closed(BRUCE_ERR_NOT_FOUND);
+    } else if (event->type == BLE_GAP_EVENT_DISC && link__state() == BLUETOOTH_LINK_CONNECTING) {
+        const struct ble_gap_disc_desc *report = &event->disc;
+        if (report->event_type != BLE_HCI_ADV_RPT_EVTYPE_ADV_IND &&
+            report->event_type != BLE_HCI_ADV_RPT_EVTYPE_DIR_IND) return 0;
+        if (!link__matches(report->addr)) return 0;
+        ble_addr_t live = report->addr;
+        if (ble_gap_disc_cancel() != 0) return 0;
+        s_finding = false;
+        link__open(&live, 4000);
+    }
+    return 0;
+}
+
 static void link__start(struct ble_npl_event *event) {
     if (link__state() == BLUETOOTH_LINK_CLOSING) {
         link__closed(BRUCE_OK);
         return;
     }
     memset(&s_hid, 0, sizeof(s_hid));
-    ble_addr_t peer = link__address(&s_link.device);
-    uint8_t own;
-    int rc = ble_hs_id_infer_auto(0, &own);
-    if (!rc) rc = ble_gap_connect(own, &peer, 10000, NULL, link__gap, NULL);
-    if (rc) link__closed(rc == BLE_HS_EBUSY || rc == BLE_HS_EALREADY ? BRUCE_ERR_BUSY : BRUCE_ERR_IO);
+    s_target = link__address(&s_link.device);
+    if (ble_hs_id_infer_auto(0, &s_own_type)) {
+        link__closed(BRUCE_ERR_IO);
+        return;
+    }
+    /* Address-only rows come from the bond store, including offline
+     * devices. A short passive scan also finds peers outside the UI's
+     * result limit. Live scan selections can connect directly. */
+    struct ble_store_key_sec key = {.peer_addr = s_target};
+    struct ble_store_value_sec keys;
+    if (s_link.device.rssi == 0 &&
+        (!ble_store_read_our_sec(&key, &keys) || !ble_store_read_peer_sec(&key, &keys))) {
+        const struct ble_gap_disc_params params = {.passive = 1, .itvl = 0x30, .window = 0x30};
+        s_finding = true;
+        int rc = ble_gap_disc(s_own_type, 2500, &params, link__find_event, NULL);
+        if (rc) {
+            s_finding = false;
+            link__closed(rc == BLE_HS_EBUSY || rc == BLE_HS_EALREADY ? BRUCE_ERR_BUSY : BRUCE_ERR_IO);
+        }
+        return;
+    }
+    link__open(&s_target, 10000);
 }
 
 bruce_result_t bluetooth__connect(const bluetooth__device_t *device, bluetooth__link_mode_t mode) {

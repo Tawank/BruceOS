@@ -23,7 +23,7 @@ Bluetooth. On the receiving board open Bluetooth → BLE scan.
    Disconnect closes it. A mouse with Report ID 1 should also remain a
    generic connection and never generate keyboard events.
 8. With two pairings saved, power down one peer. Check its address appears
-   as Paired after scanning. Cancel Forget device and check both remain.
+   as Saved after scanning. Cancel Forget device and check both remain.
    Confirm Forget device for the offline peer and verify only that peer
    disappears from `bluetooth bonded`, including after reboot.
 9. Connect the other keyboard, reopen BLE scan and choose Forget device.
@@ -41,3 +41,20 @@ Bluetooth. On the receiving board open Bluetooth → BLE scan.
    and a return to zero. Reconnect and verify the next press registers.
 4. Repeat with a standalone BLE HID gamepad using an X/Y report. Expect
    `Gamepad connected` with no keyboard subscription.
+
+
+## Saved device reconnect
+
+1. Pair two boards, disconnect, then stop Input Bridge before scanning.
+   The receiver should show the address as Saved with no signal strength.
+   Select Connect. Expect Device not found in about 2.5 seconds and verify
+   the pairing remains in `bluetooth bonded`.
+2. Leave the receiver on the same results list. Restart Input Bridge →
+   Bluetooth on the sender. Select Connect on the saved address again.
+   Verify the connection and type a key without forgetting the bond.
+3. Disconnect and scan while Input Bridge remains open. Check that the
+   receiver shows Bruce Keyboard with signal strength and Paired. Reconnect,
+   then repeat after rebooting each board.
+4. With the original sender powered off, advertise another Bruce Keyboard.
+   The first board's saved entry must not connect to the second keyboard.
+   Cancel a pending lookup and verify another scan can start.

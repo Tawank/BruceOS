@@ -1214,7 +1214,12 @@ progress, detected mode and the last error. Leaving Scan keeps the link
 alive. Reopening Scan offers Disconnect, which releases held keys and
 retains the pairing. Forget device removes only the selected peer's keys
 and disconnects that peer. The scan list includes saved identities from
-`bluetooth__bonded_devices()` even when those peers are offline. Builds
+`bluetooth__bonded_devices()` even when those peers are offline. Paired
+identifies a live scan result matched to a bond. Saved marks an address
+absent from the results. Connecting to a saved address starts a 2.5-second
+passive scan for connectable advertisements matching that identity,
+including resolvable private addresses. No match returns
+`BRUCE_ERR_NOT_FOUND` and keeps the pairing. Builds
 without NimBLE central support keep the advertisement viewer.
 
 The terminal accepts `bluetooth connect <address> [public|random]`,

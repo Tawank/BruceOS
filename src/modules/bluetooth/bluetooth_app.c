@@ -156,7 +156,7 @@ static bruce_result_t bluetooth_app__poll_link(void *context, bool *complete) {
     return result;
 }
 
-static bruce_result_t bluetooth_app__wait(bool gui) {
+static bruce_result_t bluetooth_app__wait(bool gui, bool saved_only) {
     bluetooth__link_t link = {0};
     bool complete = false;
     bruce_result_t result = BRUCE_OK;
@@ -168,7 +168,9 @@ static bruce_result_t bluetooth_app__wait(bool gui) {
         };
         size_t selected = 0;
         do {
-            result = dialog__choice_ex("Connecting...", NULL, &cancel, 1, &selected, &options);
+            result = dialog__choice_ex(
+                saved_only ? "Finding saved device" : "Connecting...", NULL, &cancel, 1, &selected, &options
+            );
         } while (result == BRUCE_ERR_CANCELLED && display__await_redraw());
     } else {
         while ((result = bluetooth_app__poll_link(&link, &complete)) == BRUCE_OK && !complete) {
@@ -210,7 +212,7 @@ static bool bluetooth_app__forget(const bluetooth__device_t *device) {
     return result == BRUCE_OK;
 }
 
-static bool bluetooth_app__device(const bluetooth__device_t *device, bool saved) {
+static bool bluetooth_app__device(const bluetooth__device_t *device, bool saved, bool saved_only) {
     char details[128];
     bluetooth_app__details(device, details, sizeof(details));
     bluetooth__link_t link;
@@ -229,14 +231,19 @@ static bool bluetooth_app__device(const bluetooth__device_t *device, bool saved)
     size_t selected = 0;
     bruce_result_t result;
     do {
-        result = dialog__choice_ex("BLE Device", details, choices, saved ? 3 : 2, &selected, BRUCE_DIALOG_WINDOW);
+        result = dialog__choice_ex(
+            saved_only ? "Not seen in scan" : "BLE Device", details, choices, saved ? 3 : 2, &selected,
+            BRUCE_DIALOG_WINDOW
+        );
     } while (result == BRUCE_ERR_CANCELLED && display__await_redraw());
     if (result != BRUCE_OK) return false;
     if (saved && selected == 1) return bluetooth_app__forget(device);
     if (selected != 0) return false;
     result = bluetooth__connect(device, BLUETOOTH_LINK_CONNECT);
-    if (result == BRUCE_OK) result = bluetooth_app__wait(true);
-    if (result != BRUCE_OK && result != BRUCE_ERR_CANCELLED)
+    if (result == BRUCE_OK) result = bluetooth_app__wait(true, saved_only);
+    if (saved_only && result == BRUCE_ERR_NOT_FOUND)
+        (void)bluetooth_app__message(BRUCE_DIALOG_INFO, "Device not found", "Check advertising and rescan");
+    else if (result != BRUCE_OK && result != BRUCE_ERR_CANCELLED)
         (void)bluetooth_app__message(BRUCE_DIALOG_ERROR, "Connection failed", result__to_string(result));
     return result == BRUCE_OK;
 }
@@ -336,7 +343,7 @@ static int bluetooth_app__scan_gui(void) {
                 snprintf(labels[i], sizeof(labels[i]), "%02X:%02X:%02X:%02X:%02X:%02X",
                          a[0], a[1], a[2], a[3], a[4], a[5]);
             }
-            if (saved[i]) choices[i].right_text = "Paired";
+            if (saved[i]) choices[i].right_text = i < scanned ? "Paired" : "Saved";
             choices[i].label = labels[i];
             choices[i].value = labels[i];
             choices[i].icon_name = "bluetooth";
@@ -359,7 +366,7 @@ static int bluetooth_app__scan_gui(void) {
                 rescan = true;
                 break;
             }
-            if (bluetooth_app__device(&devices[selected], saved[selected])) break;
+            if (bluetooth_app__device(&devices[selected], saved[selected], selected >= (size_t)scanned)) break;
         }
         memory__free(labels);
         memory__free(choices);
@@ -377,7 +384,7 @@ static int bluetooth_app__peer(ArgParser *command, bluetooth__link_mode_t mode, 
     bruce_result_t result = bluetooth__parse_address(ap_get_arg(command, "address"), device.address);
     if (result == BRUCE_OK && forget) return bluetooth__forget(&device);
     if (result == BRUCE_OK) result = bluetooth__connect(&device, mode);
-    if (result == BRUCE_OK) result = bluetooth_app__wait(false);
+    if (result == BRUCE_OK) result = bluetooth_app__wait(false, false);
     if (result != BRUCE_OK) stdio__printf("BLE connection failed: %s\n", result__to_string(result));
     return result;
 }
