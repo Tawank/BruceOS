@@ -173,9 +173,15 @@ static size_t bnu__build_layout_legend(
     return legend_count;
 }
 
+/* Groups blocks by heap, then by address. A heap can lie inside another's
+ * address range (IDF reports one 32K D/IRAM heap within the big one), and
+ * sorting by address alone splits the outer heap into two runs, which the
+ * region headers and the "rgn" column then number as two regions. */
 static int bnu__layout_compare_address(const void *left, const void *right) {
     const bruce_memory_layout_block_t *a = left;
     const bruce_memory_layout_block_t *b = right;
+    if (a->region_start != b->region_start) return a->region_start < b->region_start ? -1 : 1;
+    if (a->region_end != b->region_end) return a->region_end < b->region_end ? -1 : 1;
     if (a->address < b->address) return -1;
     if (a->address > b->address) return 1;
     return 0;

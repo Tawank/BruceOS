@@ -350,6 +350,7 @@ static const JSClassDef js_exports_obj = JS_OBJECT_DEF("Exports", js_exports);
 
 const JSPropDef js_audio[] = {
     JS_CFUNC_DEF("tone", 3, native_tone),
+    JS_CFUNC_DEF("playFile", 1, native_playFile),
     JS_PROP_END,
 };
 
@@ -464,8 +465,6 @@ const JSPropDef js_serial[] = {
 
 const JSClassDef js_serial_obj = JS_OBJECT_DEF("Serial", js_serial);
 
-/* Storage module - not implemented */
-#if 0
 const JSPropDef js_storage[] = {
     JS_CFUNC_DEF("readdir", 2, native_storageReaddir),
     JS_CFUNC_DEF("read", 2, native_storageRead),
@@ -480,7 +479,6 @@ const JSPropDef js_storage[] = {
 };
 
 const JSClassDef js_storage_obj = JS_OBJECT_DEF("Storage", js_storage);
-#endif
 
 /* Device module - not implemented */
 #if 0
@@ -884,6 +882,7 @@ static const JSPropDef js_global_object[] = {
     JS_PROP_CLASS_DEF("statusIcon", &js_status_icon_obj),
     JS_PROP_CLASS_DEF("ir", &js_ir_obj),
     JS_PROP_CLASS_DEF("audio", &js_audio_obj),
+    JS_PROP_CLASS_DEF("storage", &js_storage_obj),
 
 /* The following Bruce modules are not implemented yet */
 #if 0
@@ -893,7 +892,6 @@ static const JSPropDef js_global_object[] = {
     JS_PROP_CLASS_DEF("i2c", &js_i2c_obj),
     JS_PROP_CLASS_DEF("mic", &js_mic_obj),
     JS_PROP_CLASS_DEF("rfid", &js_rfid_obj),
-    JS_PROP_CLASS_DEF("storage", &js_storage_obj),
     JS_PROP_CLASS_DEF("subghz", &js_subghz_obj),
     JS_PROP_CLASS_DEF("ble", &js_ble_obj),
     JS_PROP_CLASS_DEF("nrf24", &js_nrf24_obj),

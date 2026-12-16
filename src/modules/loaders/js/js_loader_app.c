@@ -29,6 +29,7 @@
 #include "notification_js.h" // IWYU pragma: export
 #include "runtime_js.h"      // IWYU pragma: export
 #include "serial_js.h"       // IWYU pragma: export
+#include "storage_js.h"      // IWYU pragma: export
 #include "user_classes_js.h" // IWYU pragma: export
 #include "wifi_js.h"         // IWYU pragma: export
 

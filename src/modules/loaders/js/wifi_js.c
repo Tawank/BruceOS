@@ -4,6 +4,7 @@
 #include "core_sdk/wifi.h"
 
 #include "native_helpers_js.h"
+#include "storage_js.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -256,7 +257,12 @@ JSValue native_httpFetch(JSContext *ctx, JSValue *this_val, int argc, JSValue *a
         ctx, obj, "ok", JS_NewBool(http_response.status_code >= 200 && http_response.status_code < 300)
     );
 
-    if (return_response_type == 1 && http_response.body_len > 0) {
+    /* Legacy save: { fs, path, mode } writes the body to a file instead of returning it. */
+    JSValue save = argc > 1 && JS_IsObject(ctx, argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "save") : JS_UNDEFINED;
+    if (!JS_IsUndefined(save)) {
+        bool saved = storage_js_save(ctx, save, http_response.body, http_response.body_len);
+        JS_SetPropertyStr(ctx, obj, "saved", JS_NewBool(saved));
+    } else if (return_response_type == 1 && http_response.body_len > 0) {
         JS_SetPropertyStr(
             ctx,
             obj,

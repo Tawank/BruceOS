@@ -61,9 +61,10 @@ JSValue native_color(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv)
 JSValue native_setTextColor(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     int c = native_arg_int(ctx, argc, argv, 0, 0);
-    int bg = native_arg_int(ctx, argc, argv, 1, -1);
+    /* Legacy setTextColor(fg) draws text without a background, like TFT_eSPI. */
+    int bg = native_arg_int(ctx, argc, argv, 1, BRUCE_COLOR_TRANSPARENT);
     display__set_text_color((bruce_display_color_t)c);
-    if (bg >= 0) { display__set_text_bg_color((uint32_t)bg); }
+    display__set_text_bg_color((uint32_t)bg);
     return JS_UNDEFINED;
 }
 
