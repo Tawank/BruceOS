@@ -289,6 +289,7 @@ bruce_result_t display_internal__begin_draw(display__process_context_t **out_con
     }
     display__process_context_t *target =
         context->active_overlay != NULL ? &context->active_overlay->surface : context;
+    if (target == context && !context->frame_active) context->unpresented = true;
     display__unlock();
     xSemaphoreTake(target->lock, portMAX_DELAY);
     if (out_context != NULL) *out_context = target;
@@ -743,6 +744,7 @@ static void display__window_set_locked(
 /* Caller must hold the display lock. */
 static void display__finish_frame_locked(display__process_context_t *context) {
     context->frame_active = false;
+    context->unpresented = false;
     context->frame_noop = false;
     display__window_apply_locked(context);
     display__set_visibility_locked(context);
@@ -1665,6 +1667,15 @@ bool display__await_redraw(void) {
         }
     } while (snapshot.state == BRUCE_PROCESS_BACKGROUND);
     return snapshot.state == BRUCE_PROCESS_FOREGROUND;
+}
+
+bruce_result_t display__present_pending(void) {
+    bruce_process_id_t caller = process__current_id();
+    display__lock();
+    display__process_context_t *context = display__find_context_locked(caller);
+    bool pending = context != NULL && context->unpresented && !context->frame_active;
+    display__unlock();
+    return pending ? display__flush() : BRUCE_OK;
 }
 
 bruce_result_t display__flush(void) {

@@ -35,9 +35,13 @@
 #include "mqjs_stdlib.h"
 
 #define JS_LOADER_PATH_MAX BRUCE_STORAGE_PATH_MAX
-#define JS_LOADER_SOURCE_MAX (32 * 1024u)
+#define JS_LOADER_SOURCE_MAX (128 * 1024u)
 #define JS_LOADER_VM_MEMORY_MIN (32 * 1024u)
 #define JS_LOADER_VM_MEMORY_PREFERRED 100000u
+/* Legacy Bruce gives scripts a 256-512 KB heap; bigger ones (HTTP bodies kept
+ * in one string) need it. Only taken from a pool with plenty left over. */
+#define JS_LOADER_VM_MEMORY_LARGE (512 * 1024u)
+#define JS_LOADER_VM_MEMORY_LARGE_POOL (1024 * 1024u)
 #define JS_LOADER_STACK_SIZE 4096u
 
 typedef struct {
@@ -107,6 +111,7 @@ static size_t js_loader__vm_memory_size(void) {
     size_t largest = stats.internal_largest_block > stats.psram_largest_block
                          ? stats.internal_largest_block
                          : stats.psram_largest_block;
+    if (largest >= JS_LOADER_VM_MEMORY_LARGE_POOL) return JS_LOADER_VM_MEMORY_LARGE;
     if (largest >= 150000u) return JS_LOADER_VM_MEMORY_PREFERRED;
     if (largest <= 8192u) return 0;
     size_t adaptive = largest / 2u < 65536u ? largest - 8192u : 65536u;

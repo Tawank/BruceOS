@@ -1,6 +1,7 @@
 #include "keyboard_js.h"
 
 #include "core_sdk/dialog.h"
+#include "core_sdk/display.h"
 #include "core_sdk/input.h"
 
 #include <stdlib.h>
@@ -123,48 +124,53 @@ JSValue native_getKeysPressed(JSContext *ctx, JSValue *this_val, int argc, JSVal
     return JS_NewArray(ctx, 0);
 }
 
+/* Legacy scripts draw without frames and poll keys in a loop: show their
+ * drawing whenever they poll. */
+static bool keyboard_check(int32_t code) {
+    (void)display__present_pending();
+    return input__check(code, true);
+}
+
 JSValue native_getPrevPress(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     (void)argc;
     (void)argv;
-    return JS_NewBool(input__check(BRUCE_INPUT_CODE_PREV, true) || input__check(BRUCE_INPUT_CODE_UP, true));
+    return JS_NewBool(keyboard_check(BRUCE_INPUT_CODE_PREV) || keyboard_check(BRUCE_INPUT_CODE_UP));
 }
 
 JSValue native_getSelPress(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     (void)argc;
     (void)argv;
-    return JS_NewBool(input__check(BRUCE_INPUT_CODE_SELECT, true));
+    return JS_NewBool(keyboard_check(BRUCE_INPUT_CODE_SELECT));
 }
 
 JSValue native_getEscPress(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     (void)argc;
     (void)argv;
-    return JS_NewBool(input__check(BRUCE_INPUT_CODE_BACK, true));
+    return JS_NewBool(keyboard_check(BRUCE_INPUT_CODE_BACK));
 }
 
 JSValue native_getNextPress(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     (void)argc;
     (void)argv;
-    return JS_NewBool(input__check(BRUCE_INPUT_CODE_NEXT, true) || input__check(BRUCE_INPUT_CODE_DOWN, true));
+    return JS_NewBool(keyboard_check(BRUCE_INPUT_CODE_NEXT) || keyboard_check(BRUCE_INPUT_CODE_DOWN));
 }
 
 JSValue native_getAnyPress(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     (void)argc;
     (void)argv;
-    if (input__check(BRUCE_INPUT_CODE_PREV, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_NEXT, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_UP, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_DOWN, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_LEFT, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_RIGHT, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_SELECT, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_BACK, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_MENU, true)) return JS_NewBool(1);
-    if (input__check(BRUCE_INPUT_CODE_HOME, true)) return JS_NewBool(1);
+    static const int16_t codes[] = {
+        BRUCE_INPUT_CODE_PREV,  BRUCE_INPUT_CODE_NEXT,   BRUCE_INPUT_CODE_UP,   BRUCE_INPUT_CODE_DOWN,
+        BRUCE_INPUT_CODE_LEFT,  BRUCE_INPUT_CODE_RIGHT,  BRUCE_INPUT_CODE_SELECT, BRUCE_INPUT_CODE_BACK,
+        BRUCE_INPUT_CODE_MENU, BRUCE_INPUT_CODE_HOME,
+    };
+    for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); ++i) {
+        if (keyboard_check(codes[i])) return JS_NewBool(1);
+    }
     return JS_NewBool(0);
 }
 

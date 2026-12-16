@@ -53,6 +53,7 @@ typedef struct {
     bool clear_on_next_frame;
     bool frame_active;
     bool frame_noop;
+    bool unpresented; /* Drawn outside a frame since its last present; see display__present_pending(). */
     bruce_process_id_t process_id;
     bruce_process_state_t state;
     bruce_display_rect_t viewport;

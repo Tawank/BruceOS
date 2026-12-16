@@ -301,8 +301,8 @@ bruce_result_t input__inject(const bruce_input_event_t *event);
  * ends with its tile. A touch is given in screen pixels, as it was read;
  * the app gets it relative to its tile, whose top left corner is 0, 0.
  *
- * Returns BRUCE_ERR_NOT_FOUND if the caller doesn't show the app, or
- * BRUCE_ERR_BUSY if it has too many events waiting.
+ * Returns BRUCE_ERR_NOT_FOUND if the caller doesn't show the app. When too
+ * many events are waiting, the oldest one is dropped to make room.
  *
  * @param process_id App to send it to.
  * @param event Event to send.

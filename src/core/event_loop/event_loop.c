@@ -435,6 +435,15 @@ bruce_result_t input__inject(const bruce_input_event_t *event) {
         return BRUCE_ERR_NOT_INITIALIZED;
     }
     BaseType_t sent = xQueueSend(s_queue, &queued_event, 0);
+    if (sent != pdPASS) {
+        /* Full: drop the oldest event, not this one. A reader that consumes
+         * only some events (input__check() leaves every other key, release
+         * and change queued) would otherwise fill the queue with stale ones
+         * and never see another press. */
+        bruce_input_event_t oldest;
+        (void)xQueueReceive(s_queue, &oldest, 0);
+        sent = xQueueSend(s_queue, &queued_event, 0);
+    }
     bruce_process_id_t owner = s_foreground_process_id;
     event_loop__unlock();
     process_registry__event_wake(owner);
@@ -504,9 +513,14 @@ bruce_result_t input__forward(bruce_process_id_t process_id, const bruce_input_e
         last->event.action == BRUCE_INPUT_CHANGE) {
         /* A busy app needs only where the finger is now, and a drag must not push out its release. */
         last->event = local;
-    } else if (s_forward_event_count == EVENT_LOOP__FORWARD_LENGTH) {
-        result = BRUCE_ERR_BUSY;
     } else {
+        if (s_forward_event_count == EVENT_LOOP__FORWARD_LENGTH) {
+            /* Full: drop this app's oldest event (or the oldest at all), not
+             * the new one -- see input__inject(). */
+            size_t oldest = 0;
+            while (oldest < s_forward_event_count && s_forward_events[oldest].process_id != process_id) ++oldest;
+            event_loop__forward_remove_locked(oldest < s_forward_event_count ? oldest : 0);
+        }
         s_forward_events[s_forward_event_count++] = (event_loop__forward_event_t){process_id, local};
     }
     event_loop__unlock();

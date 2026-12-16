@@ -2,6 +2,7 @@
 #include "js_source.h"
 #include "native_helpers_js.h"
 
+#include "core_sdk/display.h"
 #include "core_sdk/runtime.h"
 
 #include <stdlib.h>
@@ -111,6 +112,8 @@ JSValue js_delay(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
 
     int milliseconds = 0;
     JS_ToInt32(ctx, &milliseconds, argv[0]);
+    /* Legacy scripts draw without frames: show their drawing while they wait. */
+    (void)display__present_pending();
     if (milliseconds > 0) { (void)runtime__delay((uint32_t)milliseconds); }
     return JS_UNDEFINED;
 }

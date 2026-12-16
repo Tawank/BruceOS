@@ -632,6 +632,17 @@ bruce_result_t display__present(void);
  */
 bruce_result_t display__present_rect(int16_t x, int16_t y, int16_t width, int16_t height);
 
+/**
+ * @brief Presents what the caller drew outside a frame since its last present.
+ *
+ * For runtimes hosting scripts that draw without frames (legacy Bruce JS):
+ * call it where the script waits, so its drawing reaches the panel. A no-op
+ * while a frame is active or when nothing was drawn.
+ *
+ * @note Built-in modules only; not exported to ELF.
+ */
+bruce_result_t display__present_pending(void);
+
 /** @brief True when the caller's visible viewport moved or reappeared since its last frame. */
 bool display__viewport_changed(void);
 
