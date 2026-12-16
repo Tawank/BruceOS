@@ -673,12 +673,12 @@ static const JSPropDef js_display[] = {
     JS_CFUNC_DEF("drawString", 3, native_drawString),
     JS_CFUNC_DEF("drawPixel", 3, native_drawPixel),
     JS_CFUNC_DEF("drawLine", 5, native_drawLine),
-    JS_CFUNC_DEF("drawWideLine", 6, native_drawWideLine),
+    JS_CFUNC_DEF("drawWideLine", 6, native_noop),
     JS_CFUNC_DEF("drawFastVLine", 4, native_drawFastVLine),
     JS_CFUNC_DEF("drawFastHLine", 4, native_drawFastHLine),
     JS_CFUNC_DEF("drawRect", 5, native_drawRect),
     JS_CFUNC_DEF("drawFillRect", 5, native_drawFillRect),
-    JS_CFUNC_DEF("drawFillRectGradient", 7, native_drawFillRectGradient),
+    JS_CFUNC_DEF("drawFillRectGradient", 7, native_noop),
     JS_CFUNC_DEF("drawRoundRect", 6, native_drawRoundRect),
     JS_CFUNC_DEF("drawFillRoundRect", 6, native_drawFillRoundRect),
     JS_CFUNC_DEF("drawTriangle", 7, native_drawTriangle),
@@ -693,15 +693,17 @@ static const JSPropDef js_display[] = {
     JS_CFUNC_DEF("drawPng", 4, native_drawPng),
 #if !defined(LITE_VERSION)
     JS_CFUNC_DEF("drawGif", 6, native_drawGif),
-    JS_CFUNC_DEF("gifOpen", 2, native_gifOpen),
+    JS_CFUNC_DEF("gifOpen", 2, native_noop),
 #endif
     JS_CFUNC_DEF("width", 0, native_width),
     JS_CFUNC_DEF("height", 0, native_height),
     JS_CFUNC_DEF("createSprite", 2, native_createSprite),
+    JS_CFUNC_DEF("pushSprite", 0, native_flush),
+    JS_CFUNC_DEF("deleteSprite", 0, native_noop),
     JS_CFUNC_DEF("getRotation", 0, native_getRotation),
     JS_CFUNC_DEF("getBrightness", 0, native_getBrightness),
     JS_CFUNC_DEF("setBrightness", 2, native_setBrightness),
-    JS_CFUNC_DEF("restoreBrightness", 0, native_restoreBrightness),
+    JS_CFUNC_DEF("restoreBrightness", 0, native_noop),
     /* Physical screen size and overlays -- see core_sdk/display.h. An
      * overlay is a small always-on-top drawing surface any script can
      * create for its own menu/notification/HUD, composited into every
@@ -749,55 +751,6 @@ static const JSClassDef js_textviewer_class = JS_CLASS_DEF(
     "TextViewer", 0, native_dialogCreateTextViewer, JS_CLASS_TEXTVIEWER, js_textviewer, js_textviewer_proto,
     NULL, native_textviewer_finalizer
 );
-
-/* Sprite: draws into the caller's viewport inside one frame, see display_js.c. */
-static const JSPropDef js_sprite_proto[] = {
-    JS_CFUNC_DEF("setTextColor", 1, native_setTextColor),
-    JS_CFUNC_DEF("setTextSize", 1, native_setTextSize),
-    JS_CFUNC_DEF("setTextAlign", 2, native_setTextAlign),
-    JS_CFUNC_DEF("drawText", 3, native_sprite_drawString),
-    JS_CFUNC_DEF("drawString", 3, native_sprite_drawString),
-    JS_CFUNC_DEF("drawPixel", 3, native_sprite_drawPixel),
-    JS_CFUNC_DEF("drawLine", 5, native_sprite_drawLine),
-    JS_CFUNC_DEF("drawFastVLine", 4, native_sprite_drawFastVLine),
-    JS_CFUNC_DEF("drawFastHLine", 4, native_sprite_drawFastHLine),
-    JS_CFUNC_DEF("drawRect", 5, native_sprite_drawRect),
-    JS_CFUNC_DEF("drawFillRect", 5, native_sprite_drawFillRect),
-    JS_CFUNC_DEF("drawFillRectGradient", 7, native_drawFillRectGradient),
-    JS_CFUNC_DEF("drawRoundRect", 6, native_sprite_drawRoundRect),
-    JS_CFUNC_DEF("drawFillRoundRect", 6, native_sprite_drawFillRoundRect),
-    JS_CFUNC_DEF("drawTriangle", 7, native_sprite_drawTriangle),
-    JS_CFUNC_DEF("drawFillTriangle", 7, native_sprite_drawFillTriangle),
-    JS_CFUNC_DEF("drawCircle", 4, native_sprite_drawCircle),
-    JS_CFUNC_DEF("drawFillCircle", 4, native_sprite_drawFillCircle),
-    JS_CFUNC_DEF("drawBitmap", 7, native_sprite_drawBitmap),
-    JS_CFUNC_DEF("drawXBitmap", 7, native_sprite_drawXBitmap),
-    JS_CFUNC_DEF("drawArc", 6, native_sprite_drawArc),
-    JS_CFUNC_DEF("drawImage", 5, native_sprite_drawImage),
-    JS_CFUNC_DEF("drawJpg", 4, native_sprite_drawImage),
-    JS_CFUNC_DEF("drawPng", 4, native_sprite_drawImage),
-    JS_CFUNC_DEF("width", 0, native_width),
-    JS_CFUNC_DEF("height", 0, native_height),
-    JS_CFUNC_DEF("setCursor", 2, native_setCursor),
-    JS_CFUNC_DEF("print", 1, native_sprite_print),
-    JS_CFUNC_DEF("println", 1, native_sprite_println),
-    JS_CFUNC_DEF("fill", 1, native_sprite_fillScreen),
-    JS_CFUNC_DEF("color", 4, native_color),
-    JS_CFUNC_DEF("getRotation", 0, native_getRotation),
-    JS_CFUNC_DEF("getBrightness", 0, native_getBrightness),
-    JS_CFUNC_DEF("setBrightness", 2, native_setBrightness),
-    JS_CFUNC_DEF("restoreBrightness", 0, native_restoreBrightness),
-    JS_CFUNC_DEF("pushSprite", 0, native_pushSprite),
-    JS_CFUNC_DEF("deleteSprite", 0, native_deleteSprite),
-    JS_PROP_END,
-};
-
-static const JSPropDef js_sprite[] = {
-    JS_PROP_END,
-};
-
-static const JSClassDef js_sprite_class =
-    JS_CLASS_DEF("Sprite", 0, native_createSprite, JS_CLASS_SPRITE, js_sprite, js_sprite_proto, NULL, native_sprite_finalizer);
 
 /* Gif, Buffer, TimersState and InternalFunctions are not implemented */
 #if 0
@@ -952,7 +905,6 @@ static const JSPropDef js_global_object[] = {
 #if 0
     JS_PROP_CLASS_DEF("TimersState", &js_timers_state_class),
 #endif
-    JS_PROP_CLASS_DEF("Sprite", &js_sprite_class),
     JS_PROP_CLASS_DEF("TextViewer", &js_textviewer_class),
 #if 0
     JS_PROP_CLASS_DEF("Gif", &js_gif_class),
