@@ -2571,6 +2571,8 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(display__fill_triangle),
     ESP_ELFSYM_EXPORT(display__draw_round_rect),
     ESP_ELFSYM_EXPORT(display__fill_round_rect),
+    ESP_ELFSYM_EXPORT(display__draw_wide_line),
+    ESP_ELFSYM_EXPORT(display__fill_rect_gradient),
     ESP_ELFSYM_EXPORT(display__draw_bitmap),
     ESP_ELFSYM_EXPORT(display__draw_xbitmap),
     ESP_ELFSYM_EXPORT(display__draw_rgb_bitmap),

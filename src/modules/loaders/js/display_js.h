@@ -38,6 +38,8 @@ JSValue native_drawGif(JSContext *ctx, JSValue *this_val, int argc, JSValue *arg
 JSValue native_getRotation(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
 JSValue native_getBrightness(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
 JSValue native_setBrightness(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
+JSValue native_drawWideLine(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
+JSValue native_drawFillRectGradient(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
 JSValue native_noop(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
 JSValue native_createSprite(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);
 JSValue native_screenWidth(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv);

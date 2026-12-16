@@ -62,7 +62,7 @@ JSValue native_color(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv)
 JSValue native_setTextColor(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     int c = native_arg_int(ctx, argc, argv, 0, 0);
-    /* Legacy setTextColor(fg) draws text without a background, like TFT_eSPI. */
+    /* Bruce firmware API: setTextColor(fg) draws text without a background, like TFT_eSPI. */
     int bg = native_arg_int(ctx, argc, argv, 1, BRUCE_COLOR_TRANSPARENT);
     display__set_text_color((bruce_display_color_t)c);
     display__set_text_bg_color((uint32_t)bg);
@@ -76,7 +76,7 @@ JSValue native_setTextSize(JSContext *ctx, JSValue *this_val, int argc, JSValue 
     return JS_UNDEFINED;
 }
 
-/* Legacy setTextAlign(align, baseline): 0/"left", 1/"center", 2/"right", applied
+/* Bruce firmware API setTextAlign(align, baseline): 0/"left", 1/"center", 2/"right", applied
  * to drawText()/drawString(); the baseline is not supported. */
 
 JSValue native_setTextAlign(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
@@ -92,7 +92,7 @@ JSValue native_setTextAlign(JSContext *ctx, JSValue *this_val, int argc, JSValue
 JSValue native_drawString(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     if (argc < 1) return JS_UNDEFINED;
-    /* Legacy scripts pass numbers too (e.g. a score). */
+    /* Bruce firmware scripts pass numbers too (e.g. a score). */
     JSValue text = JS_IsString(ctx, argv[0]) ? argv[0] : JS_ToString(ctx, argv[0]);
     if (JS_IsException(text)) return text;
     JSCStringBuf buf;
@@ -447,10 +447,10 @@ JSValue native_setBrightness(JSContext *ctx, JSValue *this_val, int argc, JSValu
     return JS_NewInt32(ctx, 1);
 }
 
-/* Legacy display.createSprite(): the Core display HAL has no off-screen canvas,
+/* Bruce firmware API display.createSprite(): the Core display HAL has no off-screen canvas,
  * so a sprite is the display itself. Drawing outside a frame still updates the
  * caller's framebuffer, and pushSprite() (flush) presents it: the
- * double-buffered full-screen sprite legacy scripts use. A sprite's size and
+ * double-buffered full-screen sprite Bruce firmware scripts use. A sprite's size and
  * pushSprite() position are ignored. */
 JSValue native_createSprite(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
@@ -459,7 +459,7 @@ JSValue native_createSprite(JSContext *ctx, JSValue *this_val, int argc, JSValue
     return JS_GetPropertyStr(ctx, JS_GetGlobalObject(ctx), "display");
 }
 
-/* Legacy calls the Core display HAL has no equivalent for (wide lines,
+/* Bruce firmware API calls the Core display HAL has no equivalent for (wide lines,
  * gradients, GIF handles, restoring brightness, deleting a sprite). */
 JSValue native_noop(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)ctx;
@@ -540,4 +540,36 @@ JSValue native_overlayEnd(JSContext *ctx, JSValue *this_val, int argc, JSValue *
     (void)this_val;
     int id = native_arg_int(ctx, argc, argv, 0, 0);
     return JS_NewInt32(ctx, display__overlay_end((bruce_display_overlay_id_t)id));
+}
+
+/* Bruce firmware API drawWideLine(x0, y0, x1, y1, width, color). */
+JSValue native_drawWideLine(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
+    (void)this_val;
+    display__draw_wide_line(
+        (int16_t)native_arg_int(ctx, argc, argv, 0, 0),
+        (int16_t)native_arg_int(ctx, argc, argv, 1, 0),
+        (int16_t)native_arg_int(ctx, argc, argv, 2, 0),
+        (int16_t)native_arg_int(ctx, argc, argv, 3, 0),
+        (int16_t)native_arg_int(ctx, argc, argv, 4, 1),
+        (bruce_display_color_t)native_arg_int(ctx, argc, argv, 5, 0)
+    );
+    return JS_UNDEFINED;
+}
+
+/* Bruce firmware API drawFillRectGradient(x, y, w, h, color1, color2, mode):
+ * mode 'h' (the default) runs left to right, anything else top to bottom. */
+JSValue native_drawFillRectGradient(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
+    (void)this_val;
+    JSCStringBuf buf;
+    const char *mode = argc > 6 && JS_IsString(ctx, argv[6]) ? JS_ToCString(ctx, argv[6], &buf) : NULL;
+    display__fill_rect_gradient(
+        (int16_t)native_arg_int(ctx, argc, argv, 0, 0),
+        (int16_t)native_arg_int(ctx, argc, argv, 1, 0),
+        (int16_t)native_arg_int(ctx, argc, argv, 2, 0),
+        (int16_t)native_arg_int(ctx, argc, argv, 3, 0),
+        (bruce_display_color_t)native_arg_int(ctx, argc, argv, 4, 0),
+        (bruce_display_color_t)native_arg_int(ctx, argc, argv, 5, 0),
+        mode != NULL && mode[0] != 'h'
+    );
+    return JS_UNDEFINED;
 }

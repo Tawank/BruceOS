@@ -408,6 +408,38 @@ display__draw_round_rect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, 
 bruce_result_t
 display__fill_round_rect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, bruce_display_color_t color);
 
+/**
+ * @brief Draw a line `width` pixels thick with round ends.
+ *
+ * A width of 1 or less draws a plain display__draw_line().
+ *
+ * @param x0 Start X position.
+ * @param y0 Start Y position.
+ * @param x1 End X position.
+ * @param y1 End Y position.
+ * @param width Line thickness in pixels.
+ * @param color Line color.
+ */
+bruce_result_t display__draw_wide_line(
+    int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t width, bruce_display_color_t color
+);
+
+/**
+ * @brief Fill a rectangle with a linear gradient between two colors.
+ *
+ * @param x Left edge X position.
+ * @param y Top edge Y position.
+ * @param w Width.
+ * @param h Height.
+ * @param color1 Color at the left (or top) edge.
+ * @param color2 Color at the right (or bottom) edge.
+ * @param vertical true for top to bottom, false for left to right.
+ */
+bruce_result_t display__fill_rect_gradient(
+    int16_t x, int16_t y, int16_t w, int16_t h, bruce_display_color_t color1, bruce_display_color_t color2,
+    bool vertical
+);
+
 /* -------------------------------------------------------------------------- */
 /* Bitmaps                                                                    */
 /* -------------------------------------------------------------------------- */

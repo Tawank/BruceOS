@@ -31,7 +31,7 @@ JSValue native_tone(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) 
     return JS_UNDEFINED;
 }
 
-/* Legacy playFile blocks until the file ends or a key press stops it. */
+/* Bruce firmware API: playFile blocks until the file ends or a key press stops it. */
 JSValue native_playFile(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
     char path[BRUCE_STORAGE_PATH_MAX];

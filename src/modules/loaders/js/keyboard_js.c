@@ -124,7 +124,7 @@ JSValue native_getKeysPressed(JSContext *ctx, JSValue *this_val, int argc, JSVal
     return JS_NewArray(ctx, 0);
 }
 
-/* Legacy scripts draw without frames and poll keys in a loop: show their
+/* Bruce firmware scripts draw without frames and poll keys in a loop: show their
  * drawing whenever they poll. */
 static bool keyboard_check(int32_t code) {
     (void)display__present_pending();

@@ -10311,6 +10311,66 @@ Draw a filled rounded rectangle.
 
 ---
 
+## display__draw_wide_line()
+
+```c
+bruce_result_t display__draw_wide_line(
+    int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t width, bruce_display_color_t color
+);
+```
+
+Draw a line `width` pixels thick with round ends.
+
+A width of 1 or less draws a plain display__draw_line().
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `x0` | `int16_t` | Start X position. |
+| `y0` | `int16_t` | Start Y position. |
+| `x1` | `int16_t` | End X position. |
+| `y1` | `int16_t` | End Y position. |
+| `width` | `int16_t` | Line thickness in pixels. |
+| `color` | `bruce_display_color_t` | Line color. |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## display__fill_rect_gradient()
+
+```c
+bruce_result_t display__fill_rect_gradient(
+    int16_t x, int16_t y, int16_t w, int16_t h, bruce_display_color_t color1, bruce_display_color_t color2,
+    bool vertical
+);
+```
+
+Fill a rectangle with a linear gradient between two colors.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `x` | `int16_t` | Left edge X position. |
+| `y` | `int16_t` | Top edge Y position. |
+| `w` | `int16_t` | Width. |
+| `h` | `int16_t` | Height. |
+| `color1` | `bruce_display_color_t` | Color at the left (or top) edge. |
+| `color2` | `bruce_display_color_t` | Color at the right (or bottom) edge. |
+| `vertical` | `bool` | true for top to bottom, false for left to right. |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
 ## display__draw_bitmap()
 
 ```c
@@ -10738,6 +10798,27 @@ block of the framebuffer). Direct mode behaves as display__present().
 | `y` | `int16_t` | Top edge, in viewport pixels. |
 | `width` | `int16_t` | Width; clipped to the viewport. |
 | `height` | `int16_t` | Height; clipped to the viewport. |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## display__present_pending()
+
+```c
+bruce_result_t display__present_pending(void);
+```
+
+Presents what the caller drew outside a frame since its last present.
+
+For runtimes hosting scripts that draw without frames (legacy Bruce JS):
+call it where the script waits, so its drawing reaches the panel. A no-op
+while a frame is active or when nothing was drawn.
+
+@note Built-in modules only; not exported to ELF.
 
 ### Returns
 
@@ -14312,6 +14393,64 @@ image__gif_close().
 
 ---
 
+## image__gif_open_memory()
+
+```c
+bruce_result_t image__gif_open_memory(
+    const void *data, size_t size, uint16_t box_width, uint16_t box_height,
+    bruce_display_color_t background, bruce_gif_t **out_gif
+);
+```
+
+Opens GIF bytes and fits the animation into a nonzero bounding box.
+
+The caller keeps data alive and unchanged until image__gif_close(). The
+decoder owns the scaled canvas and starts on the first frame.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `data` | `const void *` |  |
+| `size` | `size_t` |  |
+| `box_width` | `uint16_t` |  |
+| `box_height` | `uint16_t` |  |
+| `background` | `bruce_display_color_t` |  |
+| `out_gif` | `bruce_gif_t **` |  |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## image__gif_frame()
+
+```c
+bruce_result_t image__gif_frame(const bruce_gif_t *gif, image_bitmap_t *out_frame, uint32_t *out_delay_ms);
+```
+
+Borrows the current RGB565 frame and optionally its delay in ms.
+
+Never release or modify the returned pixels. The canvas is updated in
+place by image__gif_increment() and freed by image__gif_close().
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `gif` | `const bruce_gif_t *` |  |
+| `out_frame` | `image_bitmap_t *` |  |
+| `out_delay_ms` | `uint32_t *` |  |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
 ## image__gif_draw()
 
 ```c
@@ -14365,7 +14504,7 @@ non-NULL, to true.
 void image__gif_close(bruce_gif_t *gif);
 ```
 
-Closes a GIF object opened by image__gif_open().
+Closes a GIF opened from storage or memory.
 
 ### Parameters
 
@@ -14886,8 +15025,8 @@ The app reads it as if it were in front, without coming there. Its input
 ends with its tile. A touch is given in screen pixels, as it was read;
 the app gets it relative to its tile, whose top left corner is 0, 0.
 
-Returns BRUCE_ERR_NOT_FOUND if the caller doesn't show the app, or
-BRUCE_ERR_BUSY if it has too many events waiting.
+Returns BRUCE_ERR_NOT_FOUND if the caller doesn't show the app. When too
+many events are waiting, the oldest one is dropped to make room.
 
 ### Parameters
 

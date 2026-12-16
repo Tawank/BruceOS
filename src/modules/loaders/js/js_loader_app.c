@@ -40,7 +40,7 @@
 #define JS_LOADER_SOURCE_MAX (128 * 1024u)
 #define JS_LOADER_VM_MEMORY_MIN (32 * 1024u)
 #define JS_LOADER_VM_MEMORY_PREFERRED 100000u
-/* Legacy Bruce gives scripts a 256-512 KB heap; bigger ones (HTTP bodies kept
+/* The Bruce firmware gives scripts a 256-512 KB heap; bigger ones (HTTP bodies kept
  * in one string) need it. Only taken from a pool with plenty left over. */
 #define JS_LOADER_VM_MEMORY_LARGE (512 * 1024u)
 #define JS_LOADER_VM_MEMORY_LARGE_POOL (1024 * 1024u)
@@ -52,7 +52,7 @@ typedef struct {
     js_source_t source;
     int argc;
     char **argv;
-    /* Theme colors for the legacy BRUCE_*COLOR globals, read by the launcher:
+    /* Theme colors for the Bruce firmware API BRUCE_*COLOR globals, read by the launcher:
      * config getters are permission-gated, and the app may not hold config. */
     uint16_t color_primary;
     uint16_t color_secondary;
@@ -121,8 +121,8 @@ static size_t js_loader__vm_memory_size(void) {
     return adaptive >= JS_LOADER_VM_MEMORY_MIN ? adaptive : 0;
 }
 
-/* Globals legacy Bruce scripts expect before their first line runs. */
-static void js_loader__define_legacy_globals(JSContext *js_ctx, const js_loader_process_ctx_t *ctx) {
+/* Globals Bruce firmware scripts expect before their first line runs. */
+static void js_loader__define_bruce_globals(JSContext *js_ctx, const js_loader_process_ctx_t *ctx) {
     JSValue global = JS_GetGlobalObject(js_ctx);
     JS_SetPropertyStr(js_ctx, global, "BRUCE_VERSION", JS_NewString(js_ctx, "BruceIDF"));
     JS_SetPropertyStr(js_ctx, global, "BRUCE_PRICOLOR", JS_NewInt32(js_ctx, ctx->color_primary));
@@ -185,7 +185,7 @@ static int js__app_main(void *context) {
     }
 
     JS_SetContextOpaque(js_ctx, &ctx->state);
-    js_loader__define_legacy_globals(js_ctx, ctx);
+    js_loader__define_bruce_globals(js_ctx, ctx);
 
     JSValue val = JS_Eval(js_ctx, script, script_len, ctx->path, 0);
     js_source__release(source);

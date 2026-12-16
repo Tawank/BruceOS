@@ -10,9 +10,9 @@
 #define STORAGE_JS_SD_ROOT "/sdcard"
 
 /*
- * Resolves a legacy path argument, "path" or { fs: "sd" | "littlefs", path },
+ * Resolves a Bruce firmware API path argument, "path" or { fs: "sd" | "littlefs", path },
  * into `out`. A plain path is on the SD card when it exists there, else on
- * LittleFS, as in legacy Bruce. `sd_hint` puts a plain path on the SD card
+ * LittleFS, as in the Bruce firmware. `sd_hint` puts a plain path on the SD card
  * regardless (rename's destination follows its source). Strings are copied
  * out at once: mquickjs's GC moves them.
  */
@@ -127,7 +127,7 @@ static bool storage_js_write_file(const char *path, bool truncate, const void *d
     return storage__close(file) == BRUCE_OK && ok;
 }
 
-/* Legacy appends unless the mode starts with 'w'. */
+/* The Bruce firmware API appends unless the mode starts with 'w'. */
 static bool storage_js_truncate_mode(JSContext *ctx, JSValue mode) {
     JSCStringBuf buf;
     const char *s = JS_IsString(ctx, mode) ? JS_ToCString(ctx, mode, &buf) : NULL;
@@ -145,7 +145,7 @@ JSValue native_storageWrite(JSContext *ctx, JSValue *this_val, int argc, JSValue
     (void)this_val;
     char path[BRUCE_STORAGE_PATH_MAX];
     if (argc < 2 || !storage_js_path(ctx, argv[0], false, path)) return storage_js_bad_path(ctx);
-    /* Legacy's position argument has no effect (append always writes at the
+    /* The Bruce firmware API's position argument has no effect (append always writes at the
      * end, write truncates), so it is not read. */
     bool truncate = argc > 2 && storage_js_truncate_mode(ctx, argv[2]);
 
@@ -169,7 +169,7 @@ JSValue native_storageRename(JSContext *ctx, JSValue *this_val, int argc, JSValu
     return JS_NewBool(storage__rename(from, to) == BRUCE_OK);
 }
 
-/* remove() throws for a missing path, rmdir() returns false, as in legacy. */
+/* remove() throws for a missing path, rmdir() returns false, as in the Bruce firmware. */
 static JSValue storage_js_remove(JSContext *ctx, int argc, JSValue *argv, bool throw_missing) {
     char path[BRUCE_STORAGE_PATH_MAX];
     if (argc < 1 || !storage_js_path(ctx, argv[0], false, path)) return storage_js_bad_path(ctx);
@@ -197,7 +197,7 @@ JSValue native_storageMkdir(JSContext *ctx, JSValue *this_val, int argc, JSValue
     return JS_NewBool(storage__mkdir(path) == BRUCE_OK);
 }
 
-/* { total, used, free } in KiB; zeros when the volume is missing, as in legacy. */
+/* { total, used, free } in KiB; zeros when the volume is missing, as in the Bruce firmware. */
 static JSValue storage_js_space(JSContext *ctx, const char *volume) {
     size_t total = 0;
     size_t used = 0;

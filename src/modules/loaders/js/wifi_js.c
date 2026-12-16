@@ -257,7 +257,7 @@ JSValue native_httpFetch(JSContext *ctx, JSValue *this_val, int argc, JSValue *a
         ctx, obj, "ok", JS_NewBool(http_response.status_code >= 200 && http_response.status_code < 300)
     );
 
-    /* Legacy save: { fs, path, mode } writes the body to a file instead of returning it. */
+    /* Bruce firmware API save: { fs, path, mode } writes the body to a file instead of returning it. */
     JSValue save = argc > 1 && JS_IsObject(ctx, argv[1]) ? JS_GetPropertyStr(ctx, argv[1], "save") : JS_UNDEFINED;
     if (!JS_IsUndefined(save)) {
         bool saved = storage_js_save(ctx, save, http_response.body, http_response.body_len);

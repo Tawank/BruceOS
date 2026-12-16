@@ -407,6 +407,61 @@ bruce_result_t display__fill_triangle(
     return BRUCE_OK;
 }
 
+bruce_result_t display__draw_wide_line(
+    int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t width, bruce_display_color_t color
+) {
+    display__process_context_t *context;
+    bruce_result_t result = display_internal__begin_draw(&context);
+    if (result != BRUCE_OK) { return result; }
+    if (width <= 1) {
+        display__draw_line_bresenham(context, x0, y0, x1, y1, color);
+    } else {
+        /* A quad of two triangles along the line, plus a round cap at each end. */
+        float dx = (float)(x1 - x0);
+        float dy = (float)(y1 - y0);
+        float length = sqrtf(dx * dx + dy * dy);
+        if (length > 0.0f) {
+            float half = width / 2.0f;
+            int16_t nx = (int16_t)lroundf(-dy * half / length);
+            int16_t ny = (int16_t)lroundf(dx * half / length);
+            display__draw_triangle_fill(
+                context, x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, color
+            );
+            display__draw_triangle_fill(
+                context, x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, color
+            );
+        }
+        display__draw_circle_helper(context, x0, y0, width / 2, color, true);
+        display__draw_circle_helper(context, x1, y1, width / 2, color, true);
+    }
+    display_internal__unlock(context);
+    return BRUCE_OK;
+}
+
+bruce_result_t display__fill_rect_gradient(
+    int16_t x, int16_t y, int16_t w, int16_t h, bruce_display_color_t color1, bruce_display_color_t color2,
+    bool vertical
+) {
+    if (w <= 0 || h <= 0) { return BRUCE_OK; }
+    display__process_context_t *context;
+    bruce_result_t result = display_internal__begin_draw(&context);
+    if (result != BRUCE_OK) { return result; }
+    /* One line per step, each RGB565 channel interpolated on its own. */
+    int steps = vertical ? h : w;
+    int last = steps > 1 ? steps - 1 : 1;
+    int r1 = (color1 >> 11) & 0x1F, g1 = (color1 >> 5) & 0x3F, b1 = color1 & 0x1F;
+    int r2 = (color2 >> 11) & 0x1F, g2 = (color2 >> 5) & 0x3F, b2 = color2 & 0x1F;
+    for (int i = 0; i < steps; ++i) {
+        bruce_display_color_t c = (bruce_display_color_t)(
+            ((r1 + (r2 - r1) * i / last) << 11) | ((g1 + (g2 - g1) * i / last) << 5) | (b1 + (b2 - b1) * i / last)
+        );
+        if (vertical) display_internal__fill_rect(context, x, (int16_t)(y + i), w, 1, c);
+        else display_internal__fill_rect(context, (int16_t)(x + i), y, 1, h, c);
+    }
+    display_internal__unlock(context);
+    return BRUCE_OK;
+}
+
 bruce_result_t display__draw_round_rect(
     int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, bruce_display_color_t color
 ) {
