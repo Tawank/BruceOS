@@ -17,6 +17,7 @@
     "BLE scan": "bluetooth scan"
   },
   "Infrared@infrared": {
+    "Remotes@remote-tv": "remote ir",
     "Learn remote": "ir learn_remote",
     "TV-B-Gone": "ir tvbgone",
     "Custom IR": "ir tx_pick_file",
@@ -29,7 +30,7 @@
   },
   "RF@antenna": {
     "Scan@antenna": "rf scan",
-    "Remotes@radio-handheld": "remote"
+    "Remotes@radio-handheld": "remote rf"
   },
   "Files@folder-open": "filemanager",
   "Browser@web": "browser",

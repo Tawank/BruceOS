@@ -212,6 +212,16 @@ static bruce_result_t ir_app__transmit_file_pick(void) {
     return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
 }
 
+/* The remote app, picking from /BruceIR. */
+static void ir_app__open_remotes(void) {
+    static const bruce_environment_variable_t gui_env[] = {{.name = "GUI", .value = "1"}};
+    int process = app_runner__run_with_environment("remote", "ir", BRUCE_LAUNCH_FOREGROUND, gui_env, 1);
+    if (process <= 0) return;
+    (void)process__wait((bruce_process_id_t)process, UINT32_MAX);
+    (void)display__await_redraw();
+    (void)input__flush();
+}
+
 /* Not every board has both an IR transmitter and a receiver. */
 static bool ir_app__has_hardware(bool receive, bool gui) {
     if ((receive ? ir__rx_pin() : ir__tx_pin()) >= 0) return true;
@@ -225,6 +235,7 @@ static int ir_app__gui(void) {
     char message[80];
     snprintf(message, sizeof(message), "TX GPIO %d, RX GPIO %d", ir__tx_pin(), ir__rx_pin());
     const bruce_dialog_choice_t choices[] = {
+        {.label = "Remotes",           .value = "remotes"},
         {.label = "Learn remote",      .value = "learn"  },
         {.label = "TV-B-Gone",         .value = "tvbgone"},
         {.label = "IR jammer",         .value = "jammer" },
@@ -244,6 +255,7 @@ static int ir_app__gui(void) {
         if (strcmp(action, "tvbgone") == 0) (void)ir_app__tvbgone_pick();
         else if (strcmp(action, "jammer") == 0) (void)ir_app__jammer_pick();
         else if (strcmp(action, "learn") == 0) (void)ir_learn__run(false);
+        else if (strcmp(action, "remotes") == 0) ir_app__open_remotes();
         else if (strcmp(action, "file") == 0) (void)ir_app__transmit_file_pick();
     }
 }

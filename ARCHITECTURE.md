@@ -1890,6 +1890,8 @@ press), it can be renamed, given an icon, reordered or deleted. Sub-GHz keys
 sent are encoded again with `rf__encode()` (RCSwitch's protocols) and raw ones
 sent as they are; an infrared button's record goes to `ir__transmit_record()`.
 A remote holds one kind only: "Add from file" offers files of its own kind.
+`remote ir` and `remote rf` pick from `/BruceIR` or `/BruceRF` only, for the
+Infrared and RF menus' Remotes.
 The scanner's Save opens it to add the signal to a remote.
 
 ## Public SDK and migration rules

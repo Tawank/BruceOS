@@ -401,10 +401,20 @@ static bruce_result_t remote_app__gui(const char *path, size_t selected) {
     return result;
 }
 
-static bruce_result_t remote_app__pick_and_open(void) {
+/* `only`: "ir" or "rf" to pick from that kind's folder, else NULL for both
+ * from the top: Sub-GHz remotes are in /BruceRF, infrared ones in /BruceIR. */
+static bruce_result_t remote_app__pick_and_open(const char *only) {
     char path[BRUCE_STORAGE_PATH_MAX];
-    /* From the top: Sub-GHz remotes are in /BruceRF, infrared ones in /BruceIR. */
-    bruce_result_t result = dialog__pick_file("/", REMOTE_APP__EXTENSIONS, path, sizeof(path), REMOTE_APP__TITLE);
+    const char *folder = "/", *extensions = REMOTE_APP__EXTENSIONS;
+    if (only != NULL && strcmp(only, "ir") == 0) {
+        folder = REMOTE_APP__IR_DIR;
+        extensions = ".ir";
+    } else if (only != NULL) {
+        folder = REMOTE_APP__RF_DIR;
+        extensions = ".sub";
+    }
+    if (only != NULL) (void)storage__mkdir(folder);
+    bruce_result_t result = dialog__pick_file(folder, extensions, path, sizeof(path), REMOTE_APP__TITLE);
     if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
     return remote_app__gui(path, 0);
 }
@@ -515,9 +525,10 @@ static bruce_result_t remote_app__import(const char *signal_path) {
 /* ---- The terminal ---- */
 
 static void remote_app__usage(void) {
-    stdio__printf("Usage: remote [file [send <button> | add <other>]]\n"
+    stdio__printf("Usage: remote [ir | rf | file [send <button> | add <other>]]\n"
                   "A .sub (Sub-GHz) or .ir (infrared) file's signals as a remote's buttons.\n"
                   "  remote                  pick a file (on screen)\n"
+                  "  remote ir | rf          pick an infrared or Sub-GHz one (on screen)\n"
                   "  remote <file>           its buttons: on screen to press, else listed\n"
                   "  remote <file> send <b>  send button <b>, by name or number\n"
                   "  remote <file> add <f>   add file <f>'s signals to it, of the same kind\n");
@@ -581,10 +592,12 @@ int remote_app_main(int argc, char **argv) {
     bool gui = runtime__is_gui_requested();
     if (first != NULL && strcmp(first, "import") == 0 && argc == 3 && gui) return remote_app__import(argv[2]);
     bool command = argc == 4 && (strcmp(argv[2], "send") == 0 || strcmp(argv[2], "add") == 0);
-    if ((argc > 2 && !command) || (first == NULL && !gui)) {
+    bool kind_only = first != NULL && (strcmp(first, "ir") == 0 || strcmp(first, "rf") == 0);
+    if ((argc > 2 && !command) || ((first == NULL || kind_only) && !gui)) {
         remote_app__usage();
         return BRUCE_ERR_INVALID_ARGUMENT;
     }
     if (command || !gui) return remote_app__command(first, command ? argv[2] : NULL, command ? argv[3] : NULL, gui);
-    return first == NULL ? remote_app__pick_and_open() : remote_app__gui(first, 0);
+    if (first == NULL || strcmp(first, "ir") == 0 || strcmp(first, "rf") == 0) return remote_app__pick_and_open(first);
+    return remote_app__gui(first, 0);
 }

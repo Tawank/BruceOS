@@ -153,6 +153,7 @@ The launcher menu is defined in `launcher.conf`:
     "BLE scan": "bluetooth scan"
   },
   "Infrared@infrared": {
+    "Remotes": "remote ir",
     "Learn remote": "ir learn_remote",
     "TV-B-Gone": "ir tvbgone",
     "IR jammer": "ir jam",
