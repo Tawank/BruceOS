@@ -6,6 +6,7 @@
 #include "driver/rmt_tx.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h" // IWYU pragma: keep
+#include "esp_heap_caps.h"
 #include "freertos/queue.h"
 #include "hal/hal_gpio.h"
 #include "hal/hal_rmt.h"
@@ -13,6 +14,14 @@
 
 #define RMT_IR__RESOLUTION_HZ 1000000u
 #define RMT_IR__TX_TIMEOUT_MS 5000
+#define RMT_IR__LISTEN_SYMBOLS 256 /* A long A/C frame; more is cut. */
+
+/* The one receiver's listening state; Core serializes the calls. */
+static struct {
+    rmt_channel_handle_t channel;
+    QueueHandle_t done;
+    rmt_symbol_word_t *symbols;
+} s_listen;
 
 static bruce_result_t rmt_ir__result(esp_err_t error) {
     if (error == ESP_OK) return BRUCE_OK;
@@ -128,7 +137,82 @@ static bruce_result_t rmt_ir__receive(
     return result;
 }
 
-static const hal_ir_api_t rmt_ir__api = {.transmit = rmt_ir__transmit, .receive = rmt_ir__receive};
+/* As receive() waits for one, armed again after each. */
+static bool rmt_ir__listen_arm(void) {
+    rmt_receive_config_t receive_config = {
+        .signal_range_min_ns = 3000,
+        .signal_range_max_ns = 15000000,
+    };
+    return rmt_receive(s_listen.channel, s_listen.symbols, RMT_IR__LISTEN_SYMBOLS * sizeof(*s_listen.symbols),
+                       &receive_config) == ESP_OK;
+}
+
+static void rmt_ir__listen_stop(const hal_device_t *device) {
+    (void)device;
+    if (s_listen.channel != NULL) {
+        (void)rmt_disable(s_listen.channel);
+        (void)rmt_del_channel(s_listen.channel);
+    }
+    if (s_listen.done != NULL) vQueueDelete(s_listen.done);
+    heap_caps_free(s_listen.symbols);
+    s_listen.channel = NULL;
+    s_listen.done = NULL;
+    s_listen.symbols = NULL;
+}
+
+static bruce_result_t rmt_ir__listen_start(const hal_device_t *device) {
+    int pin = rmt_ir__pin(device, "rx");
+    if (pin < 0) return BRUCE_ERR_UNSUPPORTED;
+    if (s_listen.channel != NULL) return BRUCE_OK;
+    /* Written by the RMT while armed: internal RAM. */
+    s_listen.symbols = heap_caps_calloc(RMT_IR__LISTEN_SYMBOLS, sizeof(*s_listen.symbols),
+                                        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    s_listen.done = xQueueCreate(1, sizeof(rmt_rx_done_event_data_t));
+    if (s_listen.symbols == NULL || s_listen.done == NULL) {
+        rmt_ir__listen_stop(device);
+        return BRUCE_ERR_NO_MEMORY;
+    }
+    rmt_rx_channel_config_t channel_config = {
+        .gpio_num = pin,
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .resolution_hz = RMT_IR__RESOLUTION_HZ,
+        .mem_block_symbols = 64,
+        .flags.invert_in = true,
+    };
+    esp_err_t error = hal_rmt_new_rx_channel(&channel_config, &s_listen.channel);
+    rmt_rx_event_callbacks_t callbacks = {.on_recv_done = rmt_ir__rx_done};
+    if (error == ESP_OK) error = rmt_rx_register_event_callbacks(s_listen.channel, &callbacks, s_listen.done);
+    if (error == ESP_OK) error = rmt_enable(s_listen.channel);
+    if (error == ESP_OK && !rmt_ir__listen_arm()) error = ESP_FAIL;
+    if (error != ESP_OK) {
+        rmt_ir__listen_stop(device);
+        return rmt_ir__result(error);
+    }
+    return BRUCE_OK;
+}
+
+static bruce_result_t rmt_ir__listen_take(
+    const hal_device_t *device, rmt_symbol_word_t *out_symbols, size_t capacity, size_t *out_count
+) {
+    (void)device;
+    if (s_listen.channel == NULL) return BRUCE_ERR_INVALID_STATE;
+    rmt_rx_done_event_data_t event;
+    if (xQueueReceive(s_listen.done, &event, 0) != pdTRUE) return BRUCE_ERR_TIMEOUT;
+    size_t count = event.num_symbols < capacity ? event.num_symbols : capacity;
+    for (size_t i = 0; i < count; ++i) out_symbols[i] = event.received_symbols[i];
+    *out_count = count;
+    bool full = event.num_symbols >= RMT_IR__LISTEN_SYMBOLS || event.num_symbols > capacity;
+    if (!rmt_ir__listen_arm()) return BRUCE_ERR_IO;
+    return full ? BRUCE_ERR_RESOURCE_LIMIT : BRUCE_OK;
+}
+
+static const hal_ir_api_t rmt_ir__api = {
+    .transmit = rmt_ir__transmit,
+    .receive = rmt_ir__receive,
+    .listen_start = rmt_ir__listen_start,
+    .listen_take = rmt_ir__listen_take,
+    .listen_stop = rmt_ir__listen_stop,
+};
 
 const hal_driver_t rmt_ir_driver = {
     .name = "rmt-ir",

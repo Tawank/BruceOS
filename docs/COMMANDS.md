@@ -1698,11 +1698,8 @@ Commands:
     jam [frequency_hz] [seconds] [mode]
               Transmit an IR jamming pattern.
 
-    learn_custom
-              Interactively capture and save a signal (GUI only).
-
-    quick_learn
-              Interactively capture a full remote from a device template (GUI only).
+    learn_remote [template]
+              Learn a remote's buttons as they're pressed, then save them as a remote (GUI only).
 
 Options:
     -h, --help

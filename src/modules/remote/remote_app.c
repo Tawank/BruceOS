@@ -409,10 +409,10 @@ static bruce_result_t remote_app__pick_and_open(void) {
     return remote_app__gui(path, 0);
 }
 
-/* ---- A signal the scanner just saved ---- */
+/* ---- Signals the RF scanner or the IR app just saved ---- */
 
-/* A remote's file for the name typed: no '/' in it. */
-static bool remote_app__new_path(char *path, size_t size) {
+/* A remote's file for the name typed, of `kind`: no '/' in it. */
+static bool remote_app__new_path(remote_kind_t kind, char *path, size_t size) {
     char name[REMOTE_NAME_MAX] = "";
     for (;;) {
         char typed[REMOTE_NAME_MAX];
@@ -424,7 +424,8 @@ static bool remote_app__new_path(char *path, size_t size) {
         for (char *at = name; *at != '\0'; ++at) {
             if (*at == '/' || *at == '\\') *at = '_';
         }
-        snprintf(path, size, "%s/%s.sub", REMOTE_APP__RF_DIR, name);
+        if (kind == REMOTE_KIND_IR) snprintf(path, size, "%s/%s.ir", REMOTE_APP__IR_DIR, name);
+        else snprintf(path, size, "%s/%s.sub", REMOTE_APP__RF_DIR, name);
         bool exists = false;
         if (storage__exists(path, &exists) == BRUCE_OK && !exists) return true;
         remote_app__error("A remote with that name already exists");
@@ -432,19 +433,22 @@ static bool remote_app__new_path(char *path, size_t size) {
 }
 
 /* Moves the signals in `signal_path` into `remote_path`, a new remote when
- * it doesn't exist, each button named after what it sends; `out_index`
- * gets where the first went. */
+ * it doesn't exist; `out_index` gets where the first went. Sub-GHz buttons
+ * are named after what they send; the IR app names its own. */
 static bruce_result_t remote_app__move_in(const char *signal_path, const char *remote_path, size_t *out_index) {
     remote_t *remote = memory__calloc(1, sizeof(*remote));
     if (remote == NULL) return BRUCE_ERR_NO_MEMORY;
     bool exists = false;
     bruce_result_t result = storage__exists(remote_path, &exists);
     if (result == BRUCE_OK && exists) result = remote__load(remote, remote_path);
+    if (result == BRUCE_OK && !exists) remote->kind = remote__kind_of(remote_path);
     size_t before = remote->count;
     if (result == BRUCE_OK) result = remote__add_file(remote, signal_path);
     if (result == BRUCE_OK) {
         /* The scanner's files carry no names: not the file's, as one alone would get. */
-        for (size_t i = before; i < remote->count; ++i) remote__name_by_code(&remote->signals[i], i + 1);
+        for (size_t i = before; remote->kind == REMOTE_KIND_SUB && i < remote->count; ++i) {
+            remote__name_by_code(&remote->signals[i], i + 1);
+        }
         result = remote__save(remote, remote_path);
     }
     if (result == BRUCE_OK) (void)storage__remove(signal_path);
@@ -454,17 +458,20 @@ static bruce_result_t remote_app__move_in(const char *signal_path, const char *r
     return result;
 }
 
-/* "remote import <file>", from the scanner's Save: its signals go to a
- * new remote or one there is, or stay in their own file. Cancel deletes the
- * file and exits with BRUCE_ERR_CANCELLED, so the scanner keeps them. */
+/* "remote import <file>", from the RF scanner's or the IR app's Save: its
+ * signals go to a new remote or one there is of the same kind, or stay in
+ * their own file. Cancel deletes the file and exits with
+ * BRUCE_ERR_CANCELLED, so the app keeps them. */
 static bruce_result_t remote_app__import(const char *signal_path) {
     enum { ADD, NEW, QUICK, CANCEL };
+    remote_kind_t kind = remote__kind_of(signal_path);
+    bool ir = kind == REMOTE_KIND_IR;
     char file_name[REMOTE_NAME_MAX], quick[REMOTE_NAME_MAX + 16];
     remote__title(signal_path, file_name, sizeof(file_name));
     snprintf(quick, sizeof(quick), "Quick save as %s", file_name);
     const bruce_dialog_choice_t choices[] = {
         [ADD] = {.label = "Add to remote", .icon_name = "plus"},
-        [NEW] = {.label = "New remote", .icon_name = "radio-handheld"},
+        [NEW] = {.label = "New remote", .icon_name = remote_app__default_icon(kind)},
         [QUICK] = {.label = quick, .icon_name = "content-save"},
         [CANCEL] = {.label = "Cancel"},
     };
@@ -485,11 +492,12 @@ static bruce_result_t remote_app__import(const char *signal_path) {
         }
         char remote_path[BRUCE_STORAGE_PATH_MAX];
         if (selected == ADD) {
-            if (dialog__pick_file(REMOTE_APP__RF_DIR, ".sub", remote_path, sizeof(remote_path), "Add to") != BRUCE_OK ||
+            if (dialog__pick_file(ir ? REMOTE_APP__IR_DIR : REMOTE_APP__RF_DIR, ir ? ".ir" : ".sub", remote_path,
+                                  sizeof(remote_path), "Add to") != BRUCE_OK ||
                 strcmp(remote_path, signal_path) == 0) {
                 continue;
             }
-        } else if (!remote_app__new_path(remote_path, sizeof(remote_path))) {
+        } else if (!remote_app__new_path(kind, remote_path, sizeof(remote_path))) {
             continue;
         }
         size_t index = 0;

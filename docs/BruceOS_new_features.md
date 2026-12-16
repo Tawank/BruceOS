@@ -153,12 +153,10 @@ The launcher menu is defined in `launcher.conf`:
     "BLE scan": "bluetooth scan"
   },
   "Infrared@infrared": {
+    "Learn remote": "ir learn_remote",
     "TV-B-Gone": "ir tvbgone",
     "IR jammer": "ir jam",
-    "Learn signal": "ir learn_custom",
-    "Quick remote setup": "ir quick_learn",
-    "Transmit .ir file": "ir tx_pick_file",
-    "Read/view signal": "ir rx"
+    "Transmit .ir file": "ir tx_pick_file"
   },
   "NRF24@radio-handheld": {
     "Spectrum scan": "nrf24 scan",

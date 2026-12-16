@@ -202,6 +202,9 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `ir__transmit` (ir.h)
 - `ir__transmit_parsed` (ir.h)
 - `ir__receive` (ir.h)
+- `ir__listen_start` (ir.h)
+- `ir__listen_take` (ir.h)
+- `ir__listen_stop` (ir.h)
 - `ir__transmit_file` (ir.h)
 - `ir__transmit_record` (ir.h)
 
@@ -15274,6 +15277,83 @@ BRUCE_ERR_UNSUPPORTED so callers can retry with raw=true.
 | `timeout_ms` | `uint32_t` | Time to wait for a signal, in milliseconds. |
 | `out` | `char *` | Buffer to receive the NUL-terminated .ir record. |
 | `out_size` | `size_t` | Size of out in bytes. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `ir`
+
+
+---
+
+## ir__listen_start()
+
+```c
+bruce_result_t ir__listen_start(void);
+```
+
+Keeps the receiver listening for this process, until ir__listen_stop() or it exits.
+
+For a screen that shows signals as they come: ir__listen_take() then
+gets them without waiting. Meanwhile ir__receive() returns BRUCE_ERR_BUSY,
+and so does this for another process. Sending isn't affected, but the
+receiver hears it: stop listening first to send.
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `ir`
+
+
+---
+
+## ir__listen_take()
+
+```c
+bruce_result_t ir__listen_take(char *out, size_t out_size);
+```
+
+Takes the next signal heard while listening, without waiting.
+
+Writes it as ir__receive() does: a parsed record when it decodes as NEC,
+else raw timings. NEC's repeat frames (a held button) are skipped.
+
+@return BRUCE_ERR_TIMEOUT when nothing was heard since the last call,
+        BRUCE_ERR_INVALID_STATE when this process isn't listening.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `out` | `char *` | Buffer to receive the NUL-terminated .ir record. |
+| `out_size` | `size_t` | Size of out in bytes. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `ir`
+
+
+---
+
+## ir__listen_stop()
+
+```c
+bruce_result_t ir__listen_stop(void);
+```
+
+Stops listening, started with ir__listen_start().
+
+@return BRUCE_ERR_INVALID_STATE when this process wasn't listening.
 
 ### Returns
 

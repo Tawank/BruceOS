@@ -104,6 +104,40 @@ ir__transmit_parsed(const char *protocol, const char *address_hex, const char *c
 bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_size);
 
 /**
+ * @brief Keeps the receiver listening for this process, until ir__listen_stop() or it exits.
+ *
+ * For a screen that shows signals as they come: ir__listen_take() then
+ * gets them without waiting. Meanwhile ir__receive() returns BRUCE_ERR_BUSY,
+ * and so does this for another process. Sending isn't affected, but the
+ * receiver hears it: stop listening first to send.
+ *
+ * @permission ir
+ */
+bruce_result_t ir__listen_start(void);
+
+/**
+ * @brief Takes the next signal heard while listening, without waiting.
+ *
+ * Writes it as ir__receive() does: a parsed record when it decodes as NEC,
+ * else raw timings. NEC's repeat frames (a held button) are skipped.
+ *
+ * @param out Buffer to receive the NUL-terminated .ir record.
+ * @param out_size Size of out in bytes.
+ * @return BRUCE_ERR_TIMEOUT when nothing was heard since the last call,
+ *         BRUCE_ERR_INVALID_STATE when this process isn't listening.
+ * @permission ir
+ */
+bruce_result_t ir__listen_take(char *out, size_t out_size);
+
+/**
+ * @brief Stops listening, started with ir__listen_start().
+ *
+ * @return BRUCE_ERR_INVALID_STATE when this process wasn't listening.
+ * @permission ir
+ */
+bruce_result_t ir__listen_stop(void);
+
+/**
  * @brief Replays every valid parsed/raw record in a Bruce/Flipper version-1 .ir file.
  *
  * Supported parsed records are the same protocols accepted by

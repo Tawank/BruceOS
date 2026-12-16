@@ -19,53 +19,11 @@
 #include "core_sdk/stdio.h"
 #include "core_sdk/storage.h"
 
+#include "ir_learn.h"
 #include "ir_tvbgone.h"
 
 #define IR_APP_CAPTURE_SIZE 8192u
 #define IR_APP_LIBRARY_PATH "/BruceIR"
-
-static const char *const s_tv_buttons[] = {
-    "POWER", "UP",   "DOWN",     "LEFT",    "RIGHT", "OK",   "SOURCES", "VOL+",  "VOL-", "CHA+",
-    "CHA-",  "MUTE", "SETTINGS", "NETFLIX", "HOME",  "BACK", "EXIT",    "SMART", "1",    "2",
-    "3",     "4",    "5",        "6",       "7",     "8",    "9",       "0",
-};
-static const char *const s_ac_buttons[] = {
-    "POWER",
-    "TEMP+",
-    "TEMP-",
-    "SPEED",
-    "SWING",
-    "SWING+",
-    "SWING-",
-    "JET",
-    "UP",
-    "DOWN",
-    "MODE",
-};
-static const char *const s_fan_buttons[] = {
-    "POWER",
-    "SPEED+",
-    "SPEED-",
-    "MODE",
-    "TIMER",
-    "SWING",
-    "OSCILLATE",
-    "UP",
-    "DOWN",
-    "LIGHT",
-    "ION",
-    "SLEEP",
-};
-static const char *const s_sound_buttons[] = {
-    "POWER",    "UP",   "DOWN", "LEFT", "RIGHT",      "OK",   "SOURCES", "VOL+", "VOL-",    "MUTE",
-    "SETTINGS", "BACK", "EQ",   "REC",  "PLAY-PAUSE", "STOP", "NEXT",    "PREV", "SHUFFLE", "REPEAT",
-};
-static const char *const s_led_buttons[] = {
-    "ON",       "OFF",    "BRIGHTNESS+", "BRIGHTNESS-", "RED",       "GREEN",
-    "BLUE",     "WHITE",  "ORANGE",      "PEA_GREEN",   "DARK_BLUE", "DARK_YELLOW",
-    "CYAN",     "PURPLE", "YELLOW",      "LIGHT_BLUE",  "MAGENTA",   "LIGHT_YELLOW",
-    "SKY_BLUE", "ROSE",   "MODE_FLASH",  "MODE_STROBE", "MODE_FADE", "MODE_SMOOTH",
-};
 
 static bool ir_app__parse_u32(const char *text, uint32_t maximum, uint32_t *out) {
     if (text == NULL || out == NULL) return false;
@@ -116,74 +74,6 @@ static bruce_result_t ir_app__write_capture(bruce_file_id_t file, const char *ca
     return result;
 }
 
-static bool ir_app__file_exists(const char *path) {
-    bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
-    if (storage__open(path, BRUCE_STORAGE_OPEN_READ, &file) != BRUCE_OK) return false;
-    (void)storage__close(file);
-    return true;
-}
-
-static bruce_result_t ir_app__prepare_learning_file(
-    const char *requested_name, char *path, size_t path_size, bruce_file_id_t *out_file
-) {
-    bruce_result_t result = storage__mkdir(IR_APP_LIBRARY_PATH);
-    if (result != BRUCE_OK) return result;
-
-    char entered[BRUCE_STORAGE_NAME_MAX];
-    snprintf(entered, sizeof(entered), "%s", requested_name != NULL ? requested_name : "remote");
-    for (;;) {
-        char clean[BRUCE_STORAGE_NAME_MAX];
-        ir_app__sanitize_name(entered, clean, sizeof(clean));
-        size_t length = strlen(clean);
-        if (length > 3 && strcasecmp(clean + length - 3, ".ir") == 0) clean[length - 3] = '\0';
-        if (clean[0] == '\0' ||
-            snprintf(path, path_size, "%s/%s.ir", IR_APP_LIBRARY_PATH, clean) >= (int)path_size) {
-            return BRUCE_ERR_INVALID_ARGUMENT;
-        }
-
-        if (ir_app__file_exists(path)) {
-            const bruce_dialog_choice_t collision[] = {
-                {.label = "Append number", .value = "number"   },
-                {.label = "Overwrite",     .value = "overwrite"},
-                {.label = "Change name",   .value = "rename"   },
-                {.label = "Cancel",        .value = "cancel"   },
-            };
-            size_t selected = 0;
-            result = dialog__choice_ex("Remote exists", path, collision, 4, &selected, BRUCE_DIALOG_WINDOW);
-            if (result != BRUCE_OK || selected == 3) return BRUCE_ERR_CANCELLED;
-            if (selected == 0) {
-                bool available = false;
-                for (unsigned int suffix = 1; suffix < 1000; ++suffix) {
-                    if (snprintf(path, path_size, "%s/%s_%u.ir", IR_APP_LIBRARY_PATH, clean, suffix) >=
-                        (int)path_size) {
-                        return BRUCE_ERR_RESOURCE_LIMIT;
-                    }
-                    if (!ir_app__file_exists(path)) {
-                        available = true;
-                        break;
-                    }
-                }
-                if (!available) return BRUCE_ERR_RESOURCE_LIMIT;
-            } else if (selected == 2) {
-                result =
-                    dialog__text_input("Remote name", "Filename", entered, false, entered, sizeof(entered));
-                if (result != BRUCE_OK) return result;
-                continue;
-            }
-        }
-        break;
-    }
-
-    result = storage__open(
-        path, BRUCE_STORAGE_OPEN_WRITE | BRUCE_STORAGE_OPEN_CREATE | BRUCE_STORAGE_OPEN_TRUNCATE, out_file
-    );
-    if (result != BRUCE_OK) return result;
-    static const char header[] = "Filetype: Bruce IR File\nVersion: 1\n#\n";
-    result = ir_app__write_all(*out_file, header, sizeof(header) - 1u);
-    if (result != BRUCE_OK) (void)storage__close(*out_file);
-    return result;
-}
-
 static int ir_app__receive(bool raw, uint32_t timeout_ms, bool show_dialog) {
     char *capture = memory__malloc(IR_APP_CAPTURE_SIZE);
     if (capture == NULL) return BRUCE_ERR_NO_MEMORY;
@@ -196,201 +86,6 @@ static int ir_app__receive(bool raw, uint32_t timeout_ms, bool show_dialog) {
     else stdio__printf("IR receive failed: %s\n", result__to_string(result));
     memory__free(capture);
     return result;
-}
-
-static bruce_result_t ir_app__capture_signal(bool raw, const char *button, char *capture) {
-    char message[128];
-    snprintf(message, sizeof(message), "Point the remote at RX GPIO %d and press %s", ir__rx_pin(), button);
-    (void)dialog__message(BRUCE_DIALOG_INFO, "Learn signal", message);
-    return ir__receive(raw, 10000, capture, IR_APP_CAPTURE_SIZE);
-}
-
-/* The learned remote's buttons, to press: the remote app opens the file. */
-static void ir_app__open_remote(const char *path) {
-    static const bruce_environment_variable_t gui_env[] = {{.name = "GUI", .value = "1"}};
-    char arg[BRUCE_STORAGE_PATH_MAX + 4];
-    snprintf(arg, sizeof(arg), "\"%s\"", path);
-    int process = app_runner__run_with_environment("remote", arg, BRUCE_LAUNCH_FOREGROUND, gui_env, 1);
-    if (process <= 0) return;
-    (void)process__wait((bruce_process_id_t)process, UINT32_MAX);
-    (void)display__await_redraw();
-    (void)input__flush();
-}
-
-static bruce_result_t ir_app__custom_learn(void) {
-    const bruce_dialog_choice_t modes[] = {
-        {.label = "Decoded signal", .value = "decoded"},
-        {.label = "Raw signal",     .value = "raw"    },
-        {.label = "Cancel",         .value = "cancel" },
-    };
-    size_t mode = 0;
-    bruce_result_t result = dialog__choice_ex("Custom learn", "Capture format", modes, 3, &mode, BRUCE_DIALOG_WINDOW);
-    if (result != BRUCE_OK || mode == 2) return BRUCE_ERR_CANCELLED;
-
-    char *capture = memory__malloc(IR_APP_CAPTURE_SIZE);
-    if (capture == NULL) return BRUCE_ERR_NO_MEMORY;
-    result = ir_app__capture_signal(mode == 1, "the button", capture);
-    if (result == BRUCE_ERR_UNSUPPORTED && mode == 0) {
-        const bruce_dialog_choice_t retry[] = {
-            {.label = "Retry as raw", .value = "raw"   },
-            {.label = "Cancel",       .value = "cancel"},
-        };
-        size_t selected = 0;
-        if (dialog__choice_ex(
-                "Unknown protocol", "Capture this signal as raw timings?", retry, 2, &selected,
-                BRUCE_DIALOG_WINDOW
-            ) == BRUCE_OK &&
-            selected == 0) {
-            result = ir_app__capture_signal(true, "the button again", capture);
-        }
-    }
-    if (result != BRUCE_OK) {
-        memory__free(capture);
-        return result;
-    }
-
-    for (;;) {
-        const bruce_dialog_choice_t actions[] = {
-            {.label = "Save",        .value = "save"   },
-            {.label = "Test signal", .value = "test"   },
-            {.label = "View",        .value = "view"   },
-            {.label = "Discard",     .value = "discard"},
-        };
-        size_t action = 0;
-        result = dialog__choice_ex("Signal captured", "Choose an action", actions, 4, &action, BRUCE_DIALOG_WINDOW);
-        if (result != BRUCE_OK || action == 3) break;
-        if (action == 1) {
-            result = ir__transmit_record(capture, 0);
-            (void)dialog__message(
-                result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR,
-                "Test signal",
-                result == BRUCE_OK ? "Signal sent" : "Transmission failed"
-            );
-            continue;
-        }
-        if (action == 2) {
-            (void)dialog__message(BRUCE_DIALOG_INFO, "Captured record", capture);
-            continue;
-        }
-
-        char button[BRUCE_STORAGE_NAME_MAX] = "POWER";
-        char remote[BRUCE_STORAGE_NAME_MAX] = "remote";
-        result = dialog__text_input("Button name", "Signal name", button, false, button, sizeof(button));
-        if (result == BRUCE_OK)
-            result = dialog__text_input(
-                "Remote name", "Saved under /BruceIR", remote, false, remote, sizeof(remote)
-            );
-        char path[BRUCE_STORAGE_PATH_MAX];
-        bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
-        if (result == BRUCE_OK) result = ir_app__prepare_learning_file(remote, path, sizeof(path), &file);
-        if (result == BRUCE_OK) result = ir_app__write_capture(file, capture, button);
-        if (file != BRUCE_FILE_ID_INVALID) (void)storage__close(file);
-        if (result == BRUCE_OK) ir_app__open_remote(path);
-        else (void)dialog__message(BRUCE_DIALOG_ERROR, "Learn remote", "Could not save signal");
-        break;
-    }
-    memory__free(capture);
-    return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
-}
-
-static bruce_result_t ir_app__quick_learn(void) {
-    const bruce_dialog_choice_t devices[] = {
-        {.label = "TV",        .value = "tv"    },
-        {.label = "AC",        .value = "ac"    },
-        {.label = "Fan",       .value = "fan"   },
-        {.label = "Sound",     .value = "sound" },
-        {.label = "LED strip", .value = "led"   },
-        {.label = "Cancel",    .value = "cancel"},
-    };
-    size_t device = 0;
-    bruce_result_t result =
-        dialog__choice_ex("Quick remote setup", "Device template", devices, 6, &device, BRUCE_DIALOG_WINDOW);
-    if (result != BRUCE_OK || device == 5) return BRUCE_ERR_CANCELLED;
-
-    const char *const *buttons = s_tv_buttons;
-    size_t button_count = sizeof(s_tv_buttons) / sizeof(s_tv_buttons[0]);
-    if (device == 1) {
-        buttons = s_ac_buttons;
-        button_count = sizeof(s_ac_buttons) / sizeof(s_ac_buttons[0]);
-    } else if (device == 2) {
-        buttons = s_fan_buttons;
-        button_count = sizeof(s_fan_buttons) / sizeof(s_fan_buttons[0]);
-    } else if (device == 3) {
-        buttons = s_sound_buttons;
-        button_count = sizeof(s_sound_buttons) / sizeof(s_sound_buttons[0]);
-    } else if (device == 4) {
-        buttons = s_led_buttons;
-        button_count = sizeof(s_led_buttons) / sizeof(s_led_buttons[0]);
-    }
-
-    const bruce_dialog_choice_t formats[] = {
-        {.label = "Raw (recommended)", .value = "raw"    },
-        {.label = "Decoded NEC",       .value = "decoded"},
-    };
-    size_t format = 0;
-    result = dialog__choice_ex("Quick remote setup", "Capture format", formats, 2, &format, BRUCE_DIALOG_WINDOW);
-    if (result != BRUCE_OK) return result;
-
-    char remote[BRUCE_STORAGE_NAME_MAX];
-    snprintf(remote, sizeof(remote), "%s_remote", devices[device].label);
-    result = dialog__text_input("Remote name", "Saved under /BruceIR", remote, false, remote, sizeof(remote));
-    char path[BRUCE_STORAGE_PATH_MAX] = {0};
-    bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
-
-    char *capture = memory__malloc(IR_APP_CAPTURE_SIZE);
-    if (capture == NULL) { return BRUCE_ERR_NO_MEMORY; }
-    size_t saved = 0;
-    for (size_t button = 0; button < button_count;) {
-        result = ir_app__capture_signal(format == 0, buttons[button], capture);
-        if (result != BRUCE_OK) {
-            const bruce_dialog_choice_t failed[] = {
-                {.label = "Retry",  .value = "retry" },
-                {.label = "Skip",   .value = "skip"  },
-                {.label = "Finish", .value = "finish"},
-            };
-            size_t action = 0;
-            if (dialog__choice_ex("No signal", buttons[button], failed, 3, &action, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
-                action == 2)
-                break;
-            if (action == 1) button++;
-            continue;
-        }
-
-        const bruce_dialog_choice_t captured[] = {
-            {.label = "Save",   .value = "save"  },
-            {.label = "Test",   .value = "test"  },
-            {.label = "Retry",  .value = "retry" },
-            {.label = "Skip",   .value = "skip"  },
-            {.label = "Finish", .value = "finish"},
-        };
-        size_t action = 0;
-        if (dialog__choice_ex("Captured", buttons[button], captured, 5, &action, BRUCE_DIALOG_WINDOW) != BRUCE_OK ||
-            action == 4)
-            break;
-        if (action == 1) {
-            (void)ir__transmit_record(capture, 0);
-            continue;
-        }
-        if (action == 2) continue;
-        if (action == 3) {
-            button++;
-            continue;
-        }
-        if (file == BRUCE_FILE_ID_INVALID) {
-            result = ir_app__prepare_learning_file(remote, path, sizeof(path), &file);
-            if (result != BRUCE_OK) break;
-        }
-        result = ir_app__write_capture(file, capture, buttons[button]);
-        if (result != BRUCE_OK) break;
-        saved++;
-        button++;
-    }
-    memory__free(capture);
-    if (file != BRUCE_FILE_ID_INVALID) (void)storage__close(file);
-
-    if (saved > 0) ir_app__open_remote(path); /* Also what was saved before a failure. */
-    else (void)dialog__message(BRUCE_DIALOG_WARNING, "Quick remote setup", "No signals saved");
-    return result != BRUCE_OK ? result : (saved > 0 ? BRUCE_OK : BRUCE_ERR_CANCELLED);
 }
 
 static void
@@ -517,19 +212,6 @@ static bruce_result_t ir_app__transmit_file_pick(void) {
     return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
 }
 
-static bruce_result_t ir_app__read_signal_pick(void) {
-    const bruce_dialog_choice_t read_modes[] = {
-        {.label = "Decoded signal", .value = "decoded"},
-        {.label = "Raw signal",     .value = "raw"    },
-        {.label = "Cancel",         .value = "cancel" },
-    };
-    size_t read_mode = 0;
-    bruce_result_t result =
-        dialog__choice_ex("Read signal", "Capture format", read_modes, 3, &read_mode, BRUCE_DIALOG_WINDOW);
-    if (result == BRUCE_OK && read_mode < 2) return ir_app__receive(read_mode == 1, 10000, true);
-    return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
-}
-
 /* Not every board has both an IR transmitter and a receiver. */
 static bool ir_app__has_hardware(bool receive, bool gui) {
     if ((receive ? ir__rx_pin() : ir__tx_pin()) >= 0) return true;
@@ -543,35 +225,32 @@ static int ir_app__gui(void) {
     char message[80];
     snprintf(message, sizeof(message), "TX GPIO %d, RX GPIO %d", ir__tx_pin(), ir__rx_pin());
     const bruce_dialog_choice_t choices[] = {
-        {.label = "TV-B-Gone",          .value = "tvbgone"},
-        {.label = "IR jammer",          .value = "jammer" },
-        {.label = "Learn signal",       .value = "learn"  },
-        {.label = "Quick remote setup", .value = "quick"  },
-        {.label = "Transmit .ir file",  .value = "file"   },
-        {.label = "Read/view signal",   .value = "read"   },
-        {.label = "Exit",               .value = "exit"   },
+        {.label = "Learn remote",      .value = "learn"  },
+        {.label = "TV-B-Gone",         .value = "tvbgone"},
+        {.label = "IR jammer",         .value = "jammer" },
+        {.label = "Transmit .ir file", .value = "file"   },
+        {.label = "Exit",              .value = "exit"   },
     };
     for (;;) {
         size_t selected = 0;
-        bruce_result_t result = dialog__choice_ex("Infrared", message, choices, 7, &selected, BRUCE_DIALOG_WINDOW);
+        bruce_result_t result = dialog__choice_ex(
+            "Infrared", message, choices, sizeof(choices) / sizeof(choices[0]), &selected, BRUCE_DIALOG_WINDOW
+        );
         const char *action = choices[selected].value;
         if (result == BRUCE_ERR_CANCELLED || strcmp(action, "exit") == 0) return 0;
         if (result != BRUCE_OK) return result;
-        bool receive =
-            strcmp(action, "learn") == 0 || strcmp(action, "quick") == 0 || strcmp(action, "read") == 0;
+        bool receive = strcmp(action, "learn") == 0;
         if (!ir_app__has_hardware(receive, true)) continue;
         if (strcmp(action, "tvbgone") == 0) (void)ir_app__tvbgone_pick();
         else if (strcmp(action, "jammer") == 0) (void)ir_app__jammer_pick();
-        else if (strcmp(action, "learn") == 0) (void)ir_app__custom_learn();
-        else if (strcmp(action, "quick") == 0) (void)ir_app__quick_learn();
+        else if (strcmp(action, "learn") == 0) (void)ir_learn__run(false);
         else if (strcmp(action, "file") == 0) (void)ir_app__transmit_file_pick();
-        else if (strcmp(action, "read") == 0) (void)ir_app__read_signal_pick();
     }
 }
 
 static int ir_app__rx(ArgParser *parser, bool gui) {
     int argcount = ap_count_args(parser);
-    if (argcount == 0 && gui) return ir_app__read_signal_pick();
+    if (argcount == 0 && gui) return ir_learn__run(false); /* Shows what's received, as it comes. */
 
     bool raw = false;
     uint32_t timeout_seconds = 10;
@@ -679,11 +358,8 @@ int ir_app_main(int argc, char **argv) {
     ArgParser *tx_pick_file = ap_new_cmd(root, "tx_pick_file");
     ArgParser *tvbgone = ap_new_cmd(root, "tvbgone");
     ArgParser *jam = ap_new_cmd(root, "jam");
-    ArgParser *learn_custom = ap_new_cmd(root, "learn_custom");
-    ArgParser *quick_setup = ap_new_cmd(root, "quick_learn");
-    ArgParser *commands[] = {
-        rx, learn, tx, tx_raw, tx_from_file, tx_pick_file, tvbgone, jam, learn_custom, quick_setup
-    };
+    ArgParser *learn_remote = ap_new_cmd(root, "learn_remote");
+    ArgParser *commands[] = {rx, learn, tx, tx_raw, tx_from_file, tx_pick_file, tvbgone, jam, learn_remote};
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
         if (commands[i] == NULL) {
             ap_free(root);
@@ -722,8 +398,10 @@ int ir_app_main(int argc, char **argv) {
         jam, "seconds", "Duration in seconds; omitted with frequency_hz shows a picker in GUI mode"
     );
     ap_add_optional_arg(jam, "mode", "basic, enhanced, sweep, random, or empty");
-    ap_set_helptext(learn_custom, "Interactively capture and save a signal (GUI only).");
-    ap_set_helptext(quick_setup, "Interactively capture a full remote from a device template (GUI only).");
+    ap_set_helptext(
+        learn_remote, "Learn a remote's buttons as they're pressed, then save them as a remote (GUI only)."
+    );
+    ap_add_optional_arg(learn_remote, "template", "The word template: first ask which device's button names to use");
 
     if (!ap_parse(root, argc, argv)) {
         ap_status_t status = ap_get_status(root);
@@ -744,7 +422,7 @@ int ir_app_main(int argc, char **argv) {
         return ir_app__gui();
     }
 
-    bool receive = command == rx || command == learn || command == learn_custom || command == quick_setup;
+    bool receive = command == rx || command == learn || command == learn_remote;
     if (command != NULL && !ir_app__has_hardware(receive, gui)) {
         ap_free(root);
         return BRUCE_ERR_UNSUPPORTED;
@@ -767,10 +445,9 @@ int ir_app_main(int argc, char **argv) {
         } else result = ir__transmit_file(ap_get_arg(tx_from_file, "absolute_path"), (uint8_t)repeats);
     } else if (command == tx_pick_file) {
         result = gui ? ir_app__transmit_file_pick() : BRUCE_ERR_UNSUPPORTED;
-    } else if (command == learn_custom) {
-        result = gui ? ir_app__custom_learn() : BRUCE_ERR_UNSUPPORTED;
-    } else if (command == quick_setup) {
-        result = gui ? ir_app__quick_learn() : BRUCE_ERR_UNSUPPORTED;
+    } else if (command == learn_remote) {
+        const char *template = ap_get_arg(learn_remote, "template");
+        result = gui ? ir_learn__run(template != NULL && strcmp(template, "template") == 0) : BRUCE_ERR_UNSUPPORTED;
     } else if (command == tvbgone) {
         const char *region = ap_get_arg(tvbgone, "region");
         if (region == NULL) {

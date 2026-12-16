@@ -1822,10 +1822,16 @@ the mark/space level; zero-duration transitions are collapsed. A zero carrier
 frequency requests an unmodulated waveform.
 The hardware is board.c's `ir` device, through `hal_ir.h`; Core has the protocols.
 The built-in Infrared app provides regional TV power-code runs, RMT-backed
-basic/enhanced/sweep/random/empty jammer patterns, custom learning, and TV, AC,
-fan, sound, and LED-strip quick-learning templates. Learned remotes use the
-version-1 format under `/BruceIR`; filename collisions may be numbered,
-overwritten, renamed, or cancelled.
+basic/enhanced/sweep/random/empty jammer patterns, and Learn remote
+(`ir_learn.c`). Learn remote keeps the receiver on with `ir__listen_start()`
+and lists each button pressed as `ir__listen_take()` hears it: NEC decoded,
+else raw, a button pressed again counted on its row. Buttons are named after
+their code (Template: Custom), or by a TV, AC, fan, sound or LED-strip
+template as they're pressed; each can be tested, renamed or deleted. Save
+writes them all to a new version-1 file under `/BruceIR` and hands it to the
+`remote` app, as
+the RF scanner does: added to a remote, made a new one, kept, or (Cancel)
+deleted.
 TV-B-Gone uses native compressed waveform records expanded into `IR_CODE_RAW`
 `bruce_ir_code_t` values immediately before transmit; it does not depend on the
 legacy source at runtime.

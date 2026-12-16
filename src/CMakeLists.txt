@@ -367,6 +367,7 @@ idf_component_register(SRCS
                     "modules/notification_service/notification_service.c"
                      "modules/ir/ir_app.c"
                      "modules/ir/ir_tvbgone.c"
+                     "modules/ir/ir_learn.c"
                     "modules/nrf24/nrf24_app.c"
                     "modules/rf/rf_app.c"
                     "modules/rf/rf_gui.c"
@@ -764,7 +765,8 @@ target_include_directories(bruce_sdk_builtin_bluetooth_hid_host_check PRIVATE
 
 add_library(bruce_sdk_builtin_ir_check OBJECT
             "modules/ir/ir_app.c"
-            "modules/ir/ir_tvbgone.c")
+            "modules/ir/ir_tvbgone.c"
+            "modules/ir/ir_learn.c")
 target_include_directories(bruce_sdk_builtin_ir_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/ir")
