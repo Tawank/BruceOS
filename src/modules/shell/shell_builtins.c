@@ -9,6 +9,7 @@
 
 #include "core_sdk/memory.h"
 #include "core_sdk/environment.h"
+#include "core_sdk/input.h"
 #include "core_sdk/stdio.h"
 #include "core_sdk/app_runner.h"
 #include "core_sdk/storage.h"
@@ -33,6 +34,7 @@ static const shell_builtin_entry_t s_shell_builtins[] = {
     {"echo", "Print arguments"},
     {"printf", "Print formatted output"},
     {"true", "Return success"},
+    {"emit", "Press keys for the app in front: emit UP, emit SELECT"},
     {"false", "Return failure"},
     {"cd", "Change the working directory"},
     {"set", "List shell variables"},
@@ -1264,7 +1266,35 @@ static int shell_builtins__echo(int argc, char **argv) {
     return 0;
 }
 
+/* `emit KEY...`: presses each key for the app in front, as its button
+ * would (input__press()); names as hotkeys have them, see input__code_by_name(). */
+static int shell_builtins__emit(int argc, char **argv) {
+    if (argc < 2) {
+        stdio__printf("Usage: emit KEY...\n"
+                      "Keys: UP DOWN LEFT RIGHT SELECT (OK, ENTER) BACK (EXIT, ESC) MENU HOME DELETE\n"
+                      "      PREV NEXT BTN_A BTN_B BTN_C BTN_X BTN_Y BTN_START BTN_SELECT ...\n");
+        return 2;
+    }
+    int32_t codes[16];
+    int count = argc - 1 > 16 ? 16 : argc - 1;
+    for (int i = 0; i < count; ++i) {
+        if (!input__code_by_name(argv[i + 1], &codes[i])) {
+            stdio__printf("emit: unknown key '%s'\n", argv[i + 1]);
+            return 2;
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        bruce_result_t result = input__press(codes[i]);
+        if (result != BRUCE_OK) {
+            stdio__printf("emit: %s\n", result__to_string(result));
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int shell_builtins__run(shell_state_t *state, int argc, char **argv) {
+    if (strcmp(argv[0], "emit") == 0) return shell_builtins__emit(argc, argv);
     if (strcmp(argv[0], "echo") == 0) return shell_builtins__echo(argc, argv);
     if (strcmp(argv[0], "printf") == 0) return shell_builtins__printf(argc, argv);
     if (strcmp(argv[0], "tput") == 0) return shell_builtins__tput(state, argc, argv);

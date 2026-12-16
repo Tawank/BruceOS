@@ -205,6 +205,10 @@ stdout), any floating-point conversion (`%e %f %g` etc.), and the
 **Builtins** (`shell_builtins.c`)
 - `echo`, `printf`, `true`, `false`, `cd`, `set`, `unset`, `export`, `local`,
   `clear`, `reset`, `help`, `exit [N]`.
+- `emit KEY...`: presses each key for the app in front, in the shell's own
+  process (`input__press()`); keys are named as hotkeys name them
+  (`input__code_by_name()`: UP, DOWN, LEFT, RIGHT, SELECT/OK/ENTER,
+  BACK/EXIT/ESC, MENU, HOME, PREV, NEXT, BTN_A, ...).
 - `test` / `[` / `[[`: `-eq -ne -lt -le -gt -ge` (integer comparison),
   `=` / `!=` (string comparison), `-z` / `-n` (empty/non-empty), `-e -f -d
   -r -w -x` (file tests, resolved against `$PWD` like any other path

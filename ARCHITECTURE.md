@@ -1894,8 +1894,8 @@ A remote holds one kind only: "Add from file" offers files of its own kind.
 Infrared and RF menus' Remotes.
 `remote listen <file>` has no screen and is meant for the background
 (`BG=1`): `remote_listen.c` listens for the remote's own signals and, for its
-buttons named UP, DOWN, LEFT, RIGHT, OK, BACK or EXIT (also SELECT, MENU,
-HOME, PREV, NEXT), presses those keys with `input__inject()`. Infrared uses
+buttons named as keys (`input__code_by_name()`: UP, DOWN, LEFT, RIGHT, OK,
+BACK, EXIT, MENU, ...), presses those keys with `input__press()`. Infrared uses
 `ir__listen_start()` and `ir__record_matches()`, which compares a capture
 with a button: the same frame for a value or a Flipper address/command, or
 raw timings within a quarter. Sub-GHz listens with `rf__listen()` on the
@@ -1905,7 +1905,20 @@ skipped. A press heard again within 250 ms is the same press. It stops on
 BruceOS remote", which saves the remote and adds
 `BG=1 remote listen <path>` to the startup apps unless one already listens
 to that file; startup commands may be up to
-`BRUCE_CONFIG_STARTUP_APP_MAX_LEN` (96) characters.
+`BRUCE_CONFIG_STARTUP_APP_MAX_LEN` (96) characters. A button's menu (long press, or
+unlocked) has "Terminal commands": copies, to the clipboard, the command that
+hears its signal or sends it. "Copy listen loop", "Copy listen if (echo)"
+and "Copy listen if (emit)" put the line naming the signal into `$sig`
+(`sig=$(ir rx | grep "value:")` for NEC and NECext, an address and command
+turned into the value `ir rx` prints; `sig=$(rf raw 433.92 | grep " 24 bit
+4455CC TE")` for a decoded Sub-GHz key, its TE varying) and test it in an
+`if`: in a `while true` loop that echoes the button's name, once with an
+else that says "No match", or once running the shell's `emit <KEY>` for a
+key picked from the usual ones. Raw buttons, which the receiver can't tell
+apart, get only "Copy listen command" (`ir rx raw`, `rf raw <MHz>`). The send line is, for an infrared
+button as `ir tx <protocol> <value> <bits>`, `ir tx <protocol> <address>
+<command>` or `ir tx_raw <Hz> <timings>` when `ir tx` sends its protocol and
+the line fits the shell's 512 characters, else `remote <file> send <button>`.
 The scanner's Save opens it to add the signal to a remote.
 
 ## Public SDK and migration rules

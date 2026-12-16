@@ -2426,6 +2426,9 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(input__wait_long_press),
     ESP_ELFSYM_EXPORT(input__check),
     ESP_ELFSYM_EXPORT(input__inject),
+    ESP_ELFSYM_EXPORT(input__press),
+    ESP_ELFSYM_EXPORT(input__code_by_name),
+    ESP_ELFSYM_EXPORT(input__name_of_code),
 
     /* Bluetooth advertisement scan and Classic HID host */
     ESP_ELFSYM_EXPORT(bluetooth__scan_ble),

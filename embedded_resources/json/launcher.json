@@ -17,11 +17,11 @@
     "BLE scan": "bluetooth scan"
   },
   "Infrared@infrared": {
-    "Remotes@remote-tv": "remote ir",
     "Learn remote": "ir learn_remote",
+    "Remotes@remote-tv": "remote ir",
     "TV-B-Gone": "ir tvbgone",
-    "Custom IR": "ir tx_pick_file",
-    "IR jammer": "ir jam"
+    "IR jammer": "ir jam",
+    "Transmit file": "ir tx_pick_file"
   },
   "NRF24@radio-handheld": {
     "Spectrum scan": "nrf24 scan",

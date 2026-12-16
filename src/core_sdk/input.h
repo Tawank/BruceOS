@@ -295,6 +295,27 @@ bruce_input_gesture_t input__touch_gesture(bruce_input_touch_t *touch, const bru
 bruce_result_t input__inject(const bruce_input_event_t *event);
 
 /**
+ * @brief Presses and releases a button for the app in front, as the
+ * device's own would: a BRUCE_INPUT_BUTTON press, then its release.
+ *
+ * @param code A BRUCE_INPUT_CODE_* value, e.g. from input__code_by_name().
+ * @permission input
+ */
+bruce_result_t input__press(int32_t code);
+
+/**
+ * @brief A key's code by its name: UP, DOWN, LEFT, RIGHT, SELECT, BACK,
+ * MENU, HOME, DELETE, PREV, NEXT, BTN_A ... BTN_THUMB_R, as hotkeys name
+ * them; also OK and ENTER for SELECT, EXIT and ESC for BACK. Case is ignored.
+ *
+ * @return false when it names no key.
+ */
+bool input__code_by_name(const char *name, int32_t *out_code);
+
+/** @brief A key's name, as input__code_by_name() takes it; NULL for none. */
+const char *input__name_of_code(int32_t code);
+
+/**
  * @brief Sends an input event to an app the caller shows with display__set_tiles().
  *
  * The app reads it as if it were in front, without coming there. Its input

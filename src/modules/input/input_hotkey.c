@@ -1,5 +1,7 @@
 #include "input_hotkey.h"
 
+#include "core_sdk/input.h"
+
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,40 +21,6 @@
 #include "esp_log.h"
 
 #define TAG "bruce_input_hotkey"
-
-typedef struct {
-    const char *name;
-    int32_t code;
-} input_hotkey__code_entry_t;
-
-/* Canonical token -> code. Order matters only for input_hotkey__name_for_code(),
- * which returns the first match. */
-static const input_hotkey__code_entry_t s_canonical_codes[] = {
-    {"UP",           BRUCE_INPUT_CODE_UP          },
-    {"DOWN",         BRUCE_INPUT_CODE_DOWN        },
-    {"LEFT",         BRUCE_INPUT_CODE_LEFT        },
-    {"RIGHT",        BRUCE_INPUT_CODE_RIGHT       },
-    {"SELECT",       BRUCE_INPUT_CODE_SELECT      },
-    {"BACK",         BRUCE_INPUT_CODE_BACK        },
-    {"MENU",         BRUCE_INPUT_CODE_MENU        },
-    {"HOME",         BRUCE_INPUT_CODE_HOME        },
-    {"DELETE",       BRUCE_INPUT_CODE_DELETE      },
-    {"PREV",         BRUCE_INPUT_CODE_PREV        },
-    {"NEXT",         BRUCE_INPUT_CODE_NEXT        },
-    {"BTN_A",        BRUCE_INPUT_CODE_BUTTON_A    },
-    {"BTN_B",        BRUCE_INPUT_CODE_BUTTON_B    },
-    {"BTN_C",        BRUCE_INPUT_CODE_BUTTON_C    },
-    {"BTN_X",        BRUCE_INPUT_CODE_BUTTON_X    },
-    {"BTN_Y",        BRUCE_INPUT_CODE_BUTTON_Y    },
-    {"BTN_L1",       BRUCE_INPUT_CODE_BUTTON_L1   },
-    {"BTN_R1",       BRUCE_INPUT_CODE_BUTTON_R1   },
-    {"BTN_L2",       BRUCE_INPUT_CODE_BUTTON_L2   },
-    {"BTN_R2",       BRUCE_INPUT_CODE_BUTTON_R2   },
-    {"BTN_START",    BRUCE_INPUT_CODE_BUTTON_START},
-    {"BTN_SELECT",   BRUCE_INPUT_CODE_BUTTON_SELECT},
-    {"BTN_THUMB_L",  BRUCE_INPUT_CODE_BUTTON_THUMB_L},
-    {"BTN_THUMB_R",  BRUCE_INPUT_CODE_BUTTON_THUMB_R},
-};
 
 void input_hotkey__split_duration(const char *key, uint32_t *out_hold_ms, const char **out_rest) {
     *out_hold_ms = 0;
@@ -85,23 +53,10 @@ void input_hotkey__split_duration(const char *key, uint32_t *out_hold_ms, const 
     *out_rest = cursor;
 }
 
-bool input_hotkey__code_for_name(const char *name, int32_t *out_code) {
-    if (name == NULL) return false;
-    for (size_t i = 0; i < sizeof(s_canonical_codes) / sizeof(s_canonical_codes[0]); ++i) {
-        if (strcmp(s_canonical_codes[i].name, name) == 0) {
-            *out_code = s_canonical_codes[i].code;
-            return true;
-        }
-    }
-    return false;
-}
+/* The names are Core's: input__code_by_name()/input__name_of_code(). */
+bool input_hotkey__code_for_name(const char *name, int32_t *out_code) { return input__code_by_name(name, out_code); }
 
-const char *input_hotkey__name_for_code(int32_t code) {
-    for (size_t i = 0; i < sizeof(s_canonical_codes) / sizeof(s_canonical_codes[0]); ++i) {
-        if (s_canonical_codes[i].code == code) return s_canonical_codes[i].name;
-    }
-    return NULL;
-}
+const char *input_hotkey__name_for_code(int32_t code) { return input__name_of_code(code); }
 
 bool input_hotkey__find(
     const char *name, uint32_t *out_hold_ms, char *out_action, size_t action_size, size_t *out_index

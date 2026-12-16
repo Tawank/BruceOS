@@ -195,6 +195,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 
 - `display__set_tiles` (display.h)
 - `input__inject` (input.h)
+- `input__press` (input.h)
 
 ### `ir`
 
@@ -15053,6 +15054,76 @@ queuing.
 #### Permissions
 
 - `input`
+
+
+---
+
+## input__press()
+
+```c
+bruce_result_t input__press(int32_t code);
+```
+
+Presses and releases a button for the app in front, as the device's own would: a BRUCE_INPUT_BUTTON press, then its release.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `code` | `int32_t` | A BRUCE_INPUT_CODE_* value, e.g. from input__code_by_name(). |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `input`
+
+
+---
+
+## input__code_by_name()
+
+```c
+bool input__code_by_name(const char *name, int32_t *out_code);
+```
+
+A key's code by its name: UP, DOWN, LEFT, RIGHT, SELECT, BACK, MENU, HOME, DELETE, PREV, NEXT, BTN_A ... BTN_THUMB_R, as hotkeys name them; also OK and ENTER for SELECT, EXIT and ESC for BACK. Case is ignored.
+
+@return false when it names no key.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `name` | `const char *` |  |
+| `out_code` | `int32_t *` |  |
+
+### Returns
+
+`bool`
+
+
+---
+
+## input__name_of_code()
+
+```c
+const char *input__name_of_code(int32_t code);
+```
+
+A key's name, as input__code_by_name() takes it; NULL for none.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `code` | `int32_t` |  |
+
+### Returns
+
+`const char *`
 
 
 ---

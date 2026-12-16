@@ -973,7 +973,7 @@ static int config_app__mobile_gui(void) {
         snprintf(apn_label, sizeof(apn_label), "APN: %s", data.apn[0] != '\0' ? data.apn : "automatic");
         snprintf(
             message, sizeof(message), "Status: %s%s%s", config_app__data_state(data.state),
-            data.ip[0] != '\0' ? "\n" : "", data.ip
+            data.ip[0] != '\0' ? ", IP " : "", data.ip
         );
         const bruce_dialog_choice_t choices[] = {
             {.label = data_label, .value = "data"},

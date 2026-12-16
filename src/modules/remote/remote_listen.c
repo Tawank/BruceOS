@@ -20,35 +20,9 @@
  * within this of the last time is still that press. */
 #define REMOTE_LISTEN__SAME_PRESS_MS 250u
 
-/* A button's name, as the key it presses. */
-static const struct {
-    const char *name;
-    int32_t code;
-} s_keys[] = {
-    {"UP", BRUCE_INPUT_CODE_UP},
-    {"DOWN", BRUCE_INPUT_CODE_DOWN},
-    {"LEFT", BRUCE_INPUT_CODE_LEFT},
-    {"RIGHT", BRUCE_INPUT_CODE_RIGHT},
-    {"OK", BRUCE_INPUT_CODE_SELECT},
-    {"SELECT", BRUCE_INPUT_CODE_SELECT},
-    {"ENTER", BRUCE_INPUT_CODE_SELECT},
-    {"BACK", BRUCE_INPUT_CODE_BACK},
-    {"EXIT", BRUCE_INPUT_CODE_BACK},
-    {"MENU", BRUCE_INPUT_CODE_MENU},
-    {"HOME", BRUCE_INPUT_CODE_HOME},
-    {"PREV", BRUCE_INPUT_CODE_PREV},
-    {"NEXT", BRUCE_INPUT_CODE_NEXT},
-};
-
-static bool remote_listen__key_of(const char *name, int32_t *out_code) {
-    for (size_t i = 0; i < sizeof(s_keys) / sizeof(s_keys[0]); ++i) {
-        if (strcasecmp(s_keys[i].name, name) == 0) {
-            *out_code = s_keys[i].code;
-            return true;
-        }
-    }
-    return false;
-}
+/* A button's name, as the key it presses: UP, DOWN, LEFT, RIGHT, OK, BACK,
+ * EXIT, ... (input__code_by_name()). */
+static bool remote_listen__key_of(const char *name, int32_t *out_code) { return input__code_by_name(name, out_code); }
 
 size_t remote_listen__key_buttons(const remote_t *remote) {
     size_t count = 0;
@@ -79,12 +53,7 @@ static void remote_listen__press(remote_listen__t *listen, size_t index) {
     listen->last = index;
     listen->last_heard = now;
     if (same) return;
-    bruce_input_event_t event = {.type = BRUCE_INPUT_BUTTON, .action = BRUCE_INPUT_PRESS,
-                                 .code = listen->keys[index].code, .value = 1};
-    (void)input__inject(&event);
-    event.action = BRUCE_INPUT_RELEASE;
-    event.value = 0;
-    (void)input__inject(&event);
+    (void)input__press(listen->keys[index].code);
 }
 
 /* The keys the remote has; Sub-GHz ones only with a decoded key, on the

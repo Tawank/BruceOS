@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define EVENT_LOOP__QUEUE_LENGTH 16
 #define EVENT_LOOP__FORWARD_LENGTH 8
@@ -583,4 +584,78 @@ bool event_loop__mouse_captured(void) {
     bool captured = s_mouse_owner != BRUCE_PROCESS_ID_INVALID && s_mouse_owner == s_foreground_process_id;
     portEXIT_CRITICAL(&s_mouse_lock);
     return captured;
+}
+
+/* ---- Keys by name: hotkeys' "bind", the shell's emit, remote listen ---- */
+
+typedef struct {
+    const char *name;
+    int32_t code;
+} event_loop__key_name_t;
+
+/* A key's name -> its code. Order matters only for input__name_of_code(),
+ * which returns the first match. */
+static const event_loop__key_name_t s_canonical_codes[] = {
+    {"UP",           BRUCE_INPUT_CODE_UP          },
+    {"DOWN",         BRUCE_INPUT_CODE_DOWN        },
+    {"LEFT",         BRUCE_INPUT_CODE_LEFT        },
+    {"RIGHT",        BRUCE_INPUT_CODE_RIGHT       },
+    {"SELECT",       BRUCE_INPUT_CODE_SELECT      },
+    {"BACK",         BRUCE_INPUT_CODE_BACK        },
+    {"MENU",         BRUCE_INPUT_CODE_MENU        },
+    {"HOME",         BRUCE_INPUT_CODE_HOME        },
+    {"DELETE",       BRUCE_INPUT_CODE_DELETE      },
+    {"PREV",         BRUCE_INPUT_CODE_PREV        },
+    {"NEXT",         BRUCE_INPUT_CODE_NEXT        },
+    {"BTN_A",        BRUCE_INPUT_CODE_BUTTON_A    },
+    {"BTN_B",        BRUCE_INPUT_CODE_BUTTON_B    },
+    {"BTN_C",        BRUCE_INPUT_CODE_BUTTON_C    },
+    {"BTN_X",        BRUCE_INPUT_CODE_BUTTON_X    },
+    {"BTN_Y",        BRUCE_INPUT_CODE_BUTTON_Y    },
+    {"BTN_L1",       BRUCE_INPUT_CODE_BUTTON_L1   },
+    {"BTN_R1",       BRUCE_INPUT_CODE_BUTTON_R1   },
+    {"BTN_L2",       BRUCE_INPUT_CODE_BUTTON_L2   },
+    {"BTN_R2",       BRUCE_INPUT_CODE_BUTTON_R2   },
+    {"BTN_START",    BRUCE_INPUT_CODE_BUTTON_START},
+    {"BTN_SELECT",   BRUCE_INPUT_CODE_BUTTON_SELECT},
+    {"BTN_THUMB_L",  BRUCE_INPUT_CODE_BUTTON_THUMB_L},
+    {"BTN_THUMB_R",  BRUCE_INPUT_CODE_BUTTON_THUMB_R},
+};
+
+/* A remote's or a keyboard's names for them. */
+static const struct {
+    const char *alias;
+    const char *name;
+} s_key_aliases[] = {
+    {"OK", "SELECT"}, {"ENTER", "SELECT"}, {"EXIT", "BACK"}, {"ESC", "BACK"},
+};
+
+bool input__code_by_name(const char *name, int32_t *out_code) {
+    if (name == NULL || out_code == NULL) return false;
+    for (size_t i = 0; i < sizeof(s_key_aliases) / sizeof(s_key_aliases[0]); ++i) {
+        if (strcasecmp(s_key_aliases[i].alias, name) == 0) name = s_key_aliases[i].name;
+    }
+    for (size_t i = 0; i < sizeof(s_canonical_codes) / sizeof(s_canonical_codes[0]); ++i) {
+        if (strcasecmp(s_canonical_codes[i].name, name) == 0) {
+            *out_code = s_canonical_codes[i].code;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char *input__name_of_code(int32_t code) {
+    for (size_t i = 0; i < sizeof(s_canonical_codes) / sizeof(s_canonical_codes[0]); ++i) {
+        if (s_canonical_codes[i].code == code) return s_canonical_codes[i].name;
+    }
+    return NULL;
+}
+
+bruce_result_t input__press(int32_t code) {
+    bruce_input_event_t event = {.type = BRUCE_INPUT_BUTTON, .action = BRUCE_INPUT_PRESS, .code = code, .value = 1};
+    bruce_result_t result = input__inject(&event);
+    if (result != BRUCE_OK) return result;
+    event.action = BRUCE_INPUT_RELEASE;
+    event.value = 0;
+    return input__inject(&event);
 }

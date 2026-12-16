@@ -1,11 +1,15 @@
 #include "remote_app.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
+#include "core_sdk/clipboard.h"
 #include "core_sdk/config.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/icon.h"
+#include "core_sdk/input.h"
 #include "core_sdk/ir.h"
 #include "core_sdk/memory.h"
 #include "core_sdk/notification.h"
@@ -231,8 +235,332 @@ static void remote_app__reorder(remote_app__gui_t *gui, size_t index) {
 }
 
 /* A button's menu: unlocked, or a long press. */
+/* `text`, in double quotes when it has a space. */
+static const char *remote_app__quoted(const char *text, char *out, size_t size) {
+    if (strchr(text, ' ') == NULL) return text;
+    snprintf(out, size, "\"%s\"", text);
+    return out;
+}
+
+static void remote_app__copy(const char *command, const char *what) {
+    if (clipboard__set_text(command) != BRUCE_OK) {
+        remote_app__error("Copying failed");
+        return;
+    }
+    (void)notification__post(&(bruce_notification_t){
+        .icon = "content-copy", .title = "Copied", .text = what, .duration_ms = 2000
+    });
+}
+
+#define REMOTE_APP__SHELL_LINE_MAX 512 /* The shell's longest line. */
+
+/* An IR record's `key:` field, trimmed, into `out`; false when absent. */
+static bool remote_app__ir_field(const char *record, const char *key, char *out, size_t size) {
+    size_t key_length = strlen(key);
+    for (const char *line = record; line != NULL && *line != '\0';) {
+        const char *end = strchr(line, '\n');
+        size_t length = end != NULL ? (size_t)(end - line) : strlen(line);
+        if (length > key_length && strncasecmp(line, key, key_length) == 0 && line[key_length] == ':') {
+            const char *value = line + key_length + 1;
+            while (*value == ' ' || *value == '\t') value++;
+            size_t value_length = (size_t)(line + length - value);
+            while (value_length > 0 && (value[value_length - 1] == ' ' || value[value_length - 1] == '\r')) value_length--;
+            if (value_length == 0 || value_length >= size) return false;
+            memcpy(out, value, value_length);
+            out[value_length] = '\0';
+            return true;
+        }
+        line = end != NULL ? end + 1 : NULL;
+    }
+    return false;
+}
+
+/* Hex without its spaces, e.g. "07 00 00 00" as "07000000". */
+static void remote_app__squeeze(char *text) {
+    char *to = text;
+    for (const char *from = text; *from != '\0'; ++from) {
+        if (*from != ' ') *to++ = *from;
+    }
+    *to = '\0';
+}
+
+/* The `ir tx` / `ir tx_raw` that sends an IR button; false when it can't
+ * be one, for a protocol `ir tx` doesn't send or a raw one too long. */
+static bool remote_app__ir_tx_command(const char *record, char *out, size_t size) {
+    static const char *const tx_protocols[] = {"NEC", "NECext", "Samsung32", "SIRC", "SIRC15", "SIRC20", "SONY"};
+    char type[16], protocol[24], value[40], bits[8], address[24], command[24];
+    if (record == NULL || !remote_app__ir_field(record, "type", type, sizeof(type))) return false;
+    if (strcasecmp(type, "raw") == 0) {
+        char frequency[12];
+        const char *data = strstr(record, "data:");
+        if (data == NULL) return false;
+        data += 5;
+        while (*data == ' ') data++;
+        size_t data_length = strcspn(data, "\r\n");
+        if (!remote_app__ir_field(record, "frequency", frequency, sizeof(frequency))) snprintf(frequency, sizeof(frequency), "38000");
+        int length = snprintf(out, size, "ir tx_raw %s %.*s", frequency, (int)data_length, data);
+        return length > 0 && (size_t)length < size && (size_t)length <= REMOTE_APP__SHELL_LINE_MAX;
+    }
+    if (strcasecmp(type, "parsed") != 0 || !remote_app__ir_field(record, "protocol", protocol, sizeof(protocol))) {
+        return false;
+    }
+    bool known = false;
+    for (size_t i = 0; i < sizeof(tx_protocols) / sizeof(tx_protocols[0]); ++i) known |= strcasecmp(protocol, tx_protocols[i]) == 0;
+    if (!known) return false;
+    int length = -1;
+    if (remote_app__ir_field(record, "value", value, sizeof(value))) {
+        remote_app__squeeze(value);
+        if (!remote_app__ir_field(record, "bits", bits, sizeof(bits))) snprintf(bits, sizeof(bits), "32");
+        length = snprintf(out, size, "ir tx %s %s %s", protocol, value, bits);
+    } else if (remote_app__ir_field(record, "address", address, sizeof(address)) &&
+               remote_app__ir_field(record, "command", command, sizeof(command))) {
+        remote_app__squeeze(address);
+        remote_app__squeeze(command);
+        /* `ir tx` reads two 8-digit hex arguments as address and command. */
+        if (strlen(address) != 8 || strlen(command) != 8) return false;
+        length = snprintf(out, size, "ir tx %s %s %s", protocol, address, command);
+    }
+    return length > 0 && (size_t)length < size;
+}
+
+/* The first byte pairs of hex like "07000000", least significant first. */
+static uint32_t remote_app__hex_le(const char *hex) {
+    uint32_t value = 0;
+    unsigned int byte = 0;
+    for (unsigned int i = 0; i < 4 && sscanf(hex + i * 2u, "%2x", &byte) == 1; ++i) value |= (uint32_t)byte << (i * 8u);
+    return value;
+}
+
+/* The value `ir rx` prints for an IR button, when the receiver decodes it:
+ * NEC and NECext, as a value or as an address and command. */
+static bool remote_app__ir_heard_value(const char *record, char *out, size_t size) {
+    char type[16], protocol[24], value[40], address[24], command[24];
+    if (record == NULL || !remote_app__ir_field(record, "type", type, sizeof(type)) || strcasecmp(type, "parsed") != 0 ||
+        !remote_app__ir_field(record, "protocol", protocol, sizeof(protocol))) {
+        return false;
+    }
+    bool nec = strcasecmp(protocol, "NEC") == 0, necext = strcasecmp(protocol, "NECext") == 0;
+    if (!nec && !necext) return false;
+    uint32_t frame = 0;
+    if (remote_app__ir_field(record, "value", value, sizeof(value))) {
+        remote_app__squeeze(value);
+        char *end = NULL;
+        unsigned long parsed = strtoul(value, &end, 16);
+        if (end == value || *end != '\0') return false;
+        frame = (uint32_t)parsed;
+    } else if (remote_app__ir_field(record, "address", address, sizeof(address)) &&
+               remote_app__ir_field(record, "command", command, sizeof(command))) {
+        /* As ir__transmit_parsed() builds the frame. */
+        remote_app__squeeze(address);
+        remote_app__squeeze(command);
+        uint32_t a = remote_app__hex_le(address);
+        uint8_t c = (uint8_t)remote_app__hex_le(command);
+        uint32_t high = nec ? ((a & 0xffu) << 8) | (uint8_t)~(uint8_t)a : a & 0xffffu;
+        frame = (high << 16) | ((uint32_t)c << 8) | (uint8_t)~c;
+    } else {
+        return false;
+    }
+    snprintf(out, size, "%08lX", (unsigned long)frame);
+    return true;
+}
+
+#define REMOTE_APP__LISTEN_MAX 320
+
+/* How the terminal tells this button's signal: `receive` puts the line
+ * naming it into $sig, and `test` is the `if` condition. False where the
+ * receiver can't tell (raw, or IR it doesn't decode): `receive` is then the
+ * plain command that listens. */
+static bool remote_app__match(const remote_app__gui_t *gui, const remote_button_t *signal, char *receive,
+                              size_t receive_size, char *test, size_t test_size) {
+    if (gui->remote.kind == REMOTE_KIND_IR) {
+        char value[12];
+        if (!remote_app__ir_heard_value(signal->extra, value, sizeof(value))) {
+            snprintf(receive, receive_size, "ir rx%s",
+                     signal->extra != NULL && strstr(signal->extra, "type: raw") ? " raw" : "");
+            return false;
+        }
+        snprintf(receive, receive_size, "sig=$(ir rx | grep \"value:\")");
+        snprintf(test, test_size, "[ \"$sig\" = \"value: %s\" ]", value);
+        return true;
+    }
+    char mhz[16];
+    snprintf(mhz, sizeof(mhz), "%lu.%02lu", (unsigned long)(signal->frequency_khz / 1000u),
+             (unsigned long)(signal->frequency_khz % 1000u / 10u));
+    if (!signal->has_key) {
+        snprintf(receive, receive_size, "rf raw %s", mhz);
+        return false;
+    }
+    /* As the decoder prints it: "24 bit 4455CC TE 330"; the TE varies. */
+    char hex[20];
+    uint32_t high = (uint32_t)(signal->key >> 32), low = (uint32_t)signal->key;
+    if (high != 0) snprintf(hex, sizeof(hex), "%lX%08lX", (unsigned long)high, (unsigned long)low);
+    else snprintf(hex, sizeof(hex), "%lX", (unsigned long)low);
+    snprintf(receive, receive_size, "sig=$(rf raw %s | grep \" %u bit %s TE\")", mhz, (unsigned)signal->bits, hex);
+    snprintf(test, test_size, "[ -n \"$sig\" ]");
+    return true;
+}
+
+typedef enum {
+    REMOTE_APP__LISTEN_LOOP, /* Says the button's name each time it's heard. */
+    REMOTE_APP__LISTEN_ECHO, /* Once: its name, else "No match". */
+    REMOTE_APP__LISTEN_EMIT, /* Once: presses `key` (shell's emit) when it's this button. */
+} remote_app__listen_t;
+
+/* The lines for the terminal; false when it can't tell this button (then
+ * `out` is the plain listen command). */
+static bool remote_app__listen_command(const remote_app__gui_t *gui, const remote_button_t *signal,
+                                       remote_app__listen_t kind, const char *key, char *out, size_t size) {
+    char receive[96], test[64];
+    if (!remote_app__match(gui, signal, receive, sizeof(receive), test, sizeof(test))) {
+        snprintf(out, size, "%s", receive);
+        return false;
+    }
+    if (kind == REMOTE_APP__LISTEN_LOOP) {
+        snprintf(out, size,
+                 "while true; do\n"
+                 "  %s\n"
+                 "  if %s; then\n"
+                 "    echo \"%s\"\n"
+                 "  fi\n"
+                 "done",
+                 receive, test, signal->name);
+    } else if (kind == REMOTE_APP__LISTEN_ECHO) {
+        snprintf(out, size,
+                 "%s\n"
+                 "if %s; then\n"
+                 "  echo \"%s\"\n"
+                 "else\n"
+                 "  echo \"No match\"\n"
+                 "fi",
+                 receive, test, signal->name);
+    } else {
+        snprintf(out, size,
+                 "%s\n"
+                 "if %s; then\n"
+                 "  emit %s\n"
+                 "fi",
+                 receive, test, key);
+    }
+    return true;
+}
+
+/* A key for `emit`, picked from the usual ones; the button's own name's
+ * key first when it's one. NULL when cancelled. */
+static const char *remote_app__pick_key(const remote_button_t *signal) {
+    static const char *const keys[] = {"UP", "DOWN", "LEFT", "RIGHT", "SELECT", "BACK", "MENU", "HOME", "PREV", "NEXT"};
+    enum { COUNT = sizeof(keys) / sizeof(keys[0]) };
+    bruce_dialog_choice_t choices[COUNT];
+    size_t selected = 0;
+    int32_t code = 0;
+    const char *own = input__code_by_name(signal->name, &code) ? input__name_of_code(code) : NULL;
+    for (size_t i = 0; i < COUNT; ++i) {
+        choices[i] = (bruce_dialog_choice_t){.label = keys[i]};
+        if (own != NULL && strcmp(own, keys[i]) == 0) selected = i;
+    }
+    if (dialog__choice_ex("Key to press", "When the signal is this button", choices, COUNT, &selected,
+                          BRUCE_DIALOG_WINDOW) != BRUCE_OK) {
+        return NULL;
+    }
+    return keys[selected];
+}
+
+/* The button's signal on one line, e.g. "NEC 07F802FD" or
+ * "433.92 MHz Princeton 24 bit 4455CC". */
+static void remote_app__describe(const remote_app__gui_t *gui, const remote_button_t *signal, char *out, size_t size) {
+    if (gui->remote.kind == REMOTE_KIND_IR) {
+        char protocol[24], value[12], address[24], command[24], raw[16];
+        const char *record = signal->extra;
+        if (record != NULL && remote_app__ir_field(record, "type", raw, sizeof(raw)) && strcasecmp(raw, "raw") == 0) {
+            snprintf(out, size, "Raw IR signal");
+        } else if (record == NULL || !remote_app__ir_field(record, "protocol", protocol, sizeof(protocol))) {
+            snprintf(out, size, "IR signal");
+        } else if (remote_app__ir_heard_value(record, value, sizeof(value))) {
+            snprintf(out, size, "%s %s", protocol, value);
+        } else if (remote_app__ir_field(record, "address", address, sizeof(address)) &&
+                   remote_app__ir_field(record, "command", command, sizeof(command))) {
+            remote_app__squeeze(address);
+            remote_app__squeeze(command);
+            snprintf(out, size, "%s %s %s", protocol, address, command);
+        } else {
+            snprintf(out, size, "%s", protocol);
+        }
+        return;
+    }
+    char mhz[16];
+    snprintf(mhz, sizeof(mhz), "%lu.%02lu MHz", (unsigned long)(signal->frequency_khz / 1000u),
+             (unsigned long)(signal->frequency_khz % 1000u / 10u));
+    if (!signal->has_key) {
+        snprintf(out, size, "%s %s", mhz, signal->protocol[0] != '\0' ? signal->protocol : "RAW");
+        return;
+    }
+    char hex[20];
+    uint32_t high = (uint32_t)(signal->key >> 32), low = (uint32_t)signal->key;
+    if (high != 0) snprintf(hex, sizeof(hex), "%lX%08lX", (unsigned long)high, (unsigned long)low);
+    else snprintf(hex, sizeof(hex), "%lX", (unsigned long)low);
+    snprintf(out, size, "%s %s %u bit %s", mhz, signal->protocol, (unsigned)signal->bits, hex);
+}
+
+/* Commands for the terminal: one to hear this button's signal, as it was
+ * captured, and one to send it. */
+static void remote_app__terminal_commands(const remote_app__gui_t *gui, const remote_button_t *signal) {
+    enum { SEND, LOOP, ECHO, EMIT, BACK };
+    /* On the heap: the app's stack is small, and the dialog runs deep. */
+    char *listen = memory__malloc(REMOTE_APP__LISTEN_MAX + REMOTE_APP__SHELL_LINE_MAX + 1);
+    if (listen == NULL) return;
+    char *send = listen + REMOTE_APP__LISTEN_MAX;
+    /* `ir tx` when it can be, else the remote's own. */
+    if (gui->remote.kind != REMOTE_KIND_IR ||
+        !remote_app__ir_tx_command(signal->extra, send, REMOTE_APP__SHELL_LINE_MAX + 1)) {
+        char path[BRUCE_STORAGE_PATH_MAX + 2], name[REMOTE_NAME_MAX + 2];
+        snprintf(send, REMOTE_APP__SHELL_LINE_MAX + 1, "remote %s send %s",
+                 remote_app__quoted(gui->path, path, sizeof(path)), remote_app__quoted(signal->name, name, sizeof(name)));
+    }
+    /* Without a way to tell it, only the plain listen. */
+    bool matches = remote_app__listen_command(gui, signal, REMOTE_APP__LISTEN_ECHO, NULL, listen, REMOTE_APP__LISTEN_MAX);
+    char message[96]; /* One line: a choice's message doesn't take more. */
+    remote_app__describe(gui, signal, message, sizeof(message));
+    bruce_dialog_choice_t choices[BACK + 1];
+    int ids[BACK + 1];
+    size_t count = 0;
+    choices[count] = (bruce_dialog_choice_t){.label = "Copy send command", .icon_name = "content-copy"};
+    ids[count++] = SEND;
+    if (matches) {
+        choices[count] = (bruce_dialog_choice_t){.label = "Copy listen loop", .icon_name = "replay"};
+        ids[count++] = LOOP;
+        choices[count] = (bruce_dialog_choice_t){.label = "Copy listen if (echo)", .icon_name = "console"};
+        ids[count++] = ECHO;
+        choices[count] = (bruce_dialog_choice_t){.label = "Copy listen if (emit)", .icon_name = "keyboard"};
+        ids[count++] = EMIT;
+    } else {
+        choices[count] = (bruce_dialog_choice_t){.label = "Copy listen command", .icon_name = "console"};
+        ids[count++] = ECHO;
+    }
+    choices[count] = (bruce_dialog_choice_t){.label = "Back"};
+    ids[count++] = BACK;
+    size_t selected = 0;
+    if (dialog__choice_ex("Terminal commands", message, choices, count, &selected, BRUCE_DIALOG_WINDOW) == BRUCE_OK) {
+        switch (ids[selected]) {
+        case SEND: remote_app__copy(send, "Send command"); break;
+        case LOOP:
+            (void)remote_app__listen_command(gui, signal, REMOTE_APP__LISTEN_LOOP, NULL, listen, REMOTE_APP__LISTEN_MAX);
+            remote_app__copy(listen, "Listen loop");
+            break;
+        case ECHO: remote_app__copy(listen, matches ? "Listen if (echo)" : "Listen command"); break;
+        case EMIT: {
+            const char *key = remote_app__pick_key(signal);
+            if (key == NULL) break;
+            (void)remote_app__listen_command(gui, signal, REMOTE_APP__LISTEN_EMIT, key, listen, REMOTE_APP__LISTEN_MAX);
+            remote_app__copy(listen, "Listen if (emit)");
+            break;
+        }
+        default: break;
+        }
+    }
+    memory__free(listen);
+}
+
 static void remote_app__edit(remote_app__gui_t *gui, size_t index) {
-    enum { SEND, RENAME, ICON, REORDER, DELETE, BACK, ENTRIES };
+    enum { SEND, RENAME, ICON, REORDER, DELETE, TERMINAL, BACK, ENTRIES };
     remote_button_t *signal = &gui->remote.signals[index];
     const bruce_dialog_choice_t all[ENTRIES] = {
         [SEND] = {.label = "Send", .icon_name = "send"},
@@ -240,11 +568,12 @@ static void remote_app__edit(remote_app__gui_t *gui, size_t index) {
         [ICON] = {.label = "Change icon", .icon_name = remote_app__icon(gui->remote.kind, signal)},
         [REORDER] = {.label = "Reorder", .icon_name = "arrow-up-down"},
         [DELETE] = {.label = "Delete", .icon_name = "delete"},
+        [TERMINAL] = {.label = "Terminal commands", .icon_name = "console"},
         [BACK] = {.label = "Back"},
     };
     const bool shown[ENTRIES] = {
         [SEND] = true, [RENAME] = true, [ICON] = true, [REORDER] = gui->remote.count > 1,
-        [DELETE] = true, [BACK] = true,
+        [DELETE] = true, [TERMINAL] = true, [BACK] = true,
     };
     bruce_dialog_choice_t choices[ENTRIES];
     int ids[ENTRIES];
@@ -271,6 +600,7 @@ static void remote_app__edit(remote_app__gui_t *gui, size_t index) {
     }
     case REORDER: remote_app__reorder(gui, index); break;
     case DELETE: remote_app__delete(gui, index); break;
+    case TERMINAL: remote_app__terminal_commands(gui, signal); break;
     default: break;
     }
 }
