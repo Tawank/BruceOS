@@ -75,6 +75,10 @@ typedef struct {
 /* False if the descriptor has no gamepad or joystick. */
 bool hid_gamepad__parse(hid_gamepad_layout_t *layout, const uint8_t *descriptor, size_t length);
 
+/* Number of payload bytes needed for this report, excluding its ID.
+ * Zero if it does not carry both stick axes. */
+size_t hid_gamepad__report_size(const hid_gamepad_layout_t *layout, uint8_t report_id);
+
 /* Reads one report into `state`; false if it is another one. */
 bool hid_gamepad__read(
     const hid_gamepad_layout_t *layout, const uint8_t *data, size_t length, hid_gamepad_state_t *state

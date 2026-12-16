@@ -11,7 +11,7 @@
 | [`args.h`](#argsh) | Command-line argument parser (argparse-style). |
 | [`audio.h`](#audioh) | Tone and PCM audio playback, and recording. |
 | [`base64.h`](#base64h) | Base64 encoding (RFC 4648). |
-| [`bluetooth.h`](#bluetoothh) | BLE advertisement scanning. |
+| [`bluetooth.h`](#bluetoothh) | BLE advertisement scanning and central connections. |
 | [`bluetooth_hid_device.h`](#bluetooth_hid_deviceh) | Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet. |
 | [`bluetooth_hid_host.h`](#bluetooth_hid_hosth) | Bruce uses a Bluetooth keyboard or gamepad (Classic Bluetooth: the original ESP32). |
 | [`cellular.h`](#cellularh) | Built-in cellular modem: voice calls, text messages and USSD. |
@@ -80,6 +80,9 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 
 ### `bt`
 
+- `bluetooth__connect` (bluetooth.h)
+- `bluetooth__forget` (bluetooth.h)
+- `bluetooth__bonded_devices` (bluetooth.h)
 - `bluetooth_hid_device__start` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__keyboard` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__mouse` (bluetooth_hid_device.h)
@@ -3650,7 +3653,7 @@ be NULL when `text_length`/`out_capacity` (respectively) is 0.
 
 # `bluetooth.h`
 
-**BLE advertisement scanning.**
+**BLE advertisement scanning and central connections.**
 
 **Constants**
 
@@ -3786,11 +3789,198 @@ Best-effort and safe to call with no scan in flight.
 
 ---
 
+## bluetooth__link_mode_t()
+
+```c
+typedef enum {
+    BLUETOOTH_LINK_CONNECT,  /**< Discover HID and enable compatible keyboard and gamepad input when permitted. */
+    BLUETOOTH_LINK_PAIR,     /**< Request encryption and bonding. */
+    BLUETOOTH_LINK_KEYBOARD, /**< Pair and accept Bruce Keyboard input. Requires input permission. */
+} bluetooth__link_mode_t;
+```
+
+
+---
+
+## bluetooth__link_state_t()
+
+```c
+typedef enum {
+    BLUETOOTH_LINK_IDLE,
+    BLUETOOTH_LINK_CONNECTING,
+    BLUETOOTH_LINK_PAIRING,
+    BLUETOOTH_LINK_DISCOVERING,
+    BLUETOOTH_LINK_READY,
+    BLUETOOTH_LINK_CLOSING,
+} bluetooth__link_state_t;
+```
+
+
+---
+
+## bluetooth__link_t()
+
+```c
+typedef struct {
+    bluetooth__device_t device;
+    bluetooth__link_mode_t mode; /**< Updated to KEYBOARD after automatic subscription. */
+    bluetooth__link_state_t state;
+    bruce_result_t result; /**< Last setup error when idle. */
+    bool gamepad; /**< A gamepad input report is subscribed, possibly alongside a keyboard. */
+    bool bonded; /**< True for a ready peer with saved pairing keys. */
+} bluetooth__link_t;
+```
+
+
+---
+
+## bluetooth__connect()
+
+```c
+bruce_result_t bluetooth__connect(const bluetooth__device_t *device, bluetooth__link_mode_t mode);
+```
+
+Start the single system BLE link using a scan result, including address type.
+Requires bt. Returns BUSY if occupied or UNSUPPORTED without NimBLE central.
+Poll bluetooth__link_status() for completion. Leaving the app keeps the link.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `device` | `const bluetooth__device_t *` | Selected BLE scan result or saved identity. |
+| `mode` | `bluetooth__link_mode_t` | Use BLUETOOTH_LINK_CONNECT for automatic keyboard and gamepad setup with input permission. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth__link_status()
+
+```c
+bruce_result_t bluetooth__link_status(bluetooth__link_t *out);
+```
+
+Copy current link state without starting the Bluetooth stack. Requires bt.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `out` | `bluetooth__link_t *` |  |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## bluetooth__disconnect()
+
+```c
+bruce_result_t bluetooth__disconnect(void);
+```
+
+Cancel setup or close the system link asynchronously. Retains bonds. Requires bt.
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## bluetooth__parse_address()
+
+```c
+bruce_result_t bluetooth__parse_address(const char *text, uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN]);
+```
+
+Parse six colon-separated hexadecimal address bytes in display order.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `text` | `const char *` |  |
+| `address` | `uint8_t [BRUCE_BLUETOOTH_ADDRESS_LEN]` |  |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## bluetooth__forget()
+
+```c
+bruce_result_t bluetooth__forget(const bluetooth__device_t *device);
+```
+
+Remove one BLE bond and disconnect that peer if connected.
+
+param device Selected device, including address type.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `device` | `const bluetooth__device_t *` |  |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth__bonded_devices()
+
+```c
+int bluetooth__bonded_devices(bluetooth__device_t *devices, size_t capacity);
+```
+
+List saved BLE peer identities, including offline peers.
+
+param devices Buffer for addresses and address types. Names and RSSI are unavailable.
+@return Number copied or a negative Core error.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `devices` | `bluetooth__device_t *` |  |
+| `capacity` | `size_t` | Maximum entries to copy. |
+
+### Returns
+
+`int`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
 # `bluetooth_hid_device.h`
 
 **Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet.**
 
-The other way around, Bruce using one: bluetooth_hid_host.h.
+For keyboard input see bluetooth.h (BLE) and bluetooth_hid_host.h (Classic).
 
 **Constants**
 
@@ -8823,7 +9013,7 @@ to keep the same row highlighted instead of resetting to the top.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `title` | `const char *` | Optional short title shown at the top of the dialog. |
-| `message` | `const char *` | Optional body text shown above the choice list. |
+| `message` | `const char *` | Optional single line above the choice list. Avoid embedded line breaks. |
 | `choices` | `const bruce_dialog_choice_t *` | Choices to list. |
 | `choice_count` | `size_t` | Number of entries in choices. |
 | `out_selected` | `size_t *` | Receives the index of the selected (or last highlighted) choice. |
@@ -8853,7 +9043,7 @@ See bruce_dialog_options_t. NULL options is dialog__choice().
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `title` | `const char *` | Optional short title shown at the top of the dialog. |
-| `message` | `const char *` | Optional body text shown above the choices. |
+| `message` | `const char *` | Optional single line above the choices. Avoid embedded line breaks. |
 | `choices` | `const bruce_dialog_choice_t *` | Choices to show. |
 | `choice_count` | `size_t` | Number of entries in choices. |
 | `out_selected` | `size_t *` | Receives the index of the selected (or last highlighted) choice. |
@@ -15338,6 +15528,9 @@ bruce_result_t ir__receive(bool raw, uint32_t timeout_ms, char *out, size_t out_
 
 Receives one signal and writes a complete NUL-terminated version-1 IR file record.
 
+Concurrent calls and persistent listeners share the RMT receiver. Each
+receives captures completed after it joins, in its own requested format.
+Local transmissions pause reception without clearing pending captures.
 Decoded mode recognizes NEC; unrecognized signals return
 BRUCE_ERR_UNSUPPORTED so callers can retry with raw=true.
 
@@ -15369,10 +15562,10 @@ bruce_result_t ir__listen_start(void);
 
 Keeps the receiver listening for this process, until ir__listen_stop() or it exits.
 
-For a screen that shows signals as they come: ir__listen_take() then
-gets them without waiting. Meanwhile ir__receive() returns BRUCE_ERR_BUSY,
-and so does this for another process. Sending isn't affected, but the
-receiver hears it: stop listening first to send.
+Repeated starts by this process are idempotent. Up to six subscriptions
+(including pending ir__receive calls) share one channel. Each has an
+independent cursor over the last three captures. Older unread data expires.
+The last subscription to leave releases the channel.
 
 ### Returns
 

@@ -1193,6 +1193,41 @@ deduplicates devices by address, and returns Core-independent result records in
 descending RSSI order. Bluetooth APIs require `bt`; built-in apps receive that
 permission implicitly.
 
+On NimBLE central builds, select a device in Bluetooth → BLE scan and
+choose Connect. Core opens one system-wide outgoing link and checks for
+the HID service when the caller has input permission. For HID peers it
+requests encryption and bonding through NimBLE Just Works if needed.
+Core reads the full HID Report Map and checks the Report Reference for
+each notifying Report characteristic (up to 16). It can subscribe to a
+keyboard and a gamepad on the same connection. The keyboard collection
+must open the map and send eight-byte input reports. Gamepads and joysticks
+use the same descriptor parser as USB HID. Their input report must include
+both X and Y. Core matches its report ID, decodes buttons, D-pad, sticks
+and triggers where present, and releases buttons and centers axes on
+disconnect. The link snapshot's `gamepad` flag indicates a subscription,
+even when the keyboard is also active.
+Other devices can stay connected without providing input. Use Input Bridge
+→ Bluetooth on a second BruceOS device to advertise as Bruce Keyboard.
+
+`bluetooth__connect()` starts setup. Poll `bluetooth__link_status()` for
+progress, detected mode and the last error. Leaving Scan keeps the link
+alive. Reopening Scan offers Disconnect, which releases held keys and
+retains the pairing. Forget device removes only the selected peer's keys
+and disconnects that peer. The scan list includes saved identities from
+`bluetooth__bonded_devices()` even when those peers are offline. Builds
+without NimBLE central support keep the advertisement viewer.
+
+The terminal accepts `bluetooth connect <address> [public|random]`,
+`bluetooth status`, `bluetooth disconnect`, `bluetooth bonded` and
+`bluetooth forget <address> [public|random]`. The explicit `pair` and
+`keyboard` commands remain available for pairing only or requiring keyboard
+support. JavaScript's `require("bluetooth")` provides `scan()`, `bonded()`,
+`connect(address, type)`, `disconnect()` and `forget(address, type)`. Use
+the numeric type from the scan or saved record. Connection requests return
+zero when accepted or a negative Core error. Poll `status()` for idle (0),
+connecting (1), pairing (2), discovering (3), ready (4), closing (5) or a
+negative error.
+
 Classic HID hosting is exposed separately through `bluetooth_hid_host__*`. It is
 available only when the SoC and build support Classic Bluetooth and otherwise
 returns `BRUCE_ERR_UNSUPPORTED` (notably on ESP32-S3). One Classic HID keyboard

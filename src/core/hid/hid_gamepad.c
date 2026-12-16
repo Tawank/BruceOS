@@ -205,6 +205,21 @@ bool hid_gamepad__parse(hid_gamepad_layout_t *layout, const uint8_t *descriptor,
     return layout->fields[HID_GAMEPAD__X].size > 0 && layout->fields[HID_GAMEPAD__Y].size > 0;
 }
 
+size_t hid_gamepad__report_size(const hid_gamepad_layout_t *layout, uint8_t report_id) {
+    size_t bits = 0;
+    for (size_t i = 0; i < HID_GAMEPAD__FIELDS + HID_GAMEPAD__LAYOUT_BUTTONS; ++i) {
+        const hid_gamepad__field_t *field = i < HID_GAMEPAD__FIELDS ? &layout->fields[i] :
+                                           &layout->buttons[i - HID_GAMEPAD__FIELDS];
+        if (!field->size || field->report_id != report_id) {
+            if (i == HID_GAMEPAD__X || i == HID_GAMEPAD__Y) return 0;
+            continue;
+        }
+        size_t end = (size_t)field->bit + field->size;
+        if (end > bits) bits = end;
+    }
+    return (bits + 7) / 8;
+}
+
 /* False if the gamepad has none, or not in this report. `data` is without the ID. */
 static bool hid_gamepad__value(
     const hid_gamepad__field_t *field, uint8_t report_id, const uint8_t *data, size_t length, int32_t *out

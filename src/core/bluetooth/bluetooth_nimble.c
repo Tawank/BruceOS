@@ -120,7 +120,8 @@ static void bluetooth__collect_scan_result(const struct ble_gap_disc_desc *resul
 
     size_t index = s_scan_cache_count;
     for (size_t i = 0; i < s_scan_cache_count; ++i) {
-        if (memcmp(s_scan_cache[i].address, address, sizeof(address)) == 0) {
+        if (s_scan_cache[i].address_type == result->addr.type &&
+            memcmp(s_scan_cache[i].address, address, sizeof(address)) == 0) {
             index = i;
             break;
         }

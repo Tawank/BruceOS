@@ -1605,10 +1605,29 @@ Scan and manage Bluetooth devices
 ```
 Usage: bluetooth <command>
 
-Scan for nearby Bluetooth Low Energy advertisements.
+Scan, connect and pair Bluetooth LE devices.
 
 Commands:
     scan      List nearby BLE advertisements.
+
+    connect <address> [type]
+              Connect and enable compatible keyboards and gamepads automatically.
+
+    pair <address> [type]
+              Connect and request pairing.
+
+    keyboard <address> [type]
+              Pair and use a Bruce Keyboard for input.
+
+    forget <address> [type]
+              Remove a saved BLE pairing.
+
+    bonded    List saved BLE pairings.
+
+    status    Show the current BLE connection.
+
+    disconnect
+              Close the BLE connection or cancel pairing.
 
 Options:
     -h, --help

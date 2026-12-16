@@ -94,6 +94,7 @@ idf_component_register(SRCS
                     "core/autostart/autostart.c"
                     "core/base64/base64.c"
                     "core/bluetooth/bluetooth.c"
+                    "core/bluetooth/bluetooth_link.c"
                     "${BRUCE_BLUETOOTH_BACKEND_SRC}"
                     "core/bluetooth/bluetooth_hid_host.c"
                     "core/bluetooth/bluetooth_hid_device.c"
@@ -327,6 +328,7 @@ idf_component_register(SRCS
                     "modules/loaders/js/runtime_js.c"
                     "modules/loaders/js/serial_js.c"
                     "modules/loaders/js/storage_js.c"
+                    "modules/loaders/js/bluetooth_js.c"
                      "modules/loaders/js/wifi_js.c"
                      "modules/shell/shell_app.c"
                      "modules/shell/shell_arith.c"
@@ -1003,6 +1005,7 @@ add_library(bruce_sdk_builtin_js_loader_check OBJECT
             "modules/loaders/js/runtime_js.c"
             "modules/loaders/js/serial_js.c"
             "modules/loaders/js/storage_js.c"
+            "modules/loaders/js/bluetooth_js.c"
             "modules/loaders/js/wifi_js.c")
 target_include_directories(bruce_sdk_builtin_js_loader_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"

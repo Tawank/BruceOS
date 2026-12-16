@@ -1,0 +1,89 @@
+#include "bluetooth_js.h"
+#include "core_sdk/bluetooth.h"
+#include "core_sdk/memory.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static JSValue bluetooth_js__devices(JSContext *ctx, bool saved) {
+    bluetooth__device_t *devices = memory__calloc(32, sizeof(*devices));
+    if (!devices) return JS_ThrowInternalError(ctx, "BLE scan allocation failed");
+    int count = saved ? bluetooth__bonded_devices(devices, 32) : bluetooth__scan_ble(devices, 32, 0);
+    if (count < 0) {
+        memory__free(devices);
+        return JS_ThrowInternalError(ctx, "BLE scan failed: %d", count);
+    }
+    JSGCRef array, item;
+    JS_PushGCRef(ctx, &array);
+    array.val = JS_NewArray(ctx, count);
+    for (int i = 0; i < count && !JS_IsException(array.val); i++) {
+        const uint8_t *a = devices[i].address;
+        char address[18];
+        snprintf(address, sizeof(address), "%02X:%02X:%02X:%02X:%02X:%02X", a[0], a[1], a[2], a[3], a[4], a[5]);
+        JS_PushGCRef(ctx, &item);
+        item.val = JS_NewObject(ctx);
+        JSValue name = JS_NewString(ctx, devices[i].name);
+        bool failed = JS_IsException(item.val) || JS_IsException(name) ||
+                      JS_IsException(JS_SetPropertyStr(ctx, item.val, "name", name));
+        JSValue mac = JS_NewString(ctx, address);
+        failed = failed || JS_IsException(mac) ||
+                 JS_IsException(JS_SetPropertyStr(ctx, item.val, "address", mac)) ||
+                 JS_IsException(JS_SetPropertyStr(ctx, item.val, "type", JS_NewInt32(ctx, devices[i].address_type))) ||
+                 JS_IsException(JS_SetPropertyStr(ctx, item.val, "rssi", JS_NewInt32(ctx, devices[i].rssi))) ||
+                 JS_IsException(JS_SetPropertyUint32(ctx, array.val, i, item.val));
+        JS_PopGCRef(ctx, &item);
+        if (failed) array.val = JS_EXCEPTION;
+    }
+    memory__free(devices);
+    return JS_PopGCRef(ctx, &array);
+}
+
+JSValue native_bleScan(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    return bluetooth_js__devices(ctx, false);
+}
+
+JSValue native_bleBonded(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    return bluetooth_js__devices(ctx, true);
+}
+
+static bool bluetooth_js__peer(JSContext *ctx, int argc, JSValue *argv, bluetooth__device_t *device) {
+    if (argc < 2 || !JS_IsString(ctx, argv[0]) || !JS_IsNumber(ctx, argv[1])) return false;
+    JSCStringBuf buf;
+    int type;
+    if (JS_ToInt32(ctx, &type, argv[1]) || type < 0 || type > 1 ||
+        bluetooth__parse_address(JS_ToCString(ctx, argv[0], &buf), device->address) != BRUCE_OK) return false;
+    device->address_type = type;
+    return true;
+}
+
+JSValue native_bleForget(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    bluetooth__device_t device = {0};
+    if (!bluetooth_js__peer(ctx, argc, argv, &device)) return JS_ThrowTypeError(ctx, "bluetooth.forget(address, type)");
+    return JS_NewInt32(ctx, bluetooth__forget(&device));
+}
+
+JSValue native_bleConnect(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    bluetooth__device_t device = {0};
+    if (!bluetooth_js__peer(ctx, argc, argv, &device)) return JS_ThrowTypeError(ctx, "bluetooth.connect(address, type)");
+    if (argc < 3 || JS_IsUndefined(argv[2])) return JS_NewInt32(ctx, bluetooth__connect(&device, BLUETOOTH_LINK_CONNECT));
+    JSCStringBuf buf;
+    const char *mode = JS_ToCString(ctx, argv[2], &buf);
+    if (!mode) return JS_EXCEPTION;
+    bluetooth__link_mode_t action;
+    if (!strcmp(mode, "keyboard")) action = BLUETOOTH_LINK_KEYBOARD;
+    else if (!strcmp(mode, "pair")) action = BLUETOOTH_LINK_PAIR;
+    else if (!strcmp(mode, "connect")) action = BLUETOOTH_LINK_CONNECT;
+    else return JS_ThrowTypeError(ctx, "Expected connect, pair or keyboard");
+    return JS_NewInt32(ctx, bluetooth__connect(&device, action));
+}
+
+JSValue native_bleStatus(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    bluetooth__link_t link;
+    bruce_result_t result = bluetooth__link_status(&link);
+    if (result != BRUCE_OK) return JS_NewInt32(ctx, result);
+    return JS_NewInt32(ctx, link.state == BLUETOOTH_LINK_IDLE ? (int)link.result : (int)link.state);
+}
+
+JSValue native_bleDisconnect(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    return JS_NewInt32(ctx, bluetooth__disconnect());
+}

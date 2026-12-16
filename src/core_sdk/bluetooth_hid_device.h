@@ -9,7 +9,7 @@
 /**
  * @brief Bruce as a Bluetooth LE keyboard, mouse and gamepad for a computer, phone or tablet.
  *
- * The other way around, Bruce using one: bluetooth_hid_host.h.
+ * For keyboard input see bluetooth.h (BLE) and bluetooth_hid_host.h (Classic).
  */
 
 /** @brief The name other devices show for Bruce while it is a keyboard. */

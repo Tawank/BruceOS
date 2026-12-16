@@ -48,6 +48,12 @@ Migrate one capability at a time, using the same four-front-end rule:
 Each slice first adds tested Core API behavior, then migrates its JS bindings,
 terminal path, and launcher module.
 
+## GUI choice dialogs
+
+Keep the `message` argument of `dialog__choice()` and `dialog__choice_ex()`
+on one line. The GUI reserves only one row above the choices. Separate fields
+with spaces and avoid embedded `\n` or `\r`.
+
 ## Architecture contract
 
 In the ARCHITECTURE.md file, the "BruceIDF architecture contract" section describes the

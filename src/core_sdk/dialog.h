@@ -187,7 +187,7 @@ bruce_result_t dialog__message_show(bruce_dialog_kind_t kind, const char *title,
  * to keep the same row highlighted instead of resetting to the top.
  *
  * @param title Optional short title shown at the top of the dialog.
- * @param message Optional body text shown above the choice list.
+ * @param message Optional single line above the choice list. Avoid embedded line breaks.
  * @param choices Choices to list.
  * @param choice_count Number of entries in choices.
  * @param out_selected Receives the index of the selected (or last highlighted) choice.
@@ -203,7 +203,7 @@ bruce_result_t dialog__choice(
  * See bruce_dialog_options_t. NULL options is dialog__choice().
  *
  * @param title Optional short title shown at the top of the dialog.
- * @param message Optional body text shown above the choices.
+ * @param message Optional single line above the choices. Avoid embedded line breaks.
  * @param choices Choices to show.
  * @param choice_count Number of entries in choices.
  * @param out_selected Receives the index of the selected (or last highlighted) choice.

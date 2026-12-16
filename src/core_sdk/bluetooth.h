@@ -1,12 +1,13 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include "core_sdk/result.h"
 
 /**
- * @brief BLE advertisement scanning.
+ * @brief BLE advertisement scanning and central connections.
  */
 
 #define BRUCE_BLUETOOTH_NAME_MAX 63
@@ -78,3 +79,59 @@ int bluetooth__scan_poll(bluetooth__device_t *devices, size_t capacity, uint32_t
  * Best-effort and safe to call with no scan in flight.
  */
 bruce_result_t bluetooth__scan_cancel(void);
+
+typedef enum {
+    BLUETOOTH_LINK_CONNECT,  /**< Discover HID and enable compatible keyboard and gamepad input when permitted. */
+    BLUETOOTH_LINK_PAIR,     /**< Request encryption and bonding. */
+    BLUETOOTH_LINK_KEYBOARD, /**< Pair and accept Bruce Keyboard input. Requires input permission. */
+} bluetooth__link_mode_t;
+
+typedef enum {
+    BLUETOOTH_LINK_IDLE,
+    BLUETOOTH_LINK_CONNECTING,
+    BLUETOOTH_LINK_PAIRING,
+    BLUETOOTH_LINK_DISCOVERING,
+    BLUETOOTH_LINK_READY,
+    BLUETOOTH_LINK_CLOSING,
+} bluetooth__link_state_t;
+
+typedef struct {
+    bluetooth__device_t device;
+    bluetooth__link_mode_t mode; /**< Updated to KEYBOARD after automatic subscription. */
+    bluetooth__link_state_t state;
+    bruce_result_t result; /**< Last setup error when idle. */
+    bool gamepad; /**< A gamepad input report is subscribed, possibly alongside a keyboard. */
+    bool bonded; /**< True for a ready peer with saved pairing keys. */
+} bluetooth__link_t;
+
+/** Start the single system BLE link using a scan result, including address type.
+ * Requires bt. Returns BUSY if occupied or UNSUPPORTED without NimBLE central.
+ * Poll bluetooth__link_status() for completion. Leaving the app keeps the link.
+ * @param device Selected BLE scan result or saved identity.
+ * @param mode Use BLUETOOTH_LINK_CONNECT for automatic keyboard and gamepad setup with input permission.
+ * @permission bt
+ */
+bruce_result_t bluetooth__connect(const bluetooth__device_t *device, bluetooth__link_mode_t mode);
+/** Copy current link state without starting the Bluetooth stack. Requires bt. */
+bruce_result_t bluetooth__link_status(bluetooth__link_t *out);
+/** Cancel setup or close the system link asynchronously. Retains bonds. Requires bt. */
+bruce_result_t bluetooth__disconnect(void);
+
+/** Parse six colon-separated hexadecimal address bytes in display order. */
+bruce_result_t bluetooth__parse_address(const char *text, uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN]);
+
+/**
+ * @brief Remove one BLE bond and disconnect that peer if connected.
+ * @param device Selected device, including address type.
+ * @permission bt
+ */
+bruce_result_t bluetooth__forget(const bluetooth__device_t *device);
+
+/**
+ * @brief List saved BLE peer identities, including offline peers.
+ * @param devices Buffer for addresses and address types. Names and RSSI are unavailable.
+ * @param capacity Maximum entries to copy.
+ * @return Number copied or a negative Core error.
+ * @permission bt
+ */
+int bluetooth__bonded_devices(bluetooth__device_t *devices, size_t capacity);

@@ -539,6 +539,17 @@ static const JSPropDef js_i2c[] = {
 const JSClassDef js_i2c_obj = JS_OBJECT_DEF("I2C", js_i2c);
 #endif
 
+static const JSPropDef js_bluetooth[] = {
+    JS_CFUNC_DEF("scan", 0, native_bleScan),
+    JS_CFUNC_DEF("bonded", 0, native_bleBonded),
+    JS_CFUNC_DEF("forget", 2, native_bleForget),
+    JS_CFUNC_DEF("connect", 3, native_bleConnect),
+    JS_CFUNC_DEF("status", 0, native_bleStatus),
+    JS_CFUNC_DEF("disconnect", 0, native_bleDisconnect),
+    JS_PROP_END,
+};
+const JSClassDef js_bluetooth_obj = JS_OBJECT_DEF("Bluetooth", js_bluetooth);
+
 /* WiFi module */
 static const JSPropDef js_wifi[] = {
     JS_CFUNC_DEF("connected", 0, native_wifiConnected),
@@ -883,6 +894,7 @@ static const JSPropDef js_global_object[] = {
     JS_PROP_CLASS_DEF("ir", &js_ir_obj),
     JS_PROP_CLASS_DEF("audio", &js_audio_obj),
     JS_PROP_CLASS_DEF("storage", &js_storage_obj),
+    JS_PROP_CLASS_DEF("bluetooth", &js_bluetooth_obj),
 
 /* The following Bruce modules are not implemented yet */
 #if 0

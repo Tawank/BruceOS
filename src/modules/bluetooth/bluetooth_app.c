@@ -1,6 +1,7 @@
 #include "bluetooth_app.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "args.h"
 #include "core_sdk/bluetooth.h"
@@ -39,17 +40,23 @@ static void bluetooth_app__print_address(const uint8_t *address) {
     );
 }
 
-static int bluetooth_app__scan_terminal(void) {
+static int bluetooth_app__scan_terminal(bool saved) {
     bluetooth__device_t devices[BLUETOOTH_APP__MAX_RESULTS];
-    int count = bluetooth__scan_ble(devices, BLUETOOTH_APP__MAX_RESULTS, BLUETOOTH_APP__SCAN_MS);
+    int count = saved ? bluetooth__bonded_devices(devices, BLUETOOTH_APP__MAX_RESULTS) :
+                        bluetooth__scan_ble(devices, BLUETOOTH_APP__MAX_RESULTS, BLUETOOTH_APP__SCAN_MS);
     if (count < 0) {
         stdio__printf("BLE scan failed: %d\n", count);
         return count;
     }
     for (int i = 0; i < count; ++i) {
         bluetooth_app__print_address(devices[i].address);
+        if (saved) {
+            stdio__printf(" %s\n", devices[i].address_type ? "random" : "public");
+            continue;
+        }
         stdio__printf(
-            " rssi=%d name=%s\n", devices[i].rssi, devices[i].name[0] != '\0' ? devices[i].name : "(unnamed)"
+            " %s rssi=%d name=%s\n", devices[i].address_type ? "random" : "public", devices[i].rssi,
+            devices[i].name[0] != '\0' ? devices[i].name : "(unnamed)"
         );
     }
     return 0;
@@ -125,11 +132,144 @@ static int bluetooth_app__gui_scan(bluetooth__device_t *devices, size_t capacity
     }
 }
 
+static const char *bluetooth_app__state(const bluetooth__link_t *link) {
+    switch (link->state) {
+        case BLUETOOTH_LINK_CONNECTING: return "Connecting";
+        case BLUETOOTH_LINK_PAIRING: return "Pairing";
+        case BLUETOOTH_LINK_DISCOVERING: return "Finding inputs";
+        case BLUETOOTH_LINK_CLOSING: return "Disconnecting";
+        case BLUETOOTH_LINK_READY:
+            if (link->gamepad && link->mode == BLUETOOTH_LINK_KEYBOARD) return "Keyboard + gamepad";
+            if (link->gamepad) return "Gamepad connected";
+            if (link->mode == BLUETOOTH_LINK_KEYBOARD) return "Keyboard connected";
+            if (link->mode == BLUETOOTH_LINK_PAIR) return "Encrypted connection";
+            return "Connected";
+        default: return "Disconnected";
+    }
+}
+
+static bruce_result_t bluetooth_app__poll_link(void *context, bool *complete) {
+    bluetooth__link_t *link = context;
+    bruce_result_t result = bluetooth__link_status(link);
+    if (result == BRUCE_OK)
+        *complete = link->state == BLUETOOTH_LINK_READY || link->state == BLUETOOTH_LINK_IDLE;
+    return result;
+}
+
+static bruce_result_t bluetooth_app__wait(bool gui) {
+    bluetooth__link_t link = {0};
+    bool complete = false;
+    bruce_result_t result = BRUCE_OK;
+    if (gui) {
+        const bruce_dialog_choice_t cancel = {.label = "Cancel", .value = "cancel"};
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW, .poll = bluetooth_app__poll_link, .poll_context = &link,
+            .poll_interval_ms = 100, .out_poll_complete = &complete,
+        };
+        size_t selected = 0;
+        do {
+            result = dialog__choice_ex("Connecting...", NULL, &cancel, 1, &selected, &options);
+        } while (result == BRUCE_ERR_CANCELLED && display__await_redraw());
+    } else {
+        while ((result = bluetooth_app__poll_link(&link, &complete)) == BRUCE_OK && !complete) {
+            result = runtime__delay(100);
+            if (result != BRUCE_OK) break;
+        }
+    }
+    if (!complete || result != BRUCE_OK) {
+        (void)bluetooth__disconnect();
+        return result == BRUCE_OK ? BRUCE_ERR_CANCELLED : result;
+    }
+    if (link.state == BLUETOOTH_LINK_IDLE)
+        return link.result == BRUCE_OK ? BRUCE_ERR_CANCELLED : link.result;
+    if (gui) (void)bluetooth_app__message(BRUCE_DIALOG_INFO, "Bluetooth", bluetooth_app__state(&link));
+    else stdio__printf("%s\n", bluetooth_app__state(&link));
+    return BRUCE_OK;
+}
+
+static void bluetooth_app__details(const bluetooth__device_t *device, char *out, size_t size) {
+    const uint8_t *a = device->address;
+    char signal[20] = {0};
+    if (device->rssi) snprintf(signal, sizeof(signal), "  %d dBm", device->rssi);
+    snprintf(out, size, "%s%s%02X:%02X:%02X:%02X:%02X:%02X%s",
+             device->name, device->name[0] ? "  " : "", a[0], a[1], a[2], a[3], a[4], a[5], signal);
+}
+
+static bool bluetooth_app__forget(const bluetooth__device_t *device) {
+    char details[128];
+    bluetooth_app__details(device, details, sizeof(details));
+    const bruce_dialog_choice_t actions[] = {
+        {.label = "Cancel", .value = "cancel"}, {.label = "Forget device", .value = "forget"},
+    };
+    size_t selected = 0;
+    if (dialog__choice("Remove pairing?", details, actions, 2, &selected) != BRUCE_OK || selected != 1)
+        return false;
+    bruce_result_t result = bluetooth__forget(device);
+    if (result != BRUCE_OK)
+        (void)bluetooth_app__message(BRUCE_DIALOG_ERROR, "Cannot forget device", result__to_string(result));
+    return result == BRUCE_OK;
+}
+
+static bool bluetooth_app__device(const bluetooth__device_t *device, bool saved) {
+    char details[128];
+    bluetooth_app__details(device, details, sizeof(details));
+    bluetooth__link_t link;
+    if (bluetooth__link_status(&link) == BRUCE_ERR_UNSUPPORTED) {
+        (void)bluetooth_app__message(BRUCE_DIALOG_INFO, "BLE Device", details);
+        return false;
+    }
+    const bruce_dialog_choice_t actions[] = {
+        {.label = "Connect", .value = "connect"},
+        {.label = "Forget device", .value = "forget"},
+        {.label = "Back", .value = "back"},
+    };
+    const bruce_dialog_choice_t *choices = saved ? actions : (const bruce_dialog_choice_t[]){
+        actions[0], actions[2],
+    };
+    size_t selected = 0;
+    bruce_result_t result;
+    do {
+        result = dialog__choice_ex("BLE Device", details, choices, saved ? 3 : 2, &selected, BRUCE_DIALOG_WINDOW);
+    } while (result == BRUCE_ERR_CANCELLED && display__await_redraw());
+    if (result != BRUCE_OK) return false;
+    if (saved && selected == 1) return bluetooth_app__forget(device);
+    if (selected != 0) return false;
+    result = bluetooth__connect(device, BLUETOOTH_LINK_CONNECT);
+    if (result == BRUCE_OK) result = bluetooth_app__wait(true);
+    if (result != BRUCE_OK && result != BRUCE_ERR_CANCELLED)
+        (void)bluetooth_app__message(BRUCE_DIALOG_ERROR, "Connection failed", result__to_string(result));
+    return result == BRUCE_OK;
+}
+
+/* A connected peripheral can stop advertising, so expose it before scanning. */
+static bool bluetooth_app__manage(void) {
+    bluetooth__link_t link;
+    if (bluetooth__link_status(&link) != BRUCE_OK || link.state == BLUETOOTH_LINK_IDLE) return true;
+    char details[128];
+    bluetooth_app__details(&link.device, details, sizeof(details));
+    bruce_dialog_choice_t actions[4];
+    size_t count = 0;
+    actions[count++] = (bruce_dialog_choice_t){.label = "Disconnect", .value = "disconnect"};
+    if (link.bonded) actions[count++] = (bruce_dialog_choice_t){.label = "Forget device", .value = "forget"};
+    actions[count++] = (bruce_dialog_choice_t){.label = "Continue scanning", .value = "scan"};
+    actions[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
+    size_t selected = 0;
+    bruce_result_t result;
+    do {
+        result = dialog__choice_ex(bluetooth_app__state(&link), details, actions, count, &selected, BRUCE_DIALOG_WINDOW);
+    } while (result == BRUCE_ERR_CANCELLED && display__await_redraw());
+    if (result != BRUCE_OK || selected == count - 1) return false;
+    if (link.bonded && selected == 1) return bluetooth_app__forget(&link.device);
+    if (selected == 0) (void)bluetooth__disconnect();
+    return true;
+}
+
 /* devices/labels/choices are heap-allocated (rather than kept as ~6 KB of
  * combined locals) so this fits comfortably in the app's small process
  * stack; see memory__malloc()'s process-scoped allocator in core_sdk/memory.h. */
 static int bluetooth_app__scan_gui(void) {
-    bluetooth__device_t *devices = memory__calloc(BLUETOOTH_APP__MAX_RESULTS, sizeof(*devices));
+    if (!bluetooth_app__manage()) return BRUCE_OK;
+    bluetooth__device_t *devices = memory__calloc(BLUETOOTH_APP__MAX_RESULTS * 2, sizeof(*devices));
     if (devices == NULL) return BRUCE_ERR_NO_MEMORY;
 
     for (;;) {
@@ -141,6 +281,18 @@ static int bluetooth_app__scan_gui(void) {
             (void)bluetooth_app__message(BRUCE_DIALOG_ERROR, "Bluetooth", message);
             memory__free(devices);
             return count;
+        }
+        /* Saved peers may be offline or may have stopped advertising. */
+        bool saved[BLUETOOTH_APP__MAX_RESULTS * 2] = {0};
+        int scanned = count;
+        bluetooth__device_t *bonds = devices + scanned;
+        int bonded = bluetooth__bonded_devices(bonds, BLUETOOTH_APP__MAX_RESULTS);
+        for (int i = 0; i < bonded; ++i) {
+            int index = 0;
+            while (index < count && (devices[index].address_type != bonds[i].address_type ||
+                   memcmp(devices[index].address, bonds[i].address, BRUCE_BLUETOOTH_ADDRESS_LEN))) ++index;
+            if (index == count) devices[count++] = bonds[i];
+            saved[index] = true;
         }
         if (count == 0) {
             const bruce_dialog_choice_t choices[] = {
@@ -179,6 +331,12 @@ static int bluetooth_app__scan_gui(void) {
                 devices[i].name[0] != '\0' ? devices[i].name : "(unnamed)",
                 devices[i].rssi
             );
+            if (i >= scanned) {
+                const uint8_t *a = devices[i].address;
+                snprintf(labels[i], sizeof(labels[i]), "%02X:%02X:%02X:%02X:%02X:%02X",
+                         a[0], a[1], a[2], a[3], a[4], a[5]);
+            }
+            if (saved[i]) choices[i].right_text = "Paired";
             choices[i].label = labels[i];
             choices[i].value = labels[i];
             choices[i].icon_name = "bluetooth";
@@ -192,7 +350,7 @@ static int bluetooth_app__scan_gui(void) {
             bruce_result_t choice_result;
             do {
                 choice_result = dialog__choice_ex(
-                    "BLE Advertisements", NULL, choices, (size_t)count + 2u, &selected,
+                    "BLE Devices", NULL, choices, (size_t)count + 2u, &selected,
                     BRUCE_DIALOG_WINDOW
                 );
             } while (choice_result == BRUCE_ERR_CANCELLED && display__await_redraw());
@@ -201,22 +359,7 @@ static int bluetooth_app__scan_gui(void) {
                 rescan = true;
                 break;
             }
-            char details[160];
-            bluetooth__device_t *device = &devices[selected];
-            snprintf(
-                details,
-                sizeof(details),
-                "Name: %s\nAddress: %02X:%02X:%02X:%02X:%02X:%02X\nRSSI: %d dBm",
-                device->name[0] != '\0' ? device->name : "(unnamed)",
-                device->address[0],
-                device->address[1],
-                device->address[2],
-                device->address[3],
-                device->address[4],
-                device->address[5],
-                device->rssi
-            );
-            (void)bluetooth_app__message(BRUCE_DIALOG_INFO, "BLE Device", details);
+            if (bluetooth_app__device(&devices[selected], saved[selected])) break;
         }
         memory__free(labels);
         memory__free(choices);
@@ -226,19 +369,45 @@ static int bluetooth_app__scan_gui(void) {
     return 0;
 }
 
-/* The launcher's Bluetooth submenu (see embedded_resources/json/launcher.json)
- * declares its one action as "bluetooth scan", the same way WiFi's submenu
- * declares "wifi scan" etc. -- so, like wifi_app_main(), this dispatches on
- * the parsed subcommand in both GUI and terminal mode instead of showing its
- * own hardcoded chooser menu. Scan is also the default action, matching a
- * bare "bluetooth" invocation (e.g. from the Apps list) to the single item
- * the old internal chooser offered. */
+static int bluetooth_app__peer(ArgParser *command, bluetooth__link_mode_t mode, bool forget) {
+    bluetooth__device_t device = {0};
+    const char *type = ap_get_arg(command, "type");
+    if (type && !strcmp(type, "random")) device.address_type = 1;
+    else if (type && strcmp(type, "public")) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_result_t result = bluetooth__parse_address(ap_get_arg(command, "address"), device.address);
+    if (result == BRUCE_OK && forget) return bluetooth__forget(&device);
+    if (result == BRUCE_OK) result = bluetooth__connect(&device, mode);
+    if (result == BRUCE_OK) result = bluetooth_app__wait(false);
+    if (result != BRUCE_OK) stdio__printf("BLE connection failed: %s\n", result__to_string(result));
+    return result;
+}
+
 int bluetooth_app_main(int argc, char **argv) {
     ArgParser *root = ap_new_parser();
     if (root == NULL) return BRUCE_ERR_NO_MEMORY;
-    ap_set_helptext(root, "Scan for nearby Bluetooth Low Energy advertisements.");
+    ap_set_helptext(root, "Scan, connect and pair Bluetooth LE devices.");
     ArgParser *scan = ap_new_cmd(root, "scan");
+    ArgParser *links[] = {ap_new_cmd(root, "connect"), ap_new_cmd(root, "pair"), ap_new_cmd(root, "keyboard"),
+                          ap_new_cmd(root, "forget")};
+    ArgParser *bonded = ap_new_cmd(root, "bonded");
+    ArgParser *status_cmd = ap_new_cmd(root, "status");
+    ArgParser *disconnect = ap_new_cmd(root, "disconnect");
+    if (!scan || !links[0] || !links[1] || !links[2] || !links[3] || !bonded || !status_cmd || !disconnect) {
+        ap_free(root);
+        return BRUCE_ERR_NO_MEMORY;
+    }
     ap_set_helptext(scan, "List nearby BLE advertisements.");
+    ap_set_helptext(links[0], "Connect and enable compatible keyboards and gamepads automatically.");
+    ap_set_helptext(links[1], "Connect and request pairing.");
+    ap_set_helptext(links[2], "Pair and use a Bruce Keyboard for input.");
+    ap_set_helptext(links[3], "Remove a saved BLE pairing.");
+    ap_set_helptext(bonded, "List saved BLE pairings.");
+    ap_set_helptext(status_cmd, "Show the current BLE connection.");
+    ap_set_helptext(disconnect, "Close the BLE connection or cancel pairing.");
+    for (size_t i = 0; i < 4; i++) {
+        ap_add_required_arg(links[i], "address", "BLE address from scan");
+        ap_add_optional_arg(links[i], "type", "public (default) or random");
+    }
     if (!ap_parse(root, argc, argv)) {
         ap_status_t status = ap_get_status(root);
         if (status != AP_STATUS_HELP && status != AP_STATUS_VERSION)
@@ -250,7 +419,22 @@ int bluetooth_app_main(int argc, char **argv) {
         return result;
     }
 
-    int result = runtime__is_gui_requested() ? bluetooth_app__scan_gui() : bluetooth_app__scan_terminal();
+    ArgParser *command = ap_get_cmd_parser(root);
+    int result;
+    if (command == disconnect) result = bluetooth__disconnect();
+    else if (command == bonded) result = bluetooth_app__scan_terminal(true);
+    else if (command == status_cmd) {
+        bluetooth__link_t link;
+        result = bluetooth__link_status(&link);
+        if (result == BRUCE_OK) {
+            if (link.state != BLUETOOTH_LINK_IDLE) bluetooth_app__print_address(link.device.address);
+            stdio__printf(" %s\n", bluetooth_app__state(&link));
+        }
+    } else if (command == links[0] || command == links[1] || command == links[2] || command == links[3]) {
+        result = bluetooth_app__peer(command, command == links[2] ? BLUETOOTH_LINK_KEYBOARD :
+                                       command == links[1] ? BLUETOOTH_LINK_PAIR : BLUETOOTH_LINK_CONNECT,
+                                       command == links[3]);
+    } else result = runtime__is_gui_requested() ? bluetooth_app__scan_gui() : bluetooth_app__scan_terminal(false);
     ap_free(root);
     return result;
 }
