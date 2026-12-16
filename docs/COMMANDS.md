@@ -1635,6 +1635,10 @@ Commands:
     monitor <index>
               Stream characteristic updates until cancelled.
 
+    desk <action>
+              Read IDASEN height or request a short movement.
+              Actions are height, up, down and stop.
+
     remote    Show saved BLE readouts.
 
 Options:

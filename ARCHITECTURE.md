@@ -1239,8 +1239,21 @@ and characteristics combined, read values up to 512 bytes and watch six
 characteristics. The eight-entry notification queue drops the oldest entry
 when full. Closing or exiting requests restoration of changed subscription
 descriptors and keeps the link alive. Disconnect invalidates the session.
-HID input reports are reserved for Core. Explorer displays write capability
-but exposes no characteristic writes.
+HID input reports are reserved for Core. Explorer displays write capability and offers named profile actions.
+The generic SDK operation `bluetooth_gatt__write()` sends up to 20 bytes
+without response on a compatible characteristic. JavaScript exposes
+`write(index, bytes[, followUp, delayMs])` using Uint8Array values. One
+optional same-length follow-up per session can be renewed on the same
+characteristic. The BLE host attempts it on expiry or session close and
+discards it on disconnect. A successful local write does not confirm delivery.
+
+Device protocols live in Bluetooth modules. The IDÅSEN profile matches
+the control and position services and their characteristic properties.
+It uses fresh height feedback, a 350 ms Stop follow-up and explicit Stop
+on release. GUI movement requires a new Select hold, capped at eight
+seconds per hold. Presets stop within a nominal 0.5 cm tolerance or on
+crossing the target. The app stores presets per address and offers to
+reconnect the last opened desk. Reconnecting never starts motion.
 
 Use `bluetooth explore` for current indices, `bluetooth explore <index>`
 to read, and `bluetooth monitor <index>` to stream updates. JavaScript

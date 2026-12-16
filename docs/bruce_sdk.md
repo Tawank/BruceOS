@@ -88,6 +88,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `bluetooth_gatt__read` (bluetooth_gatt.h)
 - `bluetooth_gatt__watch` (bluetooth_gatt.h)
 - `bluetooth_gatt__take` (bluetooth_gatt.h)
+- `bluetooth_gatt__write` (bluetooth_gatt.h)
 - `bluetooth_hid_device__start` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__keyboard` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__mouse` (bluetooth_hid_device.h)
@@ -3992,6 +3993,7 @@ param devices Buffer for addresses and address types. Names and RSSI are unavail
 | `BRUCE_GATT_MAX_ITEMS` | `96` |
 | `BRUCE_GATT_MAX_VALUE` | `512` |
 | `BRUCE_GATT_MAX_WATCHES` | `6` |
+| `BRUCE_GATT_SHORT_WRITE` | `20` |
 
 ---
 
@@ -4178,6 +4180,40 @@ End this process's session and restore its subscriptions without disconnecting.
 ### Returns
 
 `void`
+
+
+---
+
+## bluetooth_gatt__write()
+
+```c
+bruce_result_t bluetooth_gatt__write(int index, const uint8_t *data, size_t length,
+                                     const uint8_t *follow_up, uint32_t delay_ms);
+```
+
+Write without response, optionally scheduling a follow-up on the same characteristic.
+
+param index Writable characteristic in the current session.
+One timer per session. Renewals must use the same characteristic.
+Delivery is best effort. Disconnection discards pending writes.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `index` | `int` |  |
+| `data` | `const uint8_t *` | Bytes to send now. |
+| `length` | `size_t` | Number of bytes in each payload, from 1 to 20. |
+| `follow_up` | `const uint8_t *` | Optional bytes sent on expiry or session close. NULL cancels a pending follow-up on successful write. |
+| `delay_ms` | `uint32_t` | Delay before follow-up, or zero when follow_up is NULL. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
 
 
 ---

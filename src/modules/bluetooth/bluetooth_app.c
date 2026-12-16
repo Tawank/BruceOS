@@ -7,6 +7,7 @@
 
 #include "args.h"
 #include "core_sdk/bluetooth.h"
+#include "core_sdk/app_config.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/display.h"
 #include "core_sdk/input.h"
@@ -158,7 +159,7 @@ static bruce_result_t bluetooth_app__poll_link(void *context, bool *complete) {
     return result;
 }
 
-static bruce_result_t bluetooth_app__wait(bool gui, bool saved_only) {
+static bruce_result_t bluetooth_app__wait(bool gui, bool saved_only, bool remote) {
     bluetooth__link_t link = {0};
     bool complete = false;
     bruce_result_t result = BRUCE_OK;
@@ -186,6 +187,7 @@ static bruce_result_t bluetooth_app__wait(bool gui, bool saved_only) {
     }
     if (link.state == BLUETOOTH_LINK_IDLE)
         return link.result == BRUCE_OK ? BRUCE_ERR_CANCELLED : link.result;
+    if (remote) return BRUCE_OK;
     if (gui) {
         const bruce_dialog_choice_t rows[] = {{.label = "Done"}, {.label = "Explore services"}};
         size_t selected = 0;
@@ -247,7 +249,7 @@ static bool bluetooth_app__device(const bluetooth__device_t *device, bool saved,
     if (saved && selected == 1) return bluetooth_app__forget(device);
     if (selected != 0) return false;
     result = bluetooth__connect(device, BLUETOOTH_LINK_CONNECT);
-    if (result == BRUCE_OK) result = bluetooth_app__wait(true, saved_only);
+    if (result == BRUCE_OK) result = bluetooth_app__wait(true, saved_only, false);
     if (saved_only && result == BRUCE_ERR_NOT_FOUND)
         (void)bluetooth_app__message(BRUCE_DIALOG_INFO, "Device not found", "Check advertising and rescan");
     else if (result != BRUCE_OK && result != BRUCE_ERR_CANCELLED)
@@ -397,9 +399,39 @@ static int bluetooth_app__peer(ArgParser *command, bluetooth__link_mode_t mode, 
     bruce_result_t result = bluetooth__parse_address(ap_get_arg(command, "address"), device.address);
     if (result == BRUCE_OK && forget) return bluetooth__forget(&device);
     if (result == BRUCE_OK) result = bluetooth__connect(&device, mode);
-    if (result == BRUCE_OK) result = bluetooth_app__wait(false, false);
+    if (result == BRUCE_OK) result = bluetooth_app__wait(false, false, false);
     if (result != BRUCE_OK) stdio__printf("BLE connection failed: %s\n", result__to_string(result));
     return result;
+}
+
+static int bluetooth_app__remote(void) {
+    bluetooth__link_t link;
+    bruce_result_t result = bluetooth__link_status(&link);
+    if (result != BRUCE_OK) return result;
+    if (link.state == BLUETOOTH_LINK_IDLE) {
+        char saved[24];
+        bluetooth__device_t device = {0};
+        if (!app_config__get_string("bluetooth", "last_desk", "", saved, sizeof(saved)) ||
+            (saved[0] != '0' && saved[0] != '1') || saved[1] != '/' ||
+            bluetooth__parse_address(saved + 2, device.address) != BRUCE_OK)
+            return bluetooth_app__scan_gui();
+        device.address_type = saved[0] - '0';
+        const bruce_dialog_choice_t rows[] = {
+            {.label = "Reconnect IDASEN"}, {.label = "BLE scan"}, {.label = "Back"},
+        };
+        size_t selected = 0;
+        result = dialog__choice("BLE Remote", saved + 2, rows, 3, &selected);
+        if (result != BRUCE_OK || selected == 2) return result;
+        if (selected == 1) return bluetooth_app__scan_gui();
+        result = bluetooth__connect(&device, BLUETOOTH_LINK_CONNECT);
+        if (result == BRUCE_OK) result = bluetooth_app__wait(true, true, true);
+        if (result != BRUCE_OK) {
+            if (result != BRUCE_ERR_CANCELLED)
+                (void)bluetooth_app__message(BRUCE_DIALOG_ERROR, "Reconnect failed", result__to_string(result));
+            return result;
+        }
+    }
+    return bluetooth_explorer__run(true, true, -1, false);
 }
 
 int bluetooth_app_main(int argc, char **argv) {
@@ -414,8 +446,9 @@ int bluetooth_app_main(int argc, char **argv) {
     ArgParser *disconnect = ap_new_cmd(root, "disconnect");
     ArgParser *explore = ap_new_cmd(root, "explore");
     ArgParser *monitor = ap_new_cmd(root, "monitor");
+    ArgParser *desk = ap_new_cmd(root, "desk");
     ArgParser *remote = ap_new_cmd(root, "remote");
-    if (!explore || !monitor || !remote || !scan || !links[0] || !links[1] || !links[2] || !links[3] || !bonded || !status_cmd || !disconnect) {
+    if (!desk || !explore || !monitor || !remote || !scan || !links[0] || !links[1] || !links[2] || !links[3] || !bonded || !status_cmd || !disconnect) {
         ap_free(root);
         return BRUCE_ERR_NO_MEMORY;
     }
@@ -423,6 +456,8 @@ int bluetooth_app_main(int argc, char **argv) {
     ap_add_required_arg(monitor, "index", "Watch a characteristic by index");
     ap_set_helptext(explore, "List BLE services or read a characteristic.");
     ap_set_helptext(monitor, "Stream characteristic updates until cancelled.");
+    ap_add_required_arg(desk, "action", "height, up, down or stop");
+    ap_set_helptext(desk, "Read IDASEN height or request a short movement.");
     ap_set_helptext(remote, "Show saved BLE readouts.");
     ap_set_helptext(scan, "List nearby BLE advertisements.");
     ap_set_helptext(links[0], "Connect and enable compatible keyboards and gamepads automatically.");
@@ -449,7 +484,9 @@ int bluetooth_app_main(int argc, char **argv) {
 
     ArgParser *command = ap_get_cmd_parser(root);
     int result;
-    if (command == explore || command == monitor || command == remote) {
+    if (command == remote && runtime__is_gui_requested()) result = bluetooth_app__remote();
+    else if (command == desk) result = bluetooth_explorer__desk(ap_get_arg(command, "action"));
+    else if (command == explore || command == monitor || command == remote) {
         const char *arg = command == remote ? NULL : ap_get_arg(command, "index");
         char *end = NULL;
         long index = arg ? strtol(arg, &end, 10) : -1;

@@ -15,7 +15,7 @@
   },
   "Bluetooth@bluetooth": {
     "BLE scan": "bluetooth scan",
-    "BLE Remote": "bluetooth remote"
+    "BLE remote": "bluetooth remote"
   },
   "Infrared@infrared": {
     "Learn remote": "ir learn_remote",

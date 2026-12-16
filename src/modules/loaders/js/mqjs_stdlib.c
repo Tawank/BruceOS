@@ -543,6 +543,7 @@ static const JSPropDef js_bluetooth[] = {
     JS_CFUNC_DEF("services", 0, native_bleServices),
     JS_CFUNC_DEF("read", 1, native_bleRead),
     JS_CFUNC_DEF("watch", 2, native_bleWatch),
+    JS_CFUNC_DEF("write", 4, native_bleWrite),
     JS_CFUNC_DEF("next", 0, native_bleNext),
     JS_CFUNC_DEF("close", 0, native_bleClose),
     JS_CFUNC_DEF("scan", 0, native_bleScan),

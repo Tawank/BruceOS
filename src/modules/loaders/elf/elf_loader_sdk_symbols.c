@@ -2446,6 +2446,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(bluetooth_gatt__item),
     ESP_ELFSYM_EXPORT(bluetooth_gatt__read),
     ESP_ELFSYM_EXPORT(bluetooth_gatt__watch),
+    ESP_ELFSYM_EXPORT(bluetooth_gatt__write),
     ESP_ELFSYM_EXPORT(bluetooth_gatt__take),
     ESP_ELFSYM_EXPORT(bluetooth_gatt__close),
     ESP_ELFSYM_EXPORT(bluetooth_hid_host__is_supported),

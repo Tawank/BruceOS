@@ -12,3 +12,4 @@ JSValue native_bleRead(JSContext *ctx, JSValue *self, int argc, JSValue *argv);
 JSValue native_bleWatch(JSContext *ctx, JSValue *self, int argc, JSValue *argv);
 JSValue native_bleNext(JSContext *ctx, JSValue *self, int argc, JSValue *argv);
 JSValue native_bleClose(JSContext *ctx, JSValue *self, int argc, JSValue *argv);
+JSValue native_bleWrite(JSContext *ctx, JSValue *self, int argc, JSValue *argv);

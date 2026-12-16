@@ -13,7 +13,7 @@
 #include "nimble/nimble_port.h"
 
 #define GATT_QUEUE 8
-typedef enum { IDLE, DISCOVER, READ_VALUE, WATCH, UNWATCH, RESTORE } gatt_op_t;
+typedef enum { IDLE, DISCOVER, READ_VALUE, WATCH, UNWATCH, RESTORE, WRITE_VALUE } gatt_op_t;
 typedef struct {
     uint16_t cccd;
     uint8_t index, previous[2];
@@ -24,6 +24,10 @@ typedef struct {
     bluetooth_gatt__item_t items[BRUCE_GATT_MAX_ITEMS];
     uint16_t ends[BRUCE_GATT_MAX_ITEMS];
     int count, services, index;
+    uint8_t payload[BRUCE_GATT_SHORT_WRITE], follow_up[BRUCE_GATT_SHORT_WRITE];
+    size_t write_length;
+    uint32_t delay_ms;
+    uint64_t write_deadline;
     gatt_watch_t watches[BRUCE_GATT_MAX_WATCHES], *watch;
     bluetooth_gatt__value_t value, queue[GATT_QUEUE];
     unsigned first, queued;
@@ -43,6 +47,45 @@ static struct ble_npl_event s_work;
 static uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static uintptr_t s_token;
 static gatt_session_t *s;
+
+/* Only the host accesses the active follow-up. Keep it separate from
+ * requests so the timer can fire while another operation is in flight. */
+static struct ble_npl_callout s_timer;
+static bool s_timer_ready;
+static uint16_t s_pending;
+static uint8_t s_bytes[BRUCE_GATT_SHORT_WRITE];
+static size_t s_length;
+
+static void gatt__expire(struct ble_npl_event *event) {
+    if (!s_pending) return;
+    (void)ble_gattc_write_no_rsp_flat(s_conn, s_pending, s_bytes, s_length);
+    s_pending = 0;
+    ble_npl_callout_stop(&s_timer);
+}
+
+static bruce_result_t gatt__write(void) {
+    uint16_t handle = s->items[s->index].handle;
+    if (s_pending && s_pending != handle) return BRUCE_ERR_BUSY;
+    if (s->delay_ms) {
+        if (runtime__now() >= s->write_deadline) return BRUCE_ERR_TIMEOUT;
+        if (!s_timer_ready || ble_npl_callout_reset(&s_timer, ble_npl_time_ms_to_ticks32(s->delay_ms))) {
+            gatt__expire(NULL);
+            return BRUCE_ERR_IO;
+        }
+        s_pending = handle;
+        s_length = s->write_length;
+        memcpy(s_bytes, s->follow_up, s_length);
+    }
+    if (ble_gattc_write_no_rsp_flat(s_conn, handle, s->payload, s->write_length)) {
+        gatt__expire(NULL);
+        return BRUCE_ERR_IO;
+    }
+    if (!s->delay_ms && s_pending) {
+        s_pending = 0;
+        ble_npl_callout_stop(&s_timer);
+    }
+    return BRUCE_OK;
+}
 
 static void gatt__queue(void) {
     ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_work);
@@ -67,6 +110,8 @@ void bluetooth_gatt__connected(uint16_t conn) {
 }
 
 void bluetooth_gatt__disconnected(void) {
+    s_pending = 0;
+    if (s_timer_ready) ble_npl_callout_stop(&s_timer);
     portENTER_CRITICAL(&s_lock);
     s_conn = BLE_HS_CONN_HANDLE_NONE;
     portEXIT_CRITICAL(&s_lock);
@@ -173,8 +218,7 @@ static int gatt__written(uint16_t conn, const struct ble_gatt_error *err, struct
     return 0;
 }
 
-/* The only writes are to Client Characteristic Configuration descriptors.
- * Preserve subscriptions that were present before Explorer opened. */
+/* Preserve subscriptions that were present before Explorer opened. */
 static int gatt__previous(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg) {
     if (!gatt__current(conn, arg)) return BLE_HS_EDONE;
     gatt_watch_t *w = s->watch;
@@ -211,6 +255,7 @@ static void gatt__run(struct ble_npl_event *event) {
     if (running || (!closing && op == IDLE)) return;
     void *arg = (void *)s->token;
     if (closing) {
+        gatt__expire(NULL);
         for (size_t i = 0; i < BRUCE_GATT_MAX_WATCHES; i++) {
             gatt_watch_t *w = &s->watches[i];
             if (!w->changed) continue;
@@ -225,6 +270,10 @@ static void gatt__run(struct ble_npl_event *event) {
     }
     if (op == DISCOVER) {
         gatt__started(ble_gattc_disc_all_svcs(s_conn, gatt__service, arg));
+        return;
+    }
+    if (op == WRITE_VALUE) {
+        gatt__finish(gatt__write());
         return;
     }
     uint16_t handle = s->items[s->index].handle;
@@ -260,7 +309,10 @@ static void gatt__run(struct ble_npl_event *event) {
     }
 }
 
-void bluetooth_gatt__init(void) { ble_npl_event_init(&s_work, gatt__run, NULL); }
+void bluetooth_gatt__init(void) {
+    ble_npl_event_init(&s_work, gatt__run, NULL);
+    s_timer_ready = !ble_npl_callout_init(&s_timer, nimble_port_get_dflt_eventq(), gatt__expire, NULL);
+}
 
 void bluetooth_gatt__notify(uint16_t handle, const struct os_mbuf *value) {
     portENTER_CRITICAL(&s_lock);
@@ -373,6 +425,35 @@ int bluetooth_gatt__open(void) {
     return count;
 }
 
+bruce_result_t bluetooth_gatt__write(int index, const uint8_t *data, size_t length,
+                                     const uint8_t *follow_up, uint32_t delay_ms) {
+    if (!data || !length || length > BRUCE_GATT_SHORT_WRITE || (!!follow_up != !!delay_ms) ||
+        delay_ms > 60000) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_BT);
+    if (result != BRUCE_OK) return result;
+    bruce_process_id_t owner = process__current_id();
+    uint64_t deadline = runtime__now() + delay_ms;
+    uintptr_t token = 0;
+    portENTER_CRITICAL(&s_lock);
+    if (!s || s->closing || s->owner != owner) result = BRUCE_ERR_INVALID_STATE;
+    else if (s->op != IDLE) result = BRUCE_ERR_BUSY;
+    else if (index < 0 || index >= s->count) result = BRUCE_ERR_INVALID_ARGUMENT;
+    else if (s->items[index].restricted) result = BRUCE_ERR_PERMISSION;
+    else if (!(s->items[index].properties & BRUCE_GATT_WRITE_NO_RESPONSE)) result = BRUCE_ERR_UNSUPPORTED;
+    else {
+        s->index = index;
+        s->op = WRITE_VALUE;
+        s->write_deadline = deadline;
+        s->delay_ms = delay_ms;
+        s->write_length = length;
+        memcpy(s->payload, data, length);
+        if (follow_up) memcpy(s->follow_up, follow_up, length);
+        token = s->token;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return token ? gatt__wait(token, NULL) : result;
+}
+
 static bruce_result_t gatt__request(gatt_op_t op, int index, bluetooth_gatt__item_t *item,
                                     bluetooth_gatt__value_t *value) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_BT);
@@ -418,6 +499,8 @@ bruce_result_t bluetooth_gatt__take(bluetooth_gatt__value_t *out) {
     return out ? gatt__request(IDLE, 0, NULL, out) : BRUCE_ERR_INVALID_ARGUMENT;
 }
 #else
+bruce_result_t bluetooth_gatt__write(int index, const uint8_t *data, size_t length,
+                                     const uint8_t *follow_up, uint32_t delay_ms) { return BRUCE_ERR_UNSUPPORTED; }
 void bluetooth_gatt__init(void) {}
 void bluetooth_gatt__connected(uint16_t conn) {}
 void bluetooth_gatt__disconnected(void) {}

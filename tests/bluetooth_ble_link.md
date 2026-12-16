@@ -80,3 +80,25 @@ Bluetooth. On the receiving board open Bluetooth → BLE scan.
    cannot be read or watched and keyboard input still works after exit.
 6. On an IDÅSEN desk, compare Height and Speed with the desk app. A position
    sample of 20 03 F6 FF should decode as 70.00 cm and -1.0 mm/s.
+
+## IDÅSEN profile
+
+Run the host checks with
+`cc -Isrc tests/idasen_profile.c src/modules/bluetooth/idasen.c -o /tmp/idasen-test && /tmp/idasen-test`.
+
+1. With the travel area clear and the physical switch within reach, connect
+   the desk and open Explore services → IKEA IDASEN. Compare the displayed
+   height with the desk app. Verify a nonmatching peripheral has no desk menu.
+2. Choose Up with a brief tap and verify the desk stays still. Hold Select
+   again, release after a small movement and verify it stops. Choose Up again
+   and keep holding the same press: verify it moves and stops on release.
+   Repeat for Down.
+   Check the physical switch if BLE Stop fails. BLE delivery is best effort.
+3. Save two nearby stationary heights. Verify each preset requires another
+   hold and stops on release or near the target. Verify a continuous hold
+   ends after eight seconds and requires another deliberate press.
+4. Disconnect at rest and open BLE Remote. Reconnect the saved desk and
+   verify presets persist without initiating movement. Check that selecting
+   another desk does not reuse the previous desk's heights.
+5. Check `bluetooth desk height` and short `up`, `down` and `stop` actions
+   with the GUI closed and the link ready.

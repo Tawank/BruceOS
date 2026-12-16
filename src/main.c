@@ -151,7 +151,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"wifi",                 "Manage Wi-Fi connections",                                  "Network", wifi_app_main,                8192,  false},
 
     /* Radio - Bluetooth, infrared, NRF24, and other device buses. */
-    {"bluetooth",            "Scan and manage Bluetooth devices",                         "Radio",   bluetooth_app_main,           0,     false},
+    {"bluetooth",            "Scan and manage Bluetooth devices",                         "Radio",   bluetooth_app_main,           8192,  false},
     {"bluetooth_hid_host",   "Connect a Bluetooth keyboard or gamepad to Bruce",          "Radio",   bluetooth_hid_host_app_main,  0,     false},
     {"device_bus",           "Inspect device buses",                                      "Radio",   device_bus_app_main,          3072,  false},
     {"hal",                  "List the board's hardware devices and their state",          "Radio",   hal_app_main,                 3072,  false},

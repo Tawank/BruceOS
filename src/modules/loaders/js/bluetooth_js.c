@@ -1,4 +1,5 @@
 #include "bluetooth_js.h"
+#include "native_helpers_js.h"
 #include "core_sdk/bluetooth_gatt.h"
 #include "core_sdk/bluetooth.h"
 #include "core_sdk/memory.h"
@@ -161,4 +162,19 @@ JSValue native_bleNext(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
 JSValue native_bleClose(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
     bluetooth_gatt__close();
     return JS_UNDEFINED;
+}
+
+JSValue native_bleWrite(JSContext *ctx, JSValue *self, int argc, JSValue *argv) {
+    int index, delay = 0;
+    bool timed = argc > 2 && !JS_IsUndefined(argv[2]);
+    if (argc < 2 || !JS_IsNumber(ctx, argv[0]) || JS_ToInt32(ctx, &index, argv[0]) ||
+        !JS_IsTypedArray(ctx, argv[1]) || (timed && (argc < 4 || !JS_IsTypedArray(ctx, argv[2]) ||
+        !JS_IsNumber(ctx, argv[3]) || JS_ToInt32(ctx, &delay, argv[3]) || delay <= 0)))
+        return JS_ThrowTypeError(ctx, "bluetooth.write(index, bytes[, followUp, delayMs])");
+    size_t length = 0, after_length = 0;
+    const uint8_t *bytes = (const uint8_t *)JS_GetTypedArrayBuffer(ctx, &length, argv[1]);
+    const uint8_t *after = timed ? (const uint8_t *)JS_GetTypedArrayBuffer(ctx, &after_length, argv[2]) : NULL;
+    if (!bytes || (timed && (!after || after_length != length)))
+        return JS_ThrowTypeError(ctx, "Expected equal length byte arrays");
+    return JS_NewInt32(ctx, bluetooth_gatt__write(index, bytes, length, after, delay));
 }

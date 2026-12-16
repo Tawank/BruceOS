@@ -1,4 +1,5 @@
 #include "bluetooth_explorer.h"
+#include "idasen.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -20,10 +21,12 @@
 typedef bluetooth_gatt__value_t value_t;
 typedef bluetooth_gatt__item_t item_t;
 typedef struct {
+    idasen_t desk;
+    bool has_desk;
     int count;
     item_t items[BRUCE_GATT_MAX_ITEMS];
     bool watching[BRUCE_GATT_MAX_ITEMS], pinned[BRUCE_GATT_MAX_ITEMS];
-    char peer[24];
+    char peer[24], address[24];
     value_t value;
     char text[TEXT_SIZE];
     bruce_dialog_choice_t choices[BRUCE_GATT_MAX_ITEMS + 4];
@@ -350,12 +353,148 @@ static void explorer__detail(explorer_t *e, int i) {
     }
 }
 
+static bool desk__select(int32_t code) {
+    return code == BRUCE_INPUT_CODE_SELECT || code == BRUCE_INPUT_CODE_BUTTON_A;
+}
+
+/* Move only during a sustained Select press: the one that chose the menu row
+ * if it is still down, else a fresh one. A tap never moves the desk. Any
+ * other input, including a queued release during a BLE read, ends the hold. */
+static bruce_result_t desk__hold(explorer_t *e, int direction, int target) {
+    char prompt[64];
+    if (target) snprintf(prompt, sizeof(prompt), "Hold Select to %d.%02d cm", target / 100, target % 100);
+    else snprintf(prompt, sizeof(prompt), "Hold Select to move %s", direction > 0 ? "up" : "down");
+    bruce_result_t result = dialog__message_show(BRUCE_DIALOG_INFO, "IDASEN", prompt);
+    if (result != BRUCE_OK) return result;
+    /* The menu acts on press, so the choosing press's release is still due. */
+    bruce_input_event_t key;
+    result = input__read(&key, 250);
+    if (result == BRUCE_OK) {
+        if (key.action != BRUCE_INPUT_RELEASE || !desk__select(key.code)) return BRUCE_ERR_CANCELLED;
+        do {
+            result = input__read(&key, UINT32_MAX);
+            if (result != BRUCE_OK) return result;
+        } while (key.action != BRUCE_INPUT_PRESS);
+        if (!desk__select(key.code)) return BRUCE_ERR_CANCELLED;
+        if (input__read(&key, 250) != BRUCE_ERR_TIMEOUT) return BRUCE_ERR_CANCELLED;
+    } else if (result != BRUCE_ERR_TIMEOUT) return result;
+    result = BRUCE_OK;
+    uint64_t start = runtime__now(), progress = start;
+    int previous = -1;
+    while (runtime__now() - start < 8000) {
+        int height = idasen__height(&e->desk, &e->value);
+        if (height < 0) { result = height; break; }
+        if (!direction) direction = height < target ? 1 : -1;
+        int limit = target ? target : direction > 0 ? 12700 : 6200;
+        if ((limit - height) * direction <= (target ? 50 : 0)) break;
+        if (previous < 0 || (height - previous) * direction > 0) {
+            previous = height;
+            progress = runtime__now();
+        } else if (runtime__now() - progress > 900 || (height - previous) * direction < -10) {
+            result = BRUCE_ERR_INVALID_STATE;
+            break;
+        }
+        snprintf(prompt, sizeof(prompt), "%d.%02d cm  Release to stop", height / 100, height % 100);
+        result = dialog__message_show(BRUCE_DIALOG_INFO, "IDASEN", prompt);
+        if (result != BRUCE_OK || runtime__now() - start >= 8000 ||
+            input__read(&key, 0) != BRUCE_ERR_TIMEOUT) break;
+        result = idasen__move(&e->desk, &e->value, direction);
+        if (result != BRUCE_OK || input__read(&key, 75) != BRUCE_ERR_TIMEOUT) break;
+    }
+    bruce_result_t stopped = idasen__move(&e->desk, NULL, 0);
+    return stopped == BRUCE_OK ? result : stopped;
+}
+
+static void desk__menu(explorer_t *e) {
+    char path[40], height[40], labels[2][40];
+    char last[24];
+    if (!app_config__get_string("bluetooth", "last_desk", "", last, sizeof(last)) || strcmp(last, e->address))
+        explorer__error(app_config__set_string("bluetooth", "last_desk", e->address));
+    snprintf(path, sizeof(path), "desks.%s", e->peer);
+    int presets[2] = {0};
+    app_config__get_int_array("bluetooth", path, presets, 2);
+    size_t selected = 0;
+    for (;;) {
+        int current = idasen__height(&e->desk, &e->value);
+        if (current < 0) { explorer__error(current); return; }
+        snprintf(height, sizeof(height), "Height %d.%02d cm", current / 100, current % 100);
+        for (int i = 0; i < 2; ++i) {
+            const char *name = i ? "Standing" : "Sitting";
+            if (presets[i] >= 6200 && presets[i] <= 12700)
+                snprintf(labels[i], sizeof(labels[i]), "%s %d.%02d cm", name, presets[i] / 100, presets[i] % 100);
+            else {
+                presets[i] = 0;
+                snprintf(labels[i], sizeof(labels[i]), "%s (unset)", name);
+            }
+        }
+        const bruce_dialog_choice_t rows[] = {
+            {.label = "Up"}, {.label = "Down"}, {.label = "Stop"},
+            {.label = labels[0]}, {.label = labels[1]}, {.label = "Save sitting height"},
+            {.label = "Save standing height"}, {.label = "Refresh height"}, {.label = "Back"},
+        };
+        if (explorer__choose("IKEA IDASEN", height, rows, 9, &selected) != BRUCE_OK || selected == 8) return;
+        bruce_result_t result = BRUCE_OK;
+        if (selected < 2) result = desk__hold(e, selected ? -1 : 1, 0);
+        else if (selected == 2) result = idasen__move(&e->desk, NULL, 0);
+        else if (selected < 5) {
+            int target = presets[selected - 3];
+            if (target) result = desk__hold(e, 0, target);
+            else (void)dialog__message(BRUCE_DIALOG_INFO, "IDASEN", "Save this height first");
+        } else if (selected < 7) {
+            current = idasen__height(&e->desk, &e->value);
+            if (current < 0) result = current;
+            else if (explorer__le16(e->value.data + 2)) result = BRUCE_ERR_BUSY;
+            else {
+                int saved[] = {presets[0], presets[1]};
+                saved[selected - 5] = current;
+                result = app_config__set_int_array("bluetooth", path, saved, 2);
+                if (result == BRUCE_OK) memcpy(presets, saved, sizeof(saved));
+            }
+        }
+        explorer__error(result);
+    }
+}
+
+int bluetooth_explorer__desk(const char *action) {
+    if (!action || (strcmp(action, "height") && strcmp(action, "up") &&
+                    strcmp(action, "down") && strcmp(action, "stop"))) return BRUCE_ERR_INVALID_ARGUMENT;
+    int result = bluetooth_gatt__open();
+    if (result < 0) return result;
+    idasen_t desk;
+    value_t *value = NULL;
+    if (!idasen__detect(&desk, result)) result = BRUCE_ERR_UNSUPPORTED;
+    else if (!strcmp(action, "stop")) result = idasen__move(&desk, NULL, 0);
+    else if ((value = memory__calloc(1, sizeof(*value))) == NULL) result = BRUCE_ERR_NO_MEMORY;
+    else {
+        int height = idasen__height(&desk, value);
+        if (height < 0) result = height;
+        else if (!strcmp(action, "height")) {
+            stdio__printf("%d.%02d cm\n", height / 100, height % 100);
+            result = BRUCE_OK;
+        } else {
+            result = idasen__move(&desk, value, !strcmp(action, "up") ? 1 : -1);
+            if (result == BRUCE_OK) {
+                result = runtime__delay(200);
+                int stopped = idasen__move(&desk, NULL, 0);
+                if (stopped != BRUCE_OK) result = stopped;
+            }
+        }
+    }
+    memory__free(value);
+    bluetooth_gatt__close();
+    return result;
+}
+
 static void explorer__browse(explorer_t *e, bool remote) {
     int service = -1;
     size_t selected = 0, parent = 0;
     for (;;) {
         int n = 0;
         bool watching = false;
+        if (service < 0 && e->has_desk) {
+            e->indices[n] = -3;
+            e->choices[n++] = (bruce_dialog_choice_t){.label = "IKEA IDASEN"};
+        }
         for (int i = 0; i < e->count; ++i) {
             item_t *item = &e->items[i];
             watching |= e->watching[i];
@@ -381,7 +520,8 @@ static void explorer__browse(explorer_t *e, bool remote) {
             if (service < 0) return;
             service = -1;
             selected = parent;
-        } else if (i == -1) explorer__monitor(e);
+        } else if (i == -3) desk__menu(e);
+        else if (i == -1) explorer__monitor(e);
         else if (e->items[i].service == i) {
             parent = selected;
             selected = 0;
@@ -392,6 +532,7 @@ static void explorer__browse(explorer_t *e, bool remote) {
 
 static int explorer__terminal(explorer_t *e, bool remote, int index, bool monitor) {
     if (index < 0) {
+        if (remote && e->has_desk) stdio__printf("IKEA IDASEN (bluetooth desk height)\n");
         for (int i = 0; i < e->count; ++i) {
             if (remote && !e->pinned[i]) continue;
             item_t *item = &e->items[i];
@@ -427,6 +568,8 @@ int bluetooth_explorer__run(bool gui, bool remote, int index, bool monitor) {
         result = bluetooth__link_status(&link);
         if (result == BRUCE_OK) {
             const uint8_t *a = link.device.address;
+            snprintf(e->address, sizeof(e->address), "%u/%02X:%02X:%02X:%02X:%02X:%02X",
+                     link.device.address_type, a[0], a[1], a[2], a[3], a[4], a[5]);
             snprintf(e->peer, sizeof(e->peer), "p%u_%02X%02X%02X%02X%02X%02X",
                      link.device.address_type, a[0], a[1], a[2], a[3], a[4], a[5]);
         }
@@ -435,7 +578,10 @@ int bluetooth_explorer__run(bool gui, bool remote, int index, bool monitor) {
             result = bluetooth_gatt__item(i, &e->items[i]);
             explorer__flags(e->flags[i], e->items[i].properties);
         }
-        if (result == BRUCE_OK && (gui || remote)) result = explorer__pins(e, false);
+        if (result == BRUCE_OK && (gui || remote)) {
+            e->has_desk = idasen__detect(&e->desk, count);
+            result = explorer__pins(e, false);
+        }
         if (result == BRUCE_OK) {
             if (gui) explorer__browse(e, remote);
             else result = explorer__terminal(e, remote, index, monitor);

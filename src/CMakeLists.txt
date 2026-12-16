@@ -218,6 +218,7 @@ idf_component_register(SRCS
                     "modules/bnu/bnu_compress_app.c"
                     "modules/bnu/bnu_archive_app.c"
                     "modules/bluetooth/bluetooth_app.c"
+                    "modules/bluetooth/idasen.c"
                     "modules/bluetooth/bluetooth_explorer.c"
                     "modules/bluetooth_hid_host/bluetooth_hid_host_app.c"
                     "hal/hal.c"
@@ -759,6 +760,7 @@ target_include_directories(bruce_sdk_builtin_webui_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}/modules/webui")
 
 add_library(bruce_sdk_builtin_bluetooth_check OBJECT "modules/bluetooth/bluetooth_app.c"
+            "modules/bluetooth/idasen.c"
             "modules/bluetooth/bluetooth_explorer.c")
 target_include_directories(bruce_sdk_builtin_bluetooth_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"

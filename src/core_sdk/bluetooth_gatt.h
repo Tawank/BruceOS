@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "core_sdk/result.h"
 
@@ -73,3 +74,20 @@ bruce_result_t bluetooth_gatt__take(bluetooth_gatt__value_t *out);
 
 /** @brief End this process's session and restore its subscriptions without disconnecting. */
 void bluetooth_gatt__close(void);
+
+/** Short writes fit even the minimum ATT MTU. */
+#define BRUCE_GATT_SHORT_WRITE 20
+
+/**
+ * @brief Write without response, optionally scheduling a follow-up on the same characteristic.
+ * @param index Writable characteristic in the current session.
+ * @param data Bytes to send now.
+ * @param length Number of bytes in each payload, from 1 to 20.
+ * @param follow_up Optional bytes sent on expiry or session close. NULL cancels a pending follow-up on successful write.
+ * @param delay_ms Delay before follow-up, or zero when follow_up is NULL.
+ * One timer per session. Renewals must use the same characteristic.
+ * Delivery is best effort. Disconnection discards pending writes.
+ * @permission bt
+ */
+bruce_result_t bluetooth_gatt__write(int index, const uint8_t *data, size_t length,
+                                     const uint8_t *follow_up, uint32_t delay_ms);
