@@ -270,7 +270,9 @@ JSValue native_httpFetch(JSContext *ctx, JSValue *this_val, int argc, JSValue *a
             JS_NewUint8ArrayCopy(ctx, (const uint8_t *)http_response.body, http_response.body_len)
         );
     } else if (return_response_type == 2 && http_response.body_len > 0) {
-        JSValue json_body = JS_Eval(ctx, http_response.body, http_response.body_len, "<http>", JS_EVAL_JSON);
+        /* JS_Parse, not JS_Eval: with JS_EVAL_JSON the parse already returns
+         * the value, and JS_Eval would then try to run it as code and throw. */
+        JSValue json_body = JS_Parse(ctx, http_response.body, http_response.body_len, "<http>", JS_EVAL_JSON);
         if (JS_IsException(json_body)) {
             JSValue ex = JS_GetException(ctx);
             JS_PrintValueF(ctx, ex, JS_DUMP_LONG);

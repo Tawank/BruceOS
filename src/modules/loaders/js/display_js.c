@@ -1,4 +1,5 @@
 #include "display_js.h"
+#include "js_state.h"
 
 #include <string.h>
 
@@ -77,7 +78,6 @@ JSValue native_setTextSize(JSContext *ctx, JSValue *this_val, int argc, JSValue 
 
 /* Legacy setTextAlign(align, baseline): 0/"left", 1/"center", 2/"right", applied
  * to drawText()/drawString(); the baseline is not supported. */
-static int s_text_align;
 
 JSValue native_setTextAlign(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
@@ -85,7 +85,7 @@ JSValue native_setTextAlign(JSContext *ctx, JSValue *this_val, int argc, JSValue
     JSCStringBuf buf;
     const char *name = argc > 0 && JS_IsString(ctx, argv[0]) ? JS_ToCString(ctx, argv[0], &buf) : NULL;
     if (name != NULL) align = strcmp(name, "center") == 0 ? 1 : strcmp(name, "right") == 0 ? 2 : 0;
-    s_text_align = align >= 0 && align <= 2 ? align : 0;
+    js_state(ctx)->text_align = (uint8_t)(align >= 0 && align <= 2 ? align : 0);
     return JS_UNDEFINED;
 }
 
@@ -100,9 +100,10 @@ JSValue native_drawString(JSContext *ctx, JSValue *this_val, int argc, JSValue *
     int x = native_arg_int(ctx, argc, argv, 1, 0);
     int y = native_arg_int(ctx, argc, argv, 2, 0);
     if (s != NULL) {
-        if (s_text_align == 1) {
+        uint8_t align = js_state(ctx)->text_align;
+        if (align == 1) {
             display__draw_centre_string(s, (int16_t)x, (int16_t)y);
-        } else if (s_text_align == 2) {
+        } else if (align == 2) {
             display__draw_right_string(s, (int16_t)x, (int16_t)y);
         } else {
             display__set_cursor((int16_t)x, (int16_t)y);

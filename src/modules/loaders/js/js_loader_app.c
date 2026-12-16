@@ -24,6 +24,7 @@
 #include "icon_js.h"    // IWYU pragma: export
 #include "ir_js.h"      // IWYU pragma: export
 #include "js_source.h"
+#include "js_state.h"
 #include "js_stdlib.h"       // IWYU pragma: export
 #include "keyboard_js.h"     // IWYU pragma: export
 #include "notification_js.h" // IWYU pragma: export
@@ -56,6 +57,7 @@ typedef struct {
     uint16_t color_primary;
     uint16_t color_secondary;
     uint16_t color_background;
+    js_state_t state;
 } js_loader_process_ctx_t;
 
 static const char *js_loader__basename(const char *path) {
@@ -182,6 +184,7 @@ static int js__app_main(void *context) {
         return BRUCE_ERR_NO_MEMORY;
     }
 
+    JS_SetContextOpaque(js_ctx, &ctx->state);
     js_loader__define_legacy_globals(js_ctx, ctx);
 
     JSValue val = JS_Eval(js_ctx, script, script_len, ctx->path, 0);
@@ -372,5 +375,12 @@ int js_loader__app_main(int argc, char **argv) {
     if (process__snapshot(process__current_id(), &snapshot) == BRUCE_OK) {
         mode = snapshot.state == BRUCE_PROCESS_BACKGROUND ? BRUCE_LAUNCH_BACKGROUND : BRUCE_LAUNCH_FOREGROUND;
     }
-    return js_loader__open(path, arg[0] != '\0' ? arg : NULL, mode, NULL, 0);
+    /* Pass GUI=1 on, as the ELF loader does: the script process's GUI flag
+     * comes from this list only, and without it its permission prompts and
+     * dialogs go to the terminal. */
+    const bruce_environment_variable_t gui_env[] = {
+        {.name = "GUI", .value = "1"}
+    };
+    bool gui = runtime__is_gui_requested();
+    return js_loader__open(path, arg[0] != '\0' ? arg : NULL, mode, gui ? gui_env : NULL, gui ? 1u : 0u);
 }
