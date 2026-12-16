@@ -1,8 +1,8 @@
 #pragma once
 
 /*
- * Bounded cache of inline images, keyed by URL. Only the navigation logo
- * loads automatically. The renderer borrows fitted bitmaps and marks visible
+ * Bounded cache of inline images, keyed by URL. Navigation logos and visible App Store
+ * thumbnails load automatically. The renderer borrows fitted bitmaps and marks visible
  * GIFs for playback. Frame decoding runs in the app loop, outside layout and
  * drawing. Each slot keeps the original
  * fetched bytes around (see browser_image_cache__save()/__raw()) so a loaded

@@ -13,6 +13,8 @@
 #include "browser_layout.h"
 #include "browser_page.h"
 #include "browser_render.h"
+#include "browser_store.h"
+#include "core_sdk/config.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/display.h"
 #include "core_sdk/input.h"
@@ -253,7 +255,13 @@ static void browser_app__step(browser_app_state_t *state) {
 
     const char *image_url = NULL;
     if (browser_image_cache__poll(state->image_cache, &image_url)) {
-        if (state->doc->logo_image >= 0 && strcmp(image_url, state->doc->images[state->doc->logo_image].url) == 0) {
+        if (strncmp(image_url, BROWSER_STORE_LOGOS, sizeof(BROWSER_STORE_LOGOS) - 1) == 0 &&
+            browser_store__matches(state->doc->url)) {
+            const image_bitmap_t *icon;
+            browser_image_cache__get(state->image_cache, image_url, BROWSER_STORE_ICON_SIZE,
+                                     BROWSER_STORE_ICON_SIZE, config__get_color_surface(), &icon);
+        } else if (state->doc->logo_image >= 0 &&
+                   strcmp(image_url, state->doc->images[state->doc->logo_image].url) == 0) {
             browser_app__load_logo(state);
         } else {
             (void)notification__dismiss();
@@ -777,7 +785,12 @@ static void browser_app__open_selected(browser_app_state_t *state) {
             browser_app__open_menu(state);
             return;
         }
-        const char *url = state->doc->links[state->view.selected_link].url;
+        const browser_link_t *link = &state->doc->links[state->view.selected_link];
+        if (link->is_info) {
+            (void)dialog__message(BRUCE_DIALOG_INFO, link->info.title, link->info.message);
+            return;
+        }
+        const char *url = link->url;
         if (!browser_app__scroll_to_fragment(state, url)) browser_app__navigate(state, url, true);
     } else if (state->view.selected_image >= 0) {
         const char *url = state->doc->images[state->view.selected_image].url;

@@ -61,7 +61,9 @@ static void browser_debug__dump_items(const browser_document_t *doc) {
             printf(" text=\"%.*s\"", (int)item->text_len, doc->text_pool + item->text_offset);
         }
         if (item->link_index >= 0 && (size_t)item->link_index < doc->link_count) {
-            printf(" link_url=\"%s\"", doc->links[item->link_index].url);
+            const browser_link_t *link = &doc->links[item->link_index];
+            if (link->is_info) printf(" details=\"%s\"", link->info.title);
+            else printf(" link_url=\"%s\"", link->url);
         }
         if (item->kind == BROWSER_ITEM_IMAGE && item->image_index >= 0 &&
             (size_t)item->image_index < doc->image_count) {

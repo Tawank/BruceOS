@@ -1,8 +1,7 @@
 #pragma once
 
-/* Fetches one page over HTTP and streams it directly into a browser_document_t
- * through core_sdk/html.h -- the raw HTML body is never buffered whole in
- * memory, only the compact extracted content is kept. */
+/* Streams a page into a browser_document_t through core_sdk/html.h or
+ * the native Bruce App Store catalog reader. */
 
 #include <stdbool.h>
 #include <stddef.h>

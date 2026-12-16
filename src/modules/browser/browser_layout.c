@@ -2,6 +2,8 @@
 
 #include <math.h>
 
+#include "browser_store.h"
+
 #include "core_sdk/memory.h"
 
 #define BROWSER_LAYOUT_LINE_GAP 2
@@ -724,7 +726,24 @@ int browser_layout__walk(
         const browser_item_t *item = &doc->items[i];
         if (item->nav_group && doc->menu_link >= 0) continue;
         switch (item->kind) {
-        case BROWSER_ITEM_TEXT: browser_layout__text(walk, i, char_width, char_height, font_scale_delta); break;
+        case BROWSER_ITEM_TEXT: {
+            if (item->link_index < 0 || !doc->links[item->link_index].is_info) {
+                browser_layout__text(walk, i, char_width, char_height, font_scale_delta);
+                break;
+            }
+            if (walk->x || walk->row_count) browser_layout__end_row(walk, base_line_height);
+            float scale = browser_layout__item_scale(doc, item, font_scale_delta);
+            int height = (int)ceilf(char_height * scale) + 2 * char_height + 8;
+            if (height < BROWSER_STORE_ICON_SIZE) height = BROWSER_STORE_ICON_SIZE;
+            browser_layout_token_t card = {
+                .item_index = i, .y = walk->y, .width = width, .line_height = height + 16,
+                .text = doc->text_pool + item->text_offset, .text_len = item->text_len,
+                .scale = scale, .link_index = item->link_index, .image_index = -1,
+            };
+            visitor(&card, context);
+            walk->y += card.line_height;
+            break;
+        }
         case BROWSER_ITEM_NAV_HEADER: {
             if (walk->x || walk->row_count) browser_layout__end_row(walk, base_line_height);
             int button = width < BROWSER_NAV_BUTTON_WIDTH ? width : BROWSER_NAV_BUTTON_WIDTH;

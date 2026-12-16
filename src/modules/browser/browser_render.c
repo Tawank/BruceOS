@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "browser_layout.h"
+#include "browser_store.h"
 #include "core_sdk/config.h"
 #include "core_sdk/display.h"
 #include "core_sdk/memory.h"
@@ -240,6 +241,8 @@ typedef struct {
     browser_image_cache_t *image_cache;
     int y_top;
     int view_height;
+    unsigned card_count;
+    const browser_link_t *next_logo;
 } browser_render__draw_context_t;
 
 static void browser_render__draw_placeholder(
@@ -417,6 +420,82 @@ static void browser_render__draw_nav_header(
     }
 }
 
+static void browser_render__card_line(
+    const char *text, size_t len, int x, int y, int columns, float scale, bruce_display_color_t color
+) {
+    if (columns <= 0) return;
+    char line[128];
+    size_t n = 0;
+    while (n < len && columns > 0) {
+        size_t end = n + 1;
+        while (end < len && ((unsigned char)text[end] & 0xc0) == 0x80) ++end;
+        if (end >= sizeof(line) || (columns == 1 && end < len)) {
+            if (n >= 2 && (unsigned char)line[n - 1] < 128 && (unsigned char)line[n - 2] < 128) {
+                line[n - 2] = line[n - 1] = '.';
+            }
+            line[n++] = '.';
+            break;
+        }
+        memcpy(line + n, text + n, end - n);
+        n = end;
+        --columns;
+    }
+    line[n] = 0;
+    (void)display__set_text_size(scale);
+    (void)display__set_text_color(color);
+    (void)display__draw_string(line, x, y);
+}
+
+static void browser_render__card(browser_render__draw_context_t *ctx, const browser_layout_token_t *t, int y) {
+    const browser_link_t *link = &ctx->doc->links[t->link_index];
+    const browser_render__theme_t *theme = ctx->theme;
+    int x = BROWSER_CONTENT_MARGIN, w = t->width, h = t->line_height - 4;
+    y += 2;
+    bool selected = ctx->view->selected_link == t->link_index;
+    if (ctx->view->cursor.text) {
+        const char *cursor = ctx->view->cursor.text;
+        const char *anchor = ctx->view->anchor.text ? ctx->view->anchor.text : cursor;
+        selected = (t->text >= anchor && t->text <= cursor) || (t->text >= cursor && t->text <= anchor);
+    }
+    (void)display__fill_round_rect(x, y, w, h, 6, theme->surface);
+    (void)display__draw_round_rect(x, y, w, h, 6, selected ? theme->primary : theme->border);
+    (void)display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
+    int16_t cw, ch;
+    browser_render__metrics(&cw, &ch);
+    const int size = BROWSER_STORE_ICON_SIZE;
+    int left = x + 6, top = y + (h - size) / 2;
+    if (w >= size + 8 * cw) {
+        const image_bitmap_t *icon = NULL;
+        char url[BROWSER_URL_MAX];
+        /* Never cancel another card's request or cycle more URLs than the cache can hold. */
+        if (ctx->card_count++ < BROWSER_IMAGE_CACHE_SLOTS && browser_store__logo_url(link->info.slug, url)) {
+            if (browser_image_cache__peek(ctx->image_cache, url, &icon) == BRUCE_ERR_NOT_FOUND &&
+                !ctx->next_logo) ctx->next_logo = link;
+        }
+        if (icon) {
+            (void)display__draw_rgb_bitmap(left + (size - icon->width) / 2, top + (size - icon->height) / 2,
+                                           icon->pixels, icon->width, icon->height);
+        } else {
+            (void)display__fill_round_rect(left, top, size, size, 5, theme->background);
+            size_t first = 1;
+            while (first < t->text_len && ((unsigned char)t->text[first] & 0xc0) == 0x80) ++first;
+            browser_render__card_line(t->text, first, left + size / 2 - cw, top + size / 2 - ch, 1, 2, theme->primary);
+        }
+        left += size + 8;
+    }
+    int width = x + w - left - 6;
+    int title_h = (int)ceilf(ch * t->scale);
+    int row = y + (h - title_h - 2 * ch - 8) / 2;
+    browser_render__card_line(t->text, t->text_len, left, row, width / ceilf(cw * t->scale),
+                              t->scale, selected ? theme->primary : theme->text);
+    const char *meta = link->info.message;
+    size_t len = strcspn(meta, "\n");
+    row += title_h + 4;
+    browser_render__card_line(meta, len, left, row, width / cw, 1, theme->secondary);
+    const char *desc = meta + len + strspn(meta + len, "\n");
+    browser_render__card_line(desc, strcspn(desc, "\r\n"), left, row + ch + 4, width / cw, 1, theme->text_muted);
+}
+
 static void browser_render__token_visitor(const browser_layout_token_t *token, void *context) {
     browser_render__draw_context_t *ctx = context;
     if (token->block) return;
@@ -426,6 +505,8 @@ static void browser_render__token_visitor(const browser_layout_token_t *token, v
     if (ctx->doc->items[token->item_index].kind == BROWSER_ITEM_NAV_HEADER)
         browser_render__draw_nav_header(ctx, token, screen_y);
     else if (token->image_index >= 0) browser_render__draw_image_token(ctx, token, screen_y);
+    else if (token->link_index >= 0 && ctx->doc->links[token->link_index].is_info)
+        browser_render__card(ctx, token, screen_y);
     else if (token->text_len > 0) browser_render__draw_text_token(ctx, token, screen_y);
 }
 
@@ -606,7 +687,15 @@ bruce_result_t browser_render__draw(
         browser_render__draw_chrome(doc, history, -1, &theme, view->chrome_focus);
     }
 
-    return display__present();
+    result = display__present();
+    if (ctx.next_logo && !browser_image_cache__loading(image_cache)) {
+        char url[BROWSER_URL_MAX];
+        const image_bitmap_t *icon;
+        if (browser_store__logo_url(ctx.next_logo->info.slug, url))
+            browser_image_cache__get(image_cache, url, BROWSER_STORE_ICON_SIZE, BROWSER_STORE_ICON_SIZE,
+                                     theme.surface, &icon);
+    }
+    return result;
 }
 
 bruce_result_t browser_render__draw_loading(

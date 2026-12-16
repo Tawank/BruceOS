@@ -335,7 +335,11 @@ bruce_result_t browser_image_cache__peek(
 
     browser_image_cache_slot_t *slot = browser_image_cache__find(cache, url);
     if (slot == NULL) return BRUCE_ERR_NOT_FOUND;
-    if (slot->failed) return slot->failure;
+    if (slot->failed) {
+        if (runtime__now() >= slot->retry_at_ms) return BRUCE_ERR_NOT_FOUND;
+        slot->last_used = ++cache->clock;
+        return slot->failure;
+    }
     if (slot->bitmap.pixels == NULL) {
         return slot->bitmap_failed ? slot->bitmap_failure : BRUCE_ERR_NOT_FOUND;
     }

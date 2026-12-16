@@ -114,7 +114,15 @@ typedef struct {
 } browser_item_style_t;
 
 typedef struct {
-    char url[BROWSER_URL_MAX];
+    bool is_info; /* Local detail popup instead of a network destination. */
+    union {
+        char url[BROWSER_URL_MAX];
+        struct {
+            char title[48];
+            char slug[96];
+            char message[BROWSER_URL_MAX - 144];
+        } info;
+    };
 } browser_link_t;
 
 typedef struct {
@@ -233,6 +241,7 @@ bool browser_ext__reserve(
  * `link_index`, or -1 once BROWSER_MAX_LINKS is reached (the surrounding text
  * still renders, just without a clickable target). */
 int browser_document__add_link(browser_document_t *doc, const char *url);
+int browser_document__add_target(browser_document_t *doc, const browser_link_t *target);
 
 /* Registers an image reference as its own item. Silently dropped once
  * BROWSER_MAX_IMAGES or BROWSER_MAX_ITEMS is reached. */

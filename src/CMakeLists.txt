@@ -301,6 +301,7 @@ idf_component_register(SRCS
                      "modules/browser/browser_layout.c"
                      "modules/browser/browser_page.c"
                      "modules/browser/browser_render.c"
+                     "modules/browser/browser_store.c"
                      "modules/browser/browser_style.c"
                      "modules/input/input_app.c"
                     "modules/input/input_buttons.c"
@@ -833,10 +834,12 @@ add_library(bruce_sdk_builtin_browser_check OBJECT
             "modules/browser/browser_layout.c"
             "modules/browser/browser_page.c"
             "modules/browser/browser_render.c"
+            "modules/browser/browser_store.c"
             "modules/browser/browser_style.c")
 target_include_directories(bruce_sdk_builtin_browser_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
-                           "${CMAKE_CURRENT_LIST_DIR}/modules/browser")
+                           "${CMAKE_CURRENT_LIST_DIR}/modules/browser"
+                           "${CMAKE_CURRENT_LIST_DIR}/../managed_components/espressif__cjson/cJSON")
 
 add_library(bruce_sdk_builtin_image_loader_check OBJECT "modules/loaders/image/image_loader_app.c")
 target_include_directories(bruce_sdk_builtin_image_loader_check PRIVATE

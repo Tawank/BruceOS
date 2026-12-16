@@ -7,6 +7,7 @@
 
 #include "browser_css.h"
 #include "browser_style.h"
+#include "browser_store.h"
 #include "core_sdk/config.h"
 #include "core_sdk/display.h"
 #include "core_sdk/html.h"
@@ -54,6 +55,7 @@
 
 typedef struct {
     browser_document_t *doc;
+    browser_store_t *store;
     bruce_html_parser_t *parser;
     /* Both NULL when CSS couldn't be set up: the page then shows unstyled. */
     browser_css_t *css;
@@ -417,7 +419,8 @@ bool browser_page__normalize_url(const char *raw_url, char *out_url, size_t out_
 static void browser_page__finish(browser_page_load_t *load) {
     if (load->done) return;
     load->done = true;
-    (void)html__parser_finish(load->state.parser);
+    if (load->state.store) browser_store__finish(load->state.store, load->status_code);
+    else (void)html__parser_finish(load->state.parser);
     /* Close what the page left open, so every block has its end. */
     if (load->state.style != NULL) {
         browser_page__close_elements(&load->state, browser_style__open_count(load->state.style), false);
@@ -435,6 +438,7 @@ static void browser_page__set_theme(browser_page_event_state_t *state) {
 }
 
 static void browser_page__free_state(browser_page_event_state_t *state) {
+    if (state->store) browser_store__destroy(state->store);
     if (state->parser != NULL) html__parser_destroy(state->parser);
     browser_style__destroy(state->style);
     browser_css__destroy(state->css);
@@ -452,25 +456,35 @@ browser_page__load_start(const char *url, browser_document_t *doc, browser_page_
     if (load == NULL) return BRUCE_ERR_NO_MEMORY;
     load->state.doc = doc;
     load->state.current_link = -1;
-    bruce_result_t result = html__parser_create(url, browser_page__on_event, &load->state, &load->state.parser);
-    if (result != BRUCE_OK) {
-        memory__free(load);
-        return result;
-    }
-    bruce_memory_stats_t stats = {0};
-    bool psram = memory__get_stats(&stats) == BRUCE_OK && stats.psram_total > 0;
-    load->state.sheet_max = psram ? BROWSER_PAGE_PSRAM_SHEETS : BROWSER_PAGE_SMALL_SHEETS;
-    load->sheet_bytes = psram ? BROWSER_PAGE_PSRAM_SHEET_BYTES : BROWSER_PAGE_SMALL_SHEET_BYTES;
-    load->css_left = psram ? BROWSER_PAGE_PSRAM_CSS_BYTES : BROWSER_PAGE_SMALL_CSS_BYTES;
-    load->hold_max = psram ? BROWSER_PAGE_PSRAM_HOLD_BYTES : BROWSER_PAGE_SMALL_HOLD_BYTES;
-    /* Without CSS the page still loads, just unstyled. */
-    if (browser_css__create(display__width(), display__height(), &load->state.css) == BRUCE_OK &&
-        browser_style__create(load->state.css, &load->state.style) == BRUCE_OK) {
-        html__parser_report_elements(load->state.parser, true);
-        browser_page__set_theme(&load->state);
+    bruce_result_t result;
+    if (browser_store__matches(url)) {
+        load->state.store = browser_store__create(doc);
+        if (!load->state.store) {
+            memory__free(load);
+            return BRUCE_ERR_NO_MEMORY;
+        }
+        url = BROWSER_STORE_FEED;
     } else {
-        browser_css__destroy(load->state.css);
-        load->state.css = NULL;
+        result = html__parser_create(url, browser_page__on_event, &load->state, &load->state.parser);
+        if (result != BRUCE_OK) {
+            memory__free(load);
+            return result;
+        }
+        bruce_memory_stats_t stats = {0};
+        bool psram = memory__get_stats(&stats) == BRUCE_OK && stats.psram_total > 0;
+        load->state.sheet_max = psram ? BROWSER_PAGE_PSRAM_SHEETS : BROWSER_PAGE_SMALL_SHEETS;
+        load->sheet_bytes = psram ? BROWSER_PAGE_PSRAM_SHEET_BYTES : BROWSER_PAGE_SMALL_SHEET_BYTES;
+        load->css_left = psram ? BROWSER_PAGE_PSRAM_CSS_BYTES : BROWSER_PAGE_SMALL_CSS_BYTES;
+        load->hold_max = psram ? BROWSER_PAGE_PSRAM_HOLD_BYTES : BROWSER_PAGE_SMALL_HOLD_BYTES;
+        /* Without CSS the page still loads, just unstyled. */
+        if (browser_css__create(display__width(), display__height(), &load->state.css) == BRUCE_OK &&
+            browser_style__create(load->state.css, &load->state.style) == BRUCE_OK) {
+            html__parser_report_elements(load->state.parser, true);
+            browser_page__set_theme(&load->state);
+        } else {
+            browser_css__destroy(load->state.css);
+            load->state.css = NULL;
+        }
     }
 
     const char *headers[] = {"User-Agent", BROWSER_PAGE_USER_AGENT};
@@ -521,7 +535,10 @@ static bool browser_page__read_html(browser_page_load_t *load, char *chunk, bool
         http__request_read(load->job, chunk, BROWSER_PAGE_READ_CHUNK, &len, &load->status_code);
     if (result == BRUCE_OK && len > 0) {
         load->received += len;
-        if (hold_only) browser_page__hold(load, chunk, len);
+        if (load->state.store) {
+            if (load->status_code >= 200 && load->status_code < 300)
+                browser_store__feed(load->state.store, chunk, len);
+        } else if (hold_only) browser_page__hold(load, chunk, len);
         else browser_page__parse(load, chunk, len);
         return true;
     }

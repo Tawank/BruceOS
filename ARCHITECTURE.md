@@ -1514,7 +1514,17 @@ current scrolled page, highlighting the selected link. Selecting or tapping
 the URL bar opens Favourites with Cancel, Enter URL, the Bruce homepage,
 Bruce Wiki, Bruce Forum, Bruce App Store, ESP-IDF documentation for ESP32
 and Hackaday. The `g` shortcut and Go to URL in the page menu open
-the editor directly. The browser replaces
+the editor directly.
+
+For `bruce.computer/appstore`, the browser streams the official App Store
+release catalog and groups full-width cards by category. Cards show the app
+name, author, version and a description preview. Visible logos load one at
+a time through the image cache, with the app initial as a fallback. The hamburger menu
+jumps to category headings. Selecting an entry shows its author, version
+and description locally. The catalog is read-only and keeps the App Store
+URL in browser history.
+
+The browser replaces
 navigation regions with one compact header. It fetches the site logo in the
 background and shows the page title as a fallback. Selecting the hamburger
 button or pressing `n` opens a navigation popup. Nested navigation sections

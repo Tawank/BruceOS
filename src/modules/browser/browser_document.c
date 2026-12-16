@@ -218,6 +218,9 @@ static size_t browser_document__fold_repeated_text(
 
     const browser_item_t *prev_item = &doc->items[idx];
     if (prev_item->nav_group != doc->nav_group) return fold_at;
+    /* Separate catalog entries can share a name but have different details. */
+    if (*link_index >= 0 && (size_t)*link_index < doc->link_count && doc->links[*link_index].is_info)
+        return fold_at;
     const char *prev = doc->text_pool + prev_item->text_offset;
     size_t prev_len = prev_item->text_len;
     size_t new_len = len;
@@ -359,14 +362,19 @@ int browser_document__add_link(browser_document_t *doc, const char *url) {
     memset(&link, 0, sizeof(link));
     snprintf(link.url, sizeof(link.url), "%s", url);
 
+    return browser_document__add_target(doc, &link);
+}
+
+int browser_document__add_target(browser_document_t *doc, const browser_link_t *target) {
+    if (!doc || !target) return -1;
     if (!browser_ext__reserve(
-            (const void **)&doc->links, &doc->link_cap, doc->link_count * sizeof(link), sizeof(link),
-            BROWSER_INITIAL_LINK_CAP * sizeof(link), doc->link_max * sizeof(link)
+            (const void **)&doc->links, &doc->link_cap, doc->link_count * sizeof(*target), sizeof(*target),
+            BROWSER_INITIAL_LINK_CAP * sizeof(*target), doc->link_max * sizeof(*target)
         )) {
         doc->truncated = true;
         return -1;
     }
-    if (memory__external_memcpy(doc->links, doc->link_count * sizeof(link), &link, sizeof(link)) != BRUCE_OK) {
+    if (memory__external_memcpy(doc->links, doc->link_count * sizeof(*target), target, sizeof(*target)) != BRUCE_OK) {
         doc->truncated = true;
         return -1;
     }
