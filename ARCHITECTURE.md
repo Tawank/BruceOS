@@ -1285,13 +1285,15 @@ match that common format are not guessed. All accepted HID reports enter Bruce
 only through `input__inject()`; modules never receive ESP-IDF Bluetooth handles.
 
 The other way around, `bluetooth_hid_device__*` makes Bruce a Bluetooth LE
-keyboard, mouse and gamepad on NimBLE targets (`core/bluetooth/bluetooth_hid_device.c`). Its GATT
+keyboard, mouse, gamepad and media keys on NimBLE targets (`core/bluetooth/bluetooth_hid_device.c`). Its GATT
 services are added when the stack starts, since the host takes none later, but
 Bruce only advertises between start and stop, for the one process that started
 it. Pairing needs no code. NimBLE holds the pairings in RAM; Core copies them to
 the `bt_keyboard` NVS namespace, so no sdkconfig option is needed. The
-`input_bridge` app types through it or over USB, and forwards a touchscreen as a touchpad and,
-over Bluetooth, a keyboard, mouse or gamepad plugged into Bruce.
+`input_bridge` app types through it or over USB, sends media keys (`--keys media`,
+the launcher's Bluetooth > Media Commands), and forwards a touchscreen as a touchpad and,
+over Bluetooth, a keyboard, mouse or gamepad plugged into Bruce. The media keys are report 4,
+after the others: a host paired before it must forget Bruce and pair again to see it.
 
 ## USB modes
 

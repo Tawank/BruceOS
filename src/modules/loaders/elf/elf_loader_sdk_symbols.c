@@ -2106,6 +2106,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(usb__hid_type),
     ESP_ELFSYM_EXPORT(usb__hid_mouse),
     ESP_ELFSYM_EXPORT(usb__hid_consumer_tap),
+    ESP_ELFSYM_EXPORT(usb__hid_consumer),
     ESP_ELFSYM_EXPORT(usb__hid_leds),
     ESP_ELFSYM_EXPORT(device__restart),
     ESP_ELFSYM_EXPORT(device__power_off),
@@ -2462,6 +2463,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(bluetooth_hid_device__keyboard),
     ESP_ELFSYM_EXPORT(bluetooth_hid_device__mouse),
     ESP_ELFSYM_EXPORT(bluetooth_hid_device__gamepad),
+    ESP_ELFSYM_EXPORT(bluetooth_hid_device__consumer),
     ESP_ELFSYM_EXPORT(bluetooth_hid_device__forget),
 
     /* Infrared */

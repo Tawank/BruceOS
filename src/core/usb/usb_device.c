@@ -456,10 +456,13 @@ bruce_result_t usb__hid_mouse(uint8_t buttons, int dx, int dy, int wheel) {
     return result;
 }
 
+bruce_result_t usb__hid_consumer(uint16_t usage) {
+    return usb_device__hid_send(USB_DEVICE__HID_REPORT_CONSUMER, &usage, sizeof(usage));
+}
+
 bruce_result_t usb__hid_consumer_tap(uint16_t usage) {
-    bruce_result_t result = usb_device__hid_send(USB_DEVICE__HID_REPORT_CONSUMER, &usage, sizeof(usage));
-    const uint16_t none = 0;
-    bruce_result_t released = usb_device__hid_send(USB_DEVICE__HID_REPORT_CONSUMER, &none, sizeof(none));
+    bruce_result_t result = usb__hid_consumer(usage);
+    bruce_result_t released = usb__hid_consumer(0);
     return result != BRUCE_OK ? result : released;
 }
 
@@ -509,6 +512,11 @@ bruce_result_t usb__hid_mouse(uint8_t buttons, int dx, int dy, int wheel) {
     (void)dx;
     (void)dy;
     (void)wheel;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+bruce_result_t usb__hid_consumer(uint16_t usage) {
+    (void)usage;
     return BRUCE_ERR_UNSUPPORTED;
 }
 

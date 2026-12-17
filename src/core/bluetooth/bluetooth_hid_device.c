@@ -45,7 +45,7 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static bruce_process_id_t s_owner = BRUCE_PROCESS_ID_INVALID; /* The process that is the keyboard. */
 static bruce_resource_id_t s_resource;
 static volatile uint16_t s_connection = BLE_HS_CONN_HANDLE_NONE;
-static volatile bool s_encrypted, s_subscribed, s_mouse_subscribed, s_gamepad_subscribed;
+static volatile bool s_encrypted, s_subscribed, s_mouse_subscribed, s_gamepad_subscribed, s_consumer_subscribed;
 static volatile bool s_forgetting; /* Pairings can't be taken from the radio while it advertises. */
 
 /* ---- Services ------------------------------------------------------------ */
@@ -57,7 +57,8 @@ typedef struct {
 
 /* Report 1: modifiers, a reserved byte and six keys; the LEDs back. Report 2,
  * the mouse: buttons, x and y in 16 bits, and the wheel. Report 3, the gamepad: sticks,
- * triggers, D-pad and buttons, as an Xbox one has them over Bluetooth LE. */
+ * triggers, D-pad and buttons, as an Xbox one has them over Bluetooth LE.
+ * Report 4, media keys: one Consumer page usage. */
 static const uint8_t s_report_map[] = {
     0x05, 0x01,       /* Usage Page (Generic Desktop) */
     0x09, 0x06,       /* Usage (Keyboard) */
@@ -168,6 +169,18 @@ static const uint8_t s_report_map[] = {
     0x95, 0x01,       /*   Report Count (1) */
     0x81, 0x03,       /*   Input (Constant) */
     0xC0,             /* End Collection */
+    0x05, 0x0C,       /* Usage Page (Consumer) */
+    0x09, 0x01,       /* Usage (Consumer Control) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x85, 0x04,       /*   Report ID (4) */
+    0x19, 0x00,       /*   Usage Minimum (0) */
+    0x2A, 0xFF, 0x03, /*   Usage Maximum (1023) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x26, 0xFF, 0x03, /*   Logical Maximum (1023) */
+    0x75, 0x10,       /*   Report Size (16) */
+    0x95, 0x01,       /*   Report Count (1) */
+    0x81, 0x00,       /*   Input (Data, Array) */
+    0xC0,             /* End Collection */
 };
 static const uint8_t s_hid_information[] = {
     0x11, 0x01, 0x00, 0x03
@@ -177,6 +190,7 @@ static const uint8_t s_input_reference[] = {0x01, 0x01};   /* Report 1, input. *
 static const uint8_t s_output_reference[] = {0x01, 0x02};  /* Report 1, output. */
 static const uint8_t s_mouse_reference[] = {0x02, 0x01};   /* Report 2, input. */
 static const uint8_t s_gamepad_reference[] = {0x03, 0x01}; /* Report 3, input. */
+static const uint8_t s_consumer_reference[] = {0x04, 0x01}; /* Report 4, input. */
 static const uint8_t s_pnp_id[] = {
     0x02, 0x3A, 0x30, 0x04, 0x40, 0x00, 0x01
 }; /* USB 303A:4004, as over USB. */
@@ -185,7 +199,8 @@ static uint8_t s_leds[1];
 static uint8_t s_battery[1];
 static uint8_t s_mouse[6];
 static uint8_t s_gamepad[9];
-static uint16_t s_input_handle, s_mouse_handle, s_gamepad_handle;
+static uint8_t s_consumer[2];
+static uint16_t s_input_handle, s_mouse_handle, s_gamepad_handle, s_consumer_handle;
 
 #define BLUETOOTH_HID_DEVICE__VALUE(array)                                                                     \
     (void *)&(const bluetooth_hid_device__value_t) { (array), sizeof(array) }
@@ -268,6 +283,10 @@ static const struct ble_gatt_svc_def s_services[] = {
                 BLUETOOTH_HID_DEVICE__CHR(
                     0x2A4D, s_gamepad, BLUETOOTH_HID_DEVICE__READ | BLE_GATT_CHR_F_NOTIFY,
                     .val_handle = &s_gamepad_handle, BLUETOOTH_HID_DEVICE__REFERENCE(s_gamepad_reference)
+                ),
+                BLUETOOTH_HID_DEVICE__CHR(
+                    0x2A4D, s_consumer, BLUETOOTH_HID_DEVICE__READ | BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &s_consumer_handle, BLUETOOTH_HID_DEVICE__REFERENCE(s_consumer_reference)
                 ),
                 {0},
             }, },
@@ -474,7 +493,7 @@ static int bluetooth_hid_device__gap_event(struct ble_gap_event *event, void *ar
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT:
             if (event->connect.status == 0) {
-                s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = false;
+                s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = s_consumer_subscribed = false;
                 s_connection = event->connect.conn_handle;
                 bluetooth_hid_device__log_peer(s_connection);
                 /* Stopped while it was connecting. */
@@ -488,7 +507,7 @@ static int bluetooth_hid_device__gap_event(struct ble_gap_event *event, void *ar
             if (event->type == BLE_GAP_EVENT_DISCONNECT)
                 ESP_LOGW(TAG, "disconnected: 0x%x", event->disconnect.reason);
             s_connection = BLE_HS_CONN_HANDLE_NONE;
-            s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = false;
+            s_encrypted = s_subscribed = s_mouse_subscribed = s_gamepad_subscribed = s_consumer_subscribed = false;
             /* fall through */
         case BLE_GAP_EVENT_ADV_COMPLETE:
             bluetooth_hid_device__retry(NULL);
@@ -519,6 +538,8 @@ static int bluetooth_hid_device__gap_event(struct ble_gap_event *event, void *ar
                 s_mouse_subscribed = event->subscribe.cur_notify;
             if (event->subscribe.attr_handle == s_gamepad_handle)
                 s_gamepad_subscribed = event->subscribe.cur_notify;
+            if (event->subscribe.attr_handle == s_consumer_handle)
+                s_consumer_subscribed = event->subscribe.cur_notify;
             break;
         case BLE_GAP_EVENT_REPEAT_PAIRING:
             if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &peer) != 0) {
@@ -674,6 +695,14 @@ bruce_result_t bluetooth_hid_device__gamepad(const hid__gamepad_t *state) {
     return bluetooth_hid_device__send(s_gamepad_handle, report, sizeof(report));
 }
 
+bruce_result_t bluetooth_hid_device__consumer(uint16_t usage) {
+    bruce_result_t result = bluetooth_hid_device__may_send();
+    if (result != BRUCE_OK) return result;
+    if (!s_consumer_subscribed) return BRUCE_ERR_UNSUPPORTED;
+    const uint8_t report[sizeof(s_consumer)] = {(uint8_t)usage, (uint8_t)(usage >> 8)};
+    return bluetooth_hid_device__send(s_consumer_handle, report, sizeof(report));
+}
+
 bruce_result_t bluetooth_hid_device__forget(void) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
     if (permission != BRUCE_OK) return permission;
@@ -715,6 +744,11 @@ bruce_result_t bluetooth_hid_device__mouse(uint8_t buttons, int dx, int dy, int 
 
 bruce_result_t bluetooth_hid_device__gamepad(const hid__gamepad_t *state) {
     (void)state;
+    return BRUCE_ERR_UNSUPPORTED;
+}
+
+bruce_result_t bluetooth_hid_device__consumer(uint16_t usage) {
+    (void)usage;
     return BRUCE_ERR_UNSUPPORTED;
 }
 

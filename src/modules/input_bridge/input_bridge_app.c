@@ -32,12 +32,18 @@
 #define INPUT_BRIDGE__SETUP_MS 5000u /* A device just connected may take this long to accept the rest. */
 #define INPUT_BRIDGE__TAP_DRAG_MS 300u /* A finger back this soon after a tap drags. */
 
+#define INPUT_BRIDGE__MEDIA 0x8000u /* The key is a Consumer page usage... */
+#define INPUT_BRIDGE__HOLD 0x4000u  /* ...held this long, else tapped. */
+#define INPUT_BRIDGE__MEDIA_HOLD_MS 1000u
+#define INPUT_BRIDGE__USAGE 0x03ffu
+
 typedef struct {
     const char *label;
-    uint8_t key; /* HID usage. */
+    uint16_t key; /* HID usage, Keyboard page unless INPUT_BRIDGE__MEDIA. */
 } input_bridge__key_t;
 
 typedef struct {
+    const char *id; /* For "--keys". */
     const char *label;
     const input_bridge__key_t *keys;
     size_t count;
@@ -72,14 +78,27 @@ static const input_bridge__key_t s_numpad[] = {
     {"0", 0x62}, {"1", 0x59}, {"2", 0x5a}, {"3", 0x5b}, {"4", 0x5c}, {"5", 0x5d}, {"6", 0x5e},     {"7", 0x5f},
     {"8", 0x60}, {"9", 0x61}, {".", 0x63}, {"/", 0x54}, {"*", 0x55}, {"-", 0x56}, {"+", 0x57}, {"Enter", 0x58},
 };
-#define INPUT_BRIDGE__SECTION(label, keys) {label, keys, sizeof(keys) / sizeof((keys)[0])}
+/* As legacy Bruce's Media Commands: Android takes them all. */
+static const input_bridge__key_t s_media[] = {
+    {"Screenshot", 0x46}, /* Print Screen. */
+    {"Play / Pause", INPUT_BRIDGE__MEDIA | 0xcd},
+    {"Stop", INPUT_BRIDGE__MEDIA | 0xb7},
+    {"Next track", INPUT_BRIDGE__MEDIA | 0xb5},
+    {"Previous track", INPUT_BRIDGE__MEDIA | 0xb6},
+    {"Volume +", INPUT_BRIDGE__MEDIA | 0xe9},
+    {"Volume -", INPUT_BRIDGE__MEDIA | 0xea},
+    {"Hold Volume +", INPUT_BRIDGE__MEDIA | INPUT_BRIDGE__HOLD | 0xe9},
+    {"Mute", INPUT_BRIDGE__MEDIA | 0xe2},
+};
+#define INPUT_BRIDGE__SECTION(id, label, keys) {id, label, keys, sizeof(keys) / sizeof((keys)[0])}
 static const input_bridge__section_t s_sections[] = {
-    INPUT_BRIDGE__SECTION("Letters", s_letters),
-    INPUT_BRIDGE__SECTION("Numbers and symbols", s_symbols),
-    INPUT_BRIDGE__SECTION("Special keys", s_special),
-    INPUT_BRIDGE__SECTION("Navigation keys", s_navigation),
-    INPUT_BRIDGE__SECTION("Function keys", s_function),
-    INPUT_BRIDGE__SECTION("Numpad keys", s_numpad),
+    INPUT_BRIDGE__SECTION("letters", "Letters", s_letters),
+    INPUT_BRIDGE__SECTION("symbols", "Numbers and symbols", s_symbols),
+    INPUT_BRIDGE__SECTION("special", "Special keys", s_special),
+    INPUT_BRIDGE__SECTION("navigation", "Navigation keys", s_navigation),
+    INPUT_BRIDGE__SECTION("function", "Function keys", s_function),
+    INPUT_BRIDGE__SECTION("numpad", "Numpad keys", s_numpad),
+    INPUT_BRIDGE__SECTION("media", "Media keys", s_media),
 };
 #define INPUT_BRIDGE__SECTIONS (sizeof(s_sections) / sizeof(s_sections[0]))
 
@@ -91,6 +110,8 @@ static const char *const s_modifiers[] = {"Ctrl", "Shift", "Alt", "Win / Cmd"};
 static bool s_bluetooth;
 /* The connected device didn't take the last mouse or gamepad report. */
 static bool s_mouse_refused, s_gamepad_refused;
+/* "--keys": the one section shown, instead of the menu. */
+static const input_bridge__section_t *s_keys;
 /* The gamepad plugged into Bruce. */
 static hid__gamepad_t s_gamepad;
 
@@ -101,6 +122,10 @@ static bool input_bridge__connected(void) { return s_bluetooth ? bluetooth_hid_d
 /* Holds the keys down until the next report; none (NULL) releases them. */
 static bruce_result_t input_bridge__report(uint8_t modifiers, const uint8_t keys[6]) {
     return s_bluetooth ? bluetooth_hid_device__keyboard(modifiers, keys) : usb__hid_keyboard(modifiers, keys);
+}
+
+static bruce_result_t input_bridge__media(uint16_t usage) {
+    return s_bluetooth ? bluetooth_hid_device__consumer(usage) : usb__hid_consumer(usage);
 }
 
 static bruce_result_t input_bridge__mouse(uint8_t buttons, int dx, int dy, int wheel) {
@@ -197,21 +222,6 @@ static void input_bridge__type_text(uint8_t modifiers) {
     }
 }
 
-/* Each key picked is sent at once, with the modifiers, until Back. */
-static void input_bridge__section(const input_bridge__section_t *section, uint8_t modifiers) {
-    char names[40], title[64];
-    input_bridge__modifier_names(modifiers, names, sizeof(names));
-    snprintf(title, sizeof(title), "%s%s", names, section->label);
-    bruce_dialog_choice_t choices[INPUT_BRIDGE__MAX_KEYS + 1] = {0};
-    for (size_t i = 0; i < section->count; ++i) choices[i].label = section->keys[i].label;
-    choices[section->count].label = "Back";
-    size_t selected = 0;
-    while (dialog__choice_ex(title, NULL, choices, section->count + 1, &selected, BRUCE_DIALOG_WINDOW) == BRUCE_OK &&
-           selected < section->count) {
-        (void)input_bridge__tap(modifiers, section->keys[selected].key);
-    }
-}
-
 /* What the screens depend on. `plugged`: a USB keyboard, mouse or gamepad may be. */
 typedef struct {
     bool connected, touch, plugged;
@@ -230,6 +240,51 @@ static bruce_result_t input_bridge__poll(void *context, bool *out_complete) {
     *out_complete = now.connected != shown->connected || now.touch != shown->touch ||
                     now.plugged != shown->plugged;
     return BRUCE_OK;
+}
+
+/* Presses a media key, holds it if it says so, and releases it. */
+static void input_bridge__media_key(uint16_t key) {
+    bruce_result_t result = input_bridge__media(key & INPUT_BRIDGE__USAGE);
+    if (result == BRUCE_OK && (key & INPUT_BRIDGE__HOLD)) (void)runtime__delay(INPUT_BRIDGE__MEDIA_HOLD_MS);
+    bruce_result_t released = input_bridge__media(0);
+    if (result == BRUCE_OK) result = released;
+    if (result == BRUCE_OK) return;
+    /* Paired before Bruce had media keys: the device has to look again. */
+    const char *why = s_bluetooth && result == BRUCE_ERR_UNSUPPORTED ? "No media keys: forget and pair again"
+                                                                     : input_bridge__error(result);
+    (void)dialog__message(BRUCE_DIALOG_ERROR, INPUT_BRIDGE__TITLE, why);
+}
+
+/* Each key picked is sent at once, with the modifiers, until Back. */
+static void input_bridge__section(const input_bridge__section_t *section, uint8_t modifiers) {
+    char names[40], title[64];
+    input_bridge__modifier_names(modifiers, names, sizeof(names));
+    snprintf(title, sizeof(title), "%s%s", names, section->label);
+    bruce_dialog_choice_t choices[INPUT_BRIDGE__MAX_KEYS + 1] = {0};
+    for (size_t i = 0; i < section->count; ++i) choices[i].label = section->keys[i].label;
+    choices[section->count].label = "Back";
+    size_t selected = 0;
+    for (;;) {
+        /* Says when nothing is connected yet, as the menu does. */
+        input_bridge__state_t state = input_bridge__state();
+        bool changed = false;
+        const bruce_dialog_options_t options = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW,
+            .poll = input_bridge__poll,
+            .poll_context = &state,
+            .poll_interval_ms = 250,
+            .out_poll_complete = &changed,
+        };
+        const char *shown = state.connected ? title
+                            : s_bluetooth   ? "Pair with " BRUCE_BLUETOOTH_HID_DEVICE_NAME
+                                            : INPUT_BRIDGE__TITLE ": waiting for a computer";
+        if (dialog__choice_ex(shown, NULL, choices, section->count + 1, &selected, &options) != BRUCE_OK) return;
+        if (changed) continue;
+        if (selected >= section->count) return;
+        uint16_t key = section->keys[selected].key;
+        if (key & INPUT_BRIDGE__MEDIA) input_bridge__media_key(key);
+        else (void)input_bridge__tap(modifiers, (uint8_t)key);
+    }
 }
 
 static bruce_result_t input_bridge__forward(uint8_t *ticked, bool typing);
@@ -562,7 +617,8 @@ static bruce_result_t input_bridge__forward(uint8_t *ticked, bool typing) {
 static bruce_result_t input_bridge__run(void) {
     bruce_result_t result = BRUCE_OK;
     uint8_t ticked = 0;
-    if (input__has_keyboard()) result = input_bridge__forward(&ticked, true);
+    if (s_keys != NULL) input_bridge__section(s_keys, 0);
+    else if (input__has_keyboard()) result = input_bridge__forward(&ticked, true);
     else (void)input_bridge__menu(&ticked, false);
     input_bridge__release_all();
     return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
@@ -601,21 +657,49 @@ static bool input_bridge__choose(void) {
     return result == BRUCE_OK && selected < 2;
 }
 
-/* "input_bridge [usb|bluetooth]" */
+static const input_bridge__section_t *input_bridge__find_section(const char *id) {
+    for (size_t i = 0; id != NULL && i < INPUT_BRIDGE__SECTIONS; ++i) {
+        if (strcmp(s_sections[i].id, id) == 0) return &s_sections[i];
+    }
+    return NULL;
+}
+
+static int input_bridge__usage(bool asked) {
+    stdio__printf(
+        "Usage: input_bridge [usb|bluetooth|bt] [--keys SECTION]\n"
+        "Keyboard and mouse for a computer, phone or tablet over USB or Bluetooth.\n"
+        "Over Bluetooth also what is plugged into Bruce in USB Host mode: a keyboard, mouse or gamepad.\n"
+        "  -k, --keys SECTION  Show only these keys: letters, symbols, special,\n"
+        "                      navigation, function, numpad or media\n"
+    );
+    return asked ? BRUCE_OK : BRUCE_ERR_INVALID_ARGUMENT;
+}
+
+/* "input_bridge [usb|bluetooth|bt] [--keys SECTION]" */
 int input_bridge_app_main(int argc, char **argv) {
     if (argc > 0 && strcmp(argv[0], "usbkeyboard") == 0) {
         /* The alias, as the one instance of "input_bridge". */
         int process = app_runner__run("input_bridge", "usb", BRUCE_LAUNCH_FOREGROUND);
         return process < 0 ? process : BRUCE_OK;
     }
-    const char *over = argc > 1 ? argv[1] : NULL;
+    const char *over = NULL;
+    s_keys = NULL;
+    for (int i = 1; i < argc; ++i) {
+        const char *arg = argv[i];
+        if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) return input_bridge__usage(true);
+        if (strcmp(arg, "--keys") == 0 || strcmp(arg, "-k") == 0) {
+            s_keys = input_bridge__find_section(i + 1 < argc ? argv[++i] : NULL);
+            if (s_keys == NULL) return input_bridge__usage(false);
+        } else if (over == NULL && (strcmp(arg, "usb") == 0 || strcmp(arg, "bluetooth") == 0 || strcmp(arg, "bt") == 0)) {
+            over = arg;
+        } else {
+            return input_bridge__usage(false);
+        }
+    }
     if (over == NULL) {
         if (!input_bridge__choose()) return BRUCE_OK;
-    } else if (strcmp(over, "usb") == 0 || strcmp(over, "bluetooth") == 0) {
-        s_bluetooth = over[0] == 'b';
     } else {
-        stdio__printf("Usage: input_bridge [usb|bluetooth]\nKeyboard and mouse for a computer, phone or tablet over USB or Bluetooth.\nOver Bluetooth also what is plugged into Bruce in USB Host mode: a keyboard, mouse or gamepad.\n");
-        return strcmp(over, "--help") == 0 || strcmp(over, "-h") == 0 ? BRUCE_OK : BRUCE_ERR_INVALID_ARGUMENT;
+        s_bluetooth = over[0] == 'b';
     }
     bruce_result_t result = s_bluetooth ? input_bridge__run_bluetooth() : input_bridge__run_usb();
     if (result != BRUCE_OK && result != BRUCE_ERR_CANCELLED) {

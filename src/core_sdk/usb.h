@@ -140,5 +140,8 @@ bruce_result_t usb__hid_mouse(uint8_t buttons, int dx, int dy, int wheel);
 /** @brief Taps a Consumer page key, e.g. 0xE9 Volume Up, 0xEA Down, 0xCD Play/Pause. */
 bruce_result_t usb__hid_consumer_tap(uint16_t usage);
 
+/** @brief Holds a Consumer page key down until the next call; 0 releases it. */
+bruce_result_t usb__hid_consumer(uint16_t usage);
+
 /** @brief The keyboard LEDs (BRUCE_HID_LED_*) the computer last set. */
 uint8_t usb__hid_leds(void);

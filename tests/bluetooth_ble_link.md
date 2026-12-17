@@ -102,3 +102,17 @@ Run the host checks with
    another desk does not reuse the previous desk's heights.
 5. Check `bluetooth desk height` and short `up`, `down` and `stop` actions
    with the GUI closed and the link ready.
+
+## Media keys
+
+1. On an Android phone that paired with Bruce before media keys existed, open
+   Bluetooth → Media Commands and press Play / Pause. Verify the message asks
+   to forget and pair again. Forget Bruce on both sides and pair again.
+2. With music playing, check Play / Pause, Stop, Next track, Previous track,
+   Volume +, Volume - and Mute. Check Screenshot saves one. Check Hold
+   Volume + raises the volume for about a second, then stops.
+3. Open Bluetooth → Input Bridge and verify Media keys appears with the other
+   key sections. Before pairing, verify both screens say "Pair with Bruce
+   Keyboard" and switch to the key list once the phone connects.
+4. Check `input_bridge usb --keys media` changes the volume on a computer,
+   and `input_bridge bt --keys nope` prints the usage and exits.

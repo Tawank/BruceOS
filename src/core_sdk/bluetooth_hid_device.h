@@ -70,6 +70,18 @@ bruce_result_t bluetooth_hid_device__mouse(uint8_t buttons, int dx, int dy, int 
 bruce_result_t bluetooth_hid_device__gamepad(const hid__gamepad_t *state);
 
 /**
+ * @brief Media key: holds one Consumer page usage down until the next report.
+ *
+ * The same usages as usb__hid_consumer(), e.g. 0xCD Play/Pause, 0xE9 Volume Up.
+ *
+ * @param usage The key held, or 0 for none.
+ * @return BRUCE_ERR_NOT_FOUND while nothing is connected; BRUCE_ERR_UNSUPPORTED
+ *         if the device doesn't use media keys.
+ * @permission bt
+ */
+bruce_result_t bluetooth_hid_device__consumer(uint16_t usage);
+
+/**
  * @brief Disconnects and forgets every paired device.
  *
  * Only while the calling process is the keyboard; it stays visible. A

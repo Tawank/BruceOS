@@ -93,6 +93,7 @@ Functions that explicitly document a `bruce_permission_t` check, grouped by perm
 - `bluetooth_hid_device__keyboard` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__mouse` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__gamepad` (bluetooth_hid_device.h)
+- `bluetooth_hid_device__consumer` (bluetooth_hid_device.h)
 - `bluetooth_hid_device__forget` (bluetooth_hid_device.h)
 - `bluetooth_hid_host__connected_device` (bluetooth_hid_host.h)
 
@@ -4381,6 +4382,36 @@ Laid out as Android and Linux expect. Apple devices don't take such gamepads.
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `state` | `const hid__gamepad_t *` | The state, or NULL for nothing held. |
+
+### Returns
+
+`bruce_result_t`
+
+#### Permissions
+
+- `bt`
+
+
+---
+
+## bluetooth_hid_device__consumer()
+
+```c
+bruce_result_t bluetooth_hid_device__consumer(uint16_t usage);
+```
+
+Media key: holds one Consumer page usage down until the next report.
+
+The same usages as usb__hid_consumer(), e.g. 0xCD Play/Pause, 0xE9 Volume Up.
+
+@return BRUCE_ERR_NOT_FOUND while nothing is connected; BRUCE_ERR_UNSUPPORTED
+        if the device doesn't use media keys.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `usage` | `uint16_t` | The key held, or 0 for none. |
 
 ### Returns
 
@@ -22911,6 +22942,27 @@ bruce_result_t usb__hid_consumer_tap(uint16_t usage);
 ```
 
 Taps a Consumer page key, e.g. 0xE9 Volume Up, 0xEA Down, 0xCD Play/Pause.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `usage` | `uint16_t` |  |
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## usb__hid_consumer()
+
+```c
+bruce_result_t usb__hid_consumer(uint16_t usage);
+```
+
+Holds a Consumer page key down until the next call; 0 releases it.
 
 ### Parameters
 

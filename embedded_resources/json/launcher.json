@@ -15,7 +15,9 @@
   },
   "Bluetooth@bluetooth": {
     "BLE scan": "bluetooth scan",
-    "BLE remote": "bluetooth remote"
+    "BLE remote": "bluetooth remote",
+    "HID Device@keyboard": "input_bridge bt",
+    "Media commands": "input_bridge bt --keys media"
   },
   "Infrared@infrared": {
     "Learn remote": "ir learn_remote",
