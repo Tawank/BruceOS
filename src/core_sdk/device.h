@@ -119,7 +119,8 @@ bruce_result_t device__restart(uint32_t delay_ms);
 bruce_result_t device__power_off(uint32_t delay_ms);
 
 /**
- * @brief Puts the device to sleep until the Select button is pressed.
+ * @brief Puts the device to sleep until the Select button is pressed, or a
+ * device__wake_at() time.
  *
  * Blocks until wake-up. Waits for the button to be released first; then the
  * backlight is off and input is dropped. On boards with automatic light
@@ -140,6 +141,20 @@ bruce_result_t device__sleep(void);
  * Does nothing while the device is awake.
  */
 bruce_result_t device__wake(void);
+
+/**
+ * @brief Wakes the device from device__sleep() at a time, e.g. a timer or alarm.
+ *
+ * On boards where device__sleep() pauses everything, the chip also wakes at
+ * this time, and the device comes back as if Select was pressed, so the
+ * process runs and can ring. Elsewhere processes run during the sleep anyway
+ * and call device__wake(). One time per process: calling again replaces it.
+ * Cleared when the process ends.
+ *
+ * @param at_ms A runtime__now() time; 0 clears it.
+ * @return BRUCE_ERR_RESOURCE_LIMIT when too many processes set one.
+ */
+bruce_result_t device__wake_at(uint64_t at_ms);
 
 /**
  * @brief Keeps the device from sleeping when idle, or lets it again.

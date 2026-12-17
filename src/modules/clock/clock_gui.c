@@ -230,6 +230,8 @@ static int clock_gui__loop(clock_gui_t *gui) {
             clock_gui__announce(&event);
             continue;
         }
+        /* So a suspended device wakes up for it. */
+        (void)device__wake_at(clock_model__next_due_ms(&gui->model, runtime__now(), now.seconds, now.valid));
         clock_gui__follow_foreground(gui);
         clock_gui__update_overlay(gui);
         if (display__width() > 0) clock_gui__show(gui, &now);

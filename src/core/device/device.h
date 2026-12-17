@@ -12,6 +12,8 @@
 void device__keyboard_light_apply(bool on);
 /* Whether a process called device__prevent_sleep(true): no suspend, but the chip may light-sleep. */
 bool device__app_awake(void);
+/* The soonest device__wake_at() time of any process, or 0 for none. */
+uint64_t device__next_wake_ms(void);
 /* Why neither the device nor the chip may sleep now ("call", "audio", "usb"), or NULL. */
 const char *device__awake_reason(void);
 /* Why the chip must not light-sleep even with the screen off ("gps", ...), or NULL. */

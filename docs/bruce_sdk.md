@@ -8733,7 +8733,7 @@ enters deep sleep; boards without a latch enter deep sleep directly.
 bruce_result_t device__sleep(void);
 ```
 
-Puts the device to sleep until the Select button is pressed.
+Puts the device to sleep until the Select button is pressed, or a device__wake_at() time.
 
 Blocks until wake-up. Waits for the button to be released first; then the
 backlight is off and input is dropped. On boards with automatic light
@@ -8765,6 +8765,35 @@ bruce_result_t device__wake(void);
 Ends device__sleep() as if Select was pressed, e.g. for an alarm.
 
 Does nothing while the device is awake.
+
+### Returns
+
+`bruce_result_t`
+
+
+---
+
+## device__wake_at()
+
+```c
+bruce_result_t device__wake_at(uint64_t at_ms);
+```
+
+Wakes the device from device__sleep() at a time, e.g. a timer or alarm.
+
+On boards where device__sleep() pauses everything, the chip also wakes at
+this time, and the device comes back as if Select was pressed, so the
+process runs and can ring. Elsewhere processes run during the sleep anyway
+and call device__wake(). One time per process: calling again replaces it.
+Cleared when the process ends.
+
+@return BRUCE_ERR_RESOURCE_LIMIT when too many processes set one.
+
+### Parameters
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `at_ms` | `uint64_t` | A runtime__now() time; 0 clears it. |
 
 ### Returns
 
@@ -17804,13 +17833,13 @@ typedef enum {
 typedef struct {
     int id; /**< For the other calls; stays while the interface exists. */
     bruce_netif_kind_t kind;
-    char name[BRUCE_NETIF_NAME_MAX]; /**< "wlan0", "ap0", "usb0", "eth0", "ppp0". */
-    uint8_t mac[6];                  /**< Zero for mobile data. */
-    bool up;                         /**< Running, with an address. */
-    bool uplink;                     /**< Carries Bruce's own traffic: the default route. */
-    bool dhcp_client;                /**< Its address comes from the network, else it is fixed. */
-    bool dhcp_server;                /**< Hands out addresses to devices on it. */
-    bool nat;                        /**< Shares the uplink with the devices on it. */
+    char name[BRUCE_NETIF_NAME_MAX];    /**< "wlan0", "ap0", "usb0", "eth0", "ppp0". */
+    uint8_t mac[6];                     /**< Zero for mobile data. */
+    bool up;                            /**< Running, with an address. */
+    bool uplink;                        /**< Carries Bruce's own traffic: the default route. */
+    bool dhcp_client;                   /**< Its address comes from the network, else it is fixed. */
+    bool dhcp_server;                   /**< Hands out addresses to devices on it. */
+    bool nat;                           /**< Shares the uplink with the devices on it. */
     uint32_t ip, netmask, gateway, dns; /**< Zero when none. */
 } netif__info_t;
 ```

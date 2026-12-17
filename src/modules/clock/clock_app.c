@@ -1,6 +1,7 @@
 #include "clock_app.h"
 
 #include "clock_gui.h"
+#include "clock_model.h"
 #include "core_sdk/args.h"
 #include "core_sdk/audio.h"
 #include "core_sdk/clock.h"
@@ -52,6 +53,7 @@ static int clock_app__timer(const char *argument) {
     uint32_t duration;
     if (!clock_app__parse_duration(argument, &duration)) return BRUCE_ERR_INVALID_ARGUMENT;
     uint64_t deadline = runtime__now() + (uint64_t)duration * 1000u;
+    (void)device__wake_at(deadline);
     while (runtime__now() < deadline) {
         if (runtime__delay(100) != BRUCE_OK) return BRUCE_ERR_CANCELLED;
     }
@@ -63,11 +65,21 @@ static int clock_app__timer(const char *argument) {
 static int clock_app__alarm(const char *argument) {
     uint32_t target;
     if (!clock_app__parse_alarm(argument, &target)) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_clock_datetime_t now;
+    int64_t now_s;
+    if (clock__get_local(&now) != BRUCE_OK || clock__datetime_to_epoch(&now, &now_s) != BRUCE_OK) {
+        return BRUCE_ERR_INVALID_STATE;
+    }
+    clock_alarm_t alarm = {.seconds_of_day = target, .enabled = true};
+    alarm.fire_at_s = clock_alarm__next_fire(&alarm, now_s);
+    /* Due once that time has passed, not only in that very second: a suspended device wakes a little late. */
     for (;;) {
-        bruce_clock_datetime_t now;
-        if (clock__get_local(&now) != BRUCE_OK) return BRUCE_ERR_INVALID_STATE;
-        if (now.hour * 3600u + now.minute * 60u + now.second == target) break;
+        (void)device__wake_at(runtime__now() + (uint64_t)(alarm.fire_at_s - now_s) * 1000u);
         if (runtime__delay(200) != BRUCE_OK) return BRUCE_ERR_CANCELLED;
+        if (clock__get_local(&now) != BRUCE_OK || clock__datetime_to_epoch(&now, &now_s) != BRUCE_OK) {
+            return BRUCE_ERR_INVALID_STATE;
+        }
+        if (now_s >= alarm.fire_at_s) break;
     }
     stdio__printf("ALARM!\n");
     clock_app__ring();

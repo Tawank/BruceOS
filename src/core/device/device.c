@@ -113,7 +113,14 @@ bruce_result_t device__sleep(void) {
     gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL);
     if (ring_pin >= 0) gpio_wakeup_enable((gpio_num_t)ring_pin, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
+    /* Everything pauses, so a timer or alarm due now could not wake it itself. */
+    uint64_t wake_ms = device__next_wake_ms();
+    if (wake_ms != 0) {
+        uint64_t now_ms = runtime__now();
+        esp_sleep_enable_timer_wakeup(wake_ms > now_ms ? (wake_ms - now_ms) * 1000u : 1000u);
+    }
     esp_light_sleep_start();
+    if (wake_ms != 0) esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     /* RI stays low for 60 ms or more, far longer than waking takes. */
     bool ring = ring_pin >= 0 && gpio_get_level((gpio_num_t)ring_pin) == 0;
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);

@@ -78,6 +78,69 @@ bool device__app_awake(void) {
     return held;
 }
 
+#define DEVICE__WAKE_TIMES 8
+
+/* Processes' device__wake_at() times; a slot clears when its process ends. */
+static struct {
+    bruce_process_id_t process;
+    bruce_resource_id_t resource;
+    uint64_t at_ms;
+} s_wake_times[DEVICE__WAKE_TIMES];
+
+static int device__wake_slot(bruce_process_id_t process) {
+    for (int i = 0; i < DEVICE__WAKE_TIMES; ++i) {
+        if (s_wake_times[i].process == process) return i;
+    }
+    return -1;
+}
+
+static void device__wake_cleanup(void *context) {
+    int slot = (int)(intptr_t)context;
+    portENTER_CRITICAL(&s_holders_lock);
+    s_wake_times[slot].process = BRUCE_PROCESS_ID_INVALID;
+    s_wake_times[slot].resource = BRUCE_RESOURCE_ID_INVALID;
+    s_wake_times[slot].at_ms = 0;
+    portEXIT_CRITICAL(&s_holders_lock);
+}
+
+bruce_result_t device__wake_at(uint64_t at_ms) {
+    bruce_process_id_t self = process__current_id();
+    if (self == BRUCE_PROCESS_ID_INVALID) return BRUCE_ERR_INVALID_STATE;
+    portENTER_CRITICAL(&s_holders_lock);
+    int slot = device__wake_slot(self);
+    if (slot >= 0 || at_ms == 0) {
+        /* Kept registered while it only moves: a clock sets it on every redraw. */
+        if (slot >= 0) s_wake_times[slot].at_ms = at_ms;
+        portEXIT_CRITICAL(&s_holders_lock);
+        return BRUCE_OK;
+    }
+    slot = device__wake_slot(BRUCE_PROCESS_ID_INVALID);
+    if (slot >= 0) {
+        s_wake_times[slot].process = self;
+        s_wake_times[slot].at_ms = at_ms;
+    }
+    portEXIT_CRITICAL(&s_holders_lock);
+    if (slot < 0) return BRUCE_ERR_RESOURCE_LIMIT;
+    bruce_resource_id_t resource = process_registry__resource_register(device__wake_cleanup, (void *)(intptr_t)slot);
+    if (resource == BRUCE_RESOURCE_ID_INVALID) {
+        device__wake_cleanup((void *)(intptr_t)slot);
+        return BRUCE_ERR_NO_MEMORY;
+    }
+    s_wake_times[slot].resource = resource;
+    return BRUCE_OK;
+}
+
+uint64_t device__next_wake_ms(void) {
+    uint64_t soonest = 0;
+    portENTER_CRITICAL(&s_holders_lock);
+    for (int i = 0; i < DEVICE__WAKE_TIMES; ++i) {
+        uint64_t at_ms = s_wake_times[i].process != BRUCE_PROCESS_ID_INVALID ? s_wake_times[i].at_ms : 0;
+        if (at_ms != 0 && (soonest == 0 || at_ms < soonest)) soonest = at_ms;
+    }
+    portEXIT_CRITICAL(&s_holders_lock);
+    return soonest;
+}
+
 const char *device__awake_reason(void) {
     if (cellular__in_call()) return "call";
     if (audio__file_is_playing()) return "audio";

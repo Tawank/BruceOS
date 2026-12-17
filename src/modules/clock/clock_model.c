@@ -38,6 +38,21 @@ clock_headline_t clock_model__headline(const clock_model_t *model, uint64_t now_
     return (clock_headline_t){CLOCK_HEADLINE_TIMER, clock_timer__remaining_s(best, now_ms)};
 }
 
+uint64_t clock_model__next_due_ms(const clock_model_t *model, uint64_t now_ms, int64_t now_s, bool now_s_valid) {
+    uint64_t soonest = 0;
+    for (size_t i = 0; i < model->timer_count; ++i) {
+        const clock_timer_t *timer = &model->timers[i];
+        if (timer->running && (soonest == 0 || timer->deadline_ms < soonest)) soonest = timer->deadline_ms;
+    }
+    for (size_t i = 0; i < model->alarm_count && now_s_valid; ++i) {
+        const clock_alarm_t *alarm = &model->alarms[i];
+        if (!alarm->enabled) continue;
+        uint64_t due = alarm->fire_at_s > now_s ? now_ms + (uint64_t)(alarm->fire_at_s - now_s) * 1000u : now_ms;
+        if (soonest == 0 || due < soonest) soonest = due;
+    }
+    return soonest;
+}
+
 clock_event_t clock_model__tick(clock_model_t *model, uint64_t now_ms, int64_t now_s) {
     for (size_t i = 0; i < model->timer_count; ++i) {
         clock_timer_t *timer = &model->timers[i];

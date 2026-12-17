@@ -648,7 +648,7 @@ Sleep the device until Select is pressed
 ```
 Usage: suspend
 
-Sleep until the Select button is pressed. An e-paper screen keeps its picture.
+Sleep until Select is pressed or an app's timer or alarm is due. An e-paper screen keeps its picture.
 
 Options:
     -h, --help
