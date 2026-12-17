@@ -690,25 +690,26 @@ static int network_app__list_cli(void) {
 static void network_app__usage(void) {
     stdio__printf(
         "Usage: network [list]\n"
-        "       network show <connection>\n"
+        "       network info [<connection>]\n"
         "       network uplink [<connection>|auto]\n"
         "       network ip <connection> dhcp | <ip>[/prefix] [gateway] [dns]\n"
         "       network share <connection> on|off\n"
         "       network mobile [data on|off | apn [name]]\n"
         "A connection is a name from the list (wlan0, ap0, usb0, ppp0)\n"
-        "or wifi, ap, ethernet, cellular. In the GUI, network <connection>\n"
-        "opens its screen.\n"
+        "or wifi, ap, ethernet, cellular. In the GUI, network info <connection>\n"
+        "opens its screen, and network info or network list the connections.\n"
     );
 }
 
 static int network_app__cli(int argc, char **argv) {
     const char *command = argc > 1 ? argv[1] : "list";
-    if (strcmp(command, "list") == 0) return network_app__list_cli();
+    if (strcmp(command, "list") == 0 || (strcmp(command, "info") == 0 && argc == 2))
+        return network_app__list_cli();
     if (strcmp(command, "mobile") == 0) return network_app__mobile_cli(argc - 2, argv + 2);
     if (strcmp(command, "uplink") == 0 && argc == 2) return network_app__list_cli();
     if (strcmp(command, "uplink") == 0 && argc == 3 && strcasecmp(argv[2], "auto") == 0)
         return netif__set_uplink(-1);
-    bool known = strcmp(command, "show") == 0 || strcmp(command, "uplink") == 0 ||
+    bool known = strcmp(command, "info") == 0 || strcmp(command, "uplink") == 0 ||
                  strcmp(command, "ip") == 0 || strcmp(command, "share") == 0;
     if (!known || argc < 3) {
         network_app__usage();
@@ -722,7 +723,7 @@ static int network_app__cli(int argc, char **argv) {
         return BRUCE_ERR_NOT_FOUND;
     }
     bruce_result_t result = BRUCE_ERR_INVALID_ARGUMENT;
-    if (strcmp(command, "show") == 0) {
+    if (strcmp(command, "info") == 0) {
         network_app__print(&info);
         return BRUCE_OK;
     }
@@ -746,11 +747,17 @@ static int network_app__cli(int argc, char **argv) {
     return result;
 }
 
+/* The GUI has screens for "network [list]", "network info [<connection>]"
+ * and "network mobile"; the rest are commands, the same as in a terminal. */
 int network_app_main(int argc, char **argv) {
-    if (!runtime__is_gui_requested()) return network_app__cli(argc, argv);
-    if (argc < 2) return network_app__list_gui();
-    if (strcmp(argv[1], "mobile") == 0) return network_app__mobile_gui();
-    netif__info_t info;
-    int id = network_app__find(argv[1], &info);
-    return id >= 0 ? network_app__interface_gui(id) : network_app__missing_gui(argv[1]);
+    const char *command = argc > 1 ? argv[1] : "list";
+    bool list = strcmp(command, "list") == 0 && argc <= 2;
+    bool info = strcmp(command, "info") == 0 && argc <= 3;
+    bool mobile = strcmp(command, "mobile") == 0 && argc == 2;
+    if (!runtime__is_gui_requested() || !(list || info || mobile)) return network_app__cli(argc, argv);
+    if (mobile) return network_app__mobile_gui();
+    if (list || argc < 3) return network_app__list_gui();
+    netif__info_t found;
+    int id = network_app__find(argv[2], &found);
+    return id >= 0 ? network_app__interface_gui(id) : network_app__missing_gui(argv[2]);
 }

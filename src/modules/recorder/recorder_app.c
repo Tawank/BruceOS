@@ -14,6 +14,7 @@
 #include "core_sdk/memory.h"
 #include "core_sdk/process.h"
 #include "core_sdk/runtime.h"
+#include "core_sdk/stdio.h"
 #include "recorder_spectrum.h"
 #include "recorder_take.h"
 
@@ -505,8 +506,14 @@ static int recorder__run(recorder_t *app) {
 }
 
 int recorder_app_main(int argc, char **argv) {
-    (void)argc;
-    (void)argv;
+    if (argc > 1 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
+        stdio__printf(
+            "Usage: recorder\n"
+            "Record sound from the microphone, play it back and save it as a .wav file\n"
+            "in /sdcard/recordings, or /recordings without an SD card.\n"
+        );
+        return BRUCE_OK;
+    }
     recorder_t *app = memory__calloc(1, sizeof(*app));
     if (app == NULL) return BRUCE_ERR_NO_MEMORY;
     recorder_spectrum__init(&app->spectrum);

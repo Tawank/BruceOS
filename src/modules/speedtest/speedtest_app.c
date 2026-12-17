@@ -13,6 +13,7 @@
 #include "core_sdk/netif.h"
 #include "core_sdk/result.h"
 #include "core_sdk/runtime.h"
+#include "core_sdk/stdio.h"
 
 /* Cloudflare's speed test endpoints. Plain HTTP, so the ESP's TLS work
  * doesn't limit the result. */
@@ -443,8 +444,14 @@ static void speed__on_input(speed_t *speed, const bruce_input_event_t *event) {
 }
 
 int speedtest_app_main(int argc, char **argv) {
-    (void)argc;
-    (void)argv;
+    if (argc > 1 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
+        stdio__printf(
+            "Usage: speedtest\n"
+            "Measure latency, download and upload speed over the current internet\n"
+            "connection (Wi-Fi, Ethernet or mobile data), using Cloudflare's speed test.\n"
+        );
+        return BRUCE_OK;
+    }
     speed_t *speed = memory__calloc(1, sizeof(*speed));
     if (speed == NULL) return BRUCE_ERR_NO_MEMORY;
     bruce_result_t started = lvgl__begin();

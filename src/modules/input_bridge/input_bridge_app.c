@@ -759,6 +759,12 @@ static bool input_bridge__next(void) {
 /* "input_bridge [usb|bluetooth|bt] [--keys SECTION]" */
 int input_bridge_app_main(int argc, char **argv) {
     if (argc > 0 && strcmp(argv[0], "usbkeyboard") == 0) {
+        for (int i = 1; i < argc; ++i) {
+            if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+                stdio__printf("usbkeyboard is input_bridge usb.\n");
+                return input_bridge__usage(true);
+            }
+        }
         /* The alias, as the one instance of "input_bridge". */
         int process = app_runner__run("input_bridge", "usb", BRUCE_LAUNCH_FOREGROUND);
         return process < 0 ? process : BRUCE_OK;

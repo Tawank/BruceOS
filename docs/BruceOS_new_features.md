@@ -142,8 +142,8 @@ The launcher menu is defined in `launcher.conf`:
       "$WIFI_CONNECT_TEXT": "BG=1 wifi toggle",
       "$WIFI_AP_CONNECT_TEXT": "BG=1 wifi ap toggle",
       "Scan": "wifi scan",
-      "Connection": "network wifi",
-      "Access point": "network ap",
+      "Connection": "network info wifi",
+      "Access point": "network info ap",
       "Wifi Atks": {
         "Target Atks": "wifiatks target",
         "Karma Attack": "wifiatks karma",
@@ -151,12 +151,12 @@ The launcher menu is defined in `launcher.conf`:
       }
     },
     "Ethernet@ethernet": {
-      "Connection": "network ethernet",
+      "Connection": "network info ethernet",
       "USB mode@usb": "config usb"
     },
     "Cellular@signal-cellular-3": {
       "Mobile data": "network mobile",
-      "Connection": "network cellular"
+      "Connection": "network info cellular"
     },
     "Connections@ip-network": "network",
     "Speed test@speedometer": "speedtest",
