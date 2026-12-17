@@ -40,13 +40,13 @@ typedef enum {
 typedef struct {
     int id; /**< For the other calls; stays while the interface exists. */
     bruce_netif_kind_t kind;
-    char name[BRUCE_NETIF_NAME_MAX]; /**< "wlan0", "ap0", "usb0", "eth0", "ppp0". */
-    uint8_t mac[6];                  /**< Zero for mobile data. */
-    bool up;                         /**< Running, with an address. */
-    bool uplink;                     /**< Carries Bruce's own traffic: the default route. */
-    bool dhcp_client;                /**< Its address comes from the network, else it is fixed. */
-    bool dhcp_server;                /**< Hands out addresses to devices on it. */
-    bool nat;                        /**< Shares the uplink with the devices on it. */
+    char name[BRUCE_NETIF_NAME_MAX];    /**< "wlan0", "ap0", "usb0", "eth0", "ppp0". */
+    uint8_t mac[6];                     /**< Zero for mobile data. */
+    bool up;                            /**< Running, with an address. */
+    bool uplink;                        /**< Carries Bruce's own traffic: the default route. */
+    bool dhcp_client;                   /**< Its address comes from the network, else it is fixed. */
+    bool dhcp_server;                   /**< Hands out addresses to devices on it. */
+    bool nat;                           /**< Shares the uplink with the devices on it. */
     uint32_t ip, netmask, gateway, dns; /**< Zero when none. */
 } netif__info_t;
 
@@ -82,6 +82,9 @@ bruce_result_t netif__get(int id, netif__info_t *out);
 
 /** @brief The uplink's id, or -1 when Bruce is offline. Not permission-gated. */
 int netif__uplink(void);
+
+/** @brief The uplink netif__set_uplink() picked, or -1 when Bruce picks. Not permission-gated. */
+int netif__uplink_choice(void);
 
 /**
  * @brief Picks the uplink, or -1 to let Bruce pick: Ethernet, then Wi-Fi, then mobile data.

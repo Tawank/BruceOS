@@ -137,17 +137,31 @@ The launcher menu is defined in `launcher.conf`:
 
 ```json
 {
-  "WiFi@wifi": {
-    "$WIFI_CONNECT_TEXT": "BG=1 wifi toggle",
-    "$WIFI_AP_CONNECT_TEXT": "BG=1 wifi ap toggle",
-    "Scan": "wifi scan",
-    "AP info": "terminal wifi ap info",
-    "WebUI": "webui",
-    "Wifi Atks": {
-      "Target Atks": "wifiatks target",
-      "Karma Attack": "wifiatks karma",
-      "Beacon SPAM": "wifiatks beacon"
-    }
+  "Network@lan": {
+    "WiFi@wifi": {
+      "$WIFI_CONNECT_TEXT": "BG=1 wifi toggle",
+      "$WIFI_AP_CONNECT_TEXT": "BG=1 wifi ap toggle",
+      "Scan": "wifi scan",
+      "Connection": "network wifi",
+      "Access point": "network ap",
+      "Wifi Atks": {
+        "Target Atks": "wifiatks target",
+        "Karma Attack": "wifiatks karma",
+        "Beacon SPAM": "wifiatks beacon"
+      }
+    },
+    "Ethernet@ethernet": {
+      "Connection": "network ethernet",
+      "USB mode@usb": "config usb"
+    },
+    "Cellular@signal-cellular-3": {
+      "Mobile data": "network mobile",
+      "Connection": "network cellular"
+    },
+    "Connections@ip-network": "network",
+    "Speed test@speedometer": "speedtest",
+    "WebUI@web": "webui",
+    "TCP@lan-connect": "nc"
   },
   "Bluetooth@bluetooth": {
     "BLE scan": "bluetooth scan"
@@ -195,6 +209,8 @@ The launcher runs the same apps as the terminal and serial interface, but sets t
 This allows apps to choose between drawing on the display and writing to standard output.
 
 Text after `@`, such as `@wifi`, selects an icon and can be changed. You can also add an app with the `"App name@icon": "command"` format or reorganize existing entries by editing `launcher.conf`.
+
+`launcher.conf` is written once, so a firmware update that changes the default menu doesn't touch it. Config > Launcher > Restore default menu (`bruce_launcher config restore-menu`) replaces it with the firmware's menu.
 
 <img src="assets/launcher_gui.jpg" alt="BruceOS launcher" width="600">
 

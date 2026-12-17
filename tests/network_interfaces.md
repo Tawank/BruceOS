@@ -36,3 +36,24 @@ Host mode and a laptop.
    its gateway reaches nothing beyond Bruce. `netif__set_forwarding(true)` lets
    it route (no NAT: the far network needs a route back).
 2. An ELF app without the `network` permission is asked before any `netif__set_*`.
+
+## Network menu (built-in `network` app)
+
+1. Config > Launcher > Restore default menu, confirm: the main menu shows
+   Network (WiFi, Ethernet, Cellular, Connections, Speed test, WebUI, TCP), and
+   Config no longer has Mobile Data.
+2. Network > Connections lists Wi-Fi, Access point, USB Ethernet, Mobile data with
+   their addresses and "Internet over ..."; it updates by itself when a cable is
+   plugged or Wi-Fi connects.
+3. Network > Ethernet > Connection with USB not in Host mode offers "Switch USB
+   to Host"; in Host mode without an adapter it says to plug one in.
+4. On USB Ethernet: Share internet: ON. The laptop gets 192.168.5x.x and browses
+   over Wi-Fi. OFF puts usb0 back on DHCP.
+5. Prefer it for internet on Wi-Fi with Ethernet up: Connections says "Internet
+   over: Wi-Fi"; Stop preferring goes back to Ethernet.
+6. Set address > Fixed: 192.168.1.50/24, gateway, DNS; the screen shows "fixed
+   address" and the values. Automatic (DHCP) undoes it.
+7. Network > Cellular > Mobile data works as Config > Mobile Data did, plus
+   Connection while the link is up. `config mobile` is gone; `network mobile
+   data on|off`, `network mobile apn <name>` replace it.
+8. Speed test names the link it ran over (Wi-Fi, Ethernet, Mobile data).

@@ -41,7 +41,7 @@
  * BRUCE_LAUNCHER_MAX_ENTRIES per level a few levels deep). */
 #define BRUCE_LAUNCHER_PALETTE_MAX_ITEMS 160
 #define BRUCE_LAUNCHER_PALETTE_QUERY_MAX 40
-/* "WiFi > Wifi Atks > Target Atks" -- a full breadcrumb through a few
+/* "Network > WiFi > Wifi Atks > Target Atks" -- a full breadcrumb through a few
  * nesting levels -- comfortably, with room to spare. */
 #define BRUCE_LAUNCHER_PALETTE_LABEL_MAX 96
 
@@ -1508,9 +1508,16 @@ int bruce_launcher_app_main(int argc, char **argv) {
             .status_refresh_interval_ms = BRUCE_LAUNCHER_STATUS_REFRESH_MS,
         };
         dialog__set_window_renderer(&window_renderer, NULL);
-        do {
-            result = bruce_launcher__run_gui_menu(root);
-        } while (bruce_launcher__run_pending_config());
+        while ((result = bruce_launcher__run_gui_menu(root), bruce_launcher__run_pending_config())) {
+            /* The settings may have changed the menu itself (Restore default menu).
+             * One menu is loaded at a time: free it first. */
+            bruce_launcher__menu_free(root);
+            root = bruce_launcher__menu_load();
+            if (root == NULL) {
+                result = BRUCE_ERR_INTERNAL;
+                break;
+            }
+        }
         dialog__set_window_renderer(NULL, NULL);
         s_live_choices.count = 0;
     } else {

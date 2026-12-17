@@ -6,6 +6,7 @@
 #include <strings.h>
 
 #include "args.h"
+#include "bruce_launcher_menu.h"
 #include "bruce_launcher_menu_editor.h"
 #include "core_sdk/app_config.h"
 #include "core_sdk/dialog.h"
@@ -146,8 +147,25 @@ typedef struct {
     char labels_label[40];
     char columns_label[24];
     char grid_labels_label[24];
-    bruce_dialog_choice_t choices[5];
+    bruce_dialog_choice_t choices[6];
 } bruce_launcher_config__screen_t;
+
+/* The firmware's menu, after a firmware update changed it, or to undo edits. */
+static bruce_result_t bruce_launcher_config__restore_menu(void) {
+    const bruce_dialog_choice_t choices[] = {
+        {.label = "Restore", .value = "restore"},
+        {.label = "Cancel", .value = "cancel"},
+    };
+    size_t selected = 1;
+    bruce_result_t result = dialog__choice_ex(
+        "Restore default menu", "Your menu changes will be lost", choices, 2, &selected, BRUCE_DIALOG_WINDOW
+    );
+    if (result != BRUCE_OK || selected != 0) return BRUCE_OK;
+    if (!bruce_launcher__menu_restore_default()) {
+        dialog__message(BRUCE_DIALOG_ERROR, "Restore default menu", "Could not save the menu");
+    }
+    return BRUCE_OK;
+}
 
 static int bruce_launcher_config__gui(void) {
     bruce_launcher_config__screen_t *screen = (bruce_launcher_config__screen_t *)calloc(1, sizeof(*screen));
@@ -179,6 +197,7 @@ static int bruce_launcher_config__gui(void) {
             choices[count++] = (bruce_dialog_choice_t){.label = screen->labels_label, .value = "carousel_labels"};
         }
         choices[count++] = (bruce_dialog_choice_t){.label = "Menu entries", .value = "menu_entries"};
+        choices[count++] = (bruce_dialog_choice_t){.label = "Restore default menu", .value = "restore_menu"};
         choices[count++] = (bruce_dialog_choice_t){.label = "Back", .value = "back"};
 
         size_t selected = 0;
@@ -198,6 +217,7 @@ static int bruce_launcher_config__gui(void) {
         else if (strcmp(action, "grid_labels") == 0)
             set_result = bruce_launcher_config__pick_grid_labels(cfg->grid_labels);
         else if (strcmp(action, "menu_entries") == 0) set_result = bruce_launcher_menu_editor__run();
+        else if (strcmp(action, "restore_menu") == 0) set_result = bruce_launcher_config__restore_menu();
         if (set_result != BRUCE_OK) break;
     }
     free(screen);
@@ -313,7 +333,9 @@ int bruce_launcher_config__run(int argc, char **argv) {
     ArgParser *carousel_labels = ap_new_cmd(root, "carousel-labels");
     ArgParser *grid_columns = ap_new_cmd(root, "grid-columns");
     ArgParser *grid_labels = ap_new_cmd(root, "grid-labels");
-    if (layout == NULL || carousel_labels == NULL || grid_columns == NULL || grid_labels == NULL) {
+    ArgParser *restore_menu = ap_new_cmd(root, "restore-menu");
+    if (layout == NULL || carousel_labels == NULL || grid_columns == NULL || grid_labels == NULL ||
+        restore_menu == NULL) {
         ap_free(root);
         return BRUCE_ERR_NO_MEMORY;
     }
@@ -326,6 +348,7 @@ int bruce_launcher_config__run(int argc, char **argv) {
     ap_add_optional_arg(grid_columns, "columns", "auto, or 2-8 (required outside GUI mode)");
     ap_set_helptext(grid_labels, "Show or hide labels under grid icons.");
     ap_add_optional_arg(grid_labels, "state", "on or off (required outside GUI mode)");
+    ap_set_helptext(restore_menu, "Replace the menu with this firmware's default, dropping your changes.");
 
     if (!ap_parse(root, argc, argv)) {
         ap_status_t status = ap_get_status(root);
@@ -344,6 +367,8 @@ int bruce_launcher_config__run(int argc, char **argv) {
         result = bruce_launcher_config__grid_columns_cli(ap_get_arg(grid_columns, "columns"));
     } else if (action == grid_labels) {
         result = bruce_launcher_config__grid_labels_cli(ap_get_arg(grid_labels, "state"));
+    } else if (action == restore_menu) {
+        result = bruce_launcher__menu_restore_default() ? BRUCE_OK : BRUCE_ERR_IO;
     } else {
         result = BRUCE_ERR_INVALID_ARGUMENT;
     }

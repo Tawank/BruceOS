@@ -10,9 +10,9 @@
 #include "core_sdk/lvgl.h"
 #include "core_sdk/memory.h"
 #include "core_sdk/net.h"
+#include "core_sdk/netif.h"
 #include "core_sdk/result.h"
 #include "core_sdk/runtime.h"
-#include "core_sdk/wifi.h"
 
 /* Cloudflare's speed test endpoints. Plain HTTP, so the ESP's TLS work
  * doesn't limit the result. */
@@ -141,8 +141,15 @@ static void speed__fail(speed_t *speed, const char *failure) {
 /* ---- Phases ------------------------------------------------------------------ */
 
 static const char *speed__online_link(void) {
-    if (net__is_using_ethernet()) return "Ethernet";
-    return wifi__is_connected() ? "Wi-Fi" : "Mobile data";
+    netif__info_t uplink;
+    if (netif__get(netif__uplink(), &uplink) != BRUCE_OK) return "Internet";
+    switch (uplink.kind) {
+        case BRUCE_NETIF_WIFI_STATION: return "Wi-Fi";
+        case BRUCE_NETIF_USB_ETHERNET:
+        case BRUCE_NETIF_ETHERNET: return "Ethernet";
+        case BRUCE_NETIF_CELLULAR: return "Mobile data";
+        default: return "Internet";
+    }
 }
 
 static void speed__start_latency(speed_t *speed) {

@@ -2,7 +2,6 @@
 
 #include "args.h"
 #include "core_sdk/audio.h"
-#include "core_sdk/cellular.h"
 #include "core_sdk/clipboard.h"
 #include "core_sdk/clock.h"
 #include "core_sdk/config.h"
@@ -948,55 +947,6 @@ static int config_app__audio_cli(
     return BRUCE_ERR_INVALID_ARGUMENT;
 }
 
-static const char *config_app__data_state(bruce_cellular_data_state_t state) {
-    switch (state) {
-        case BRUCE_CELLULAR_DATA_OFF: return "off";
-        case BRUCE_CELLULAR_DATA_WAITING: return "waiting for the network";
-        case BRUCE_CELLULAR_DATA_CONNECTING: return "connecting";
-        case BRUCE_CELLULAR_DATA_CONNECTED: return "connected";
-        case BRUCE_CELLULAR_DATA_FAILED: return "the modem could not start it";
-    }
-    return "";
-}
-
-static int config_app__mobile_gui(void) {
-    if (!cellular__is_available()) {
-        dialog__message(BRUCE_DIALOG_INFO, "Mobile data", "This device has no cellular modem");
-        return BRUCE_OK;
-    }
-    for (;;) {
-        bruce_cellular_data_status_t data;
-        bruce_result_t result = cellular__get_data_status(&data);
-        if (result != BRUCE_OK) return result;
-        char data_label[32], apn_label[24 + BRUCE_CELLULAR_APN_MAX], message[64];
-        snprintf(data_label, sizeof(data_label), "Mobile data: %s", data.enabled ? "ON" : "OFF");
-        snprintf(apn_label, sizeof(apn_label), "APN: %s", data.apn[0] != '\0' ? data.apn : "automatic");
-        snprintf(
-            message, sizeof(message), "Status: %s%s%s", config_app__data_state(data.state),
-            data.ip[0] != '\0' ? ", IP " : "", data.ip
-        );
-        const bruce_dialog_choice_t choices[] = {
-            {.label = data_label, .value = "data"},
-            {.label = apn_label,  .value = "apn" },
-            {.label = "Back",     .value = "back"},
-        };
-        size_t selected = 0;
-        result = dialog__choice_ex("Mobile data", message, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
-        if (result == BRUCE_ERR_CANCELLED || (result == BRUCE_OK && selected == 2)) return BRUCE_OK;
-        if (result != BRUCE_OK) return result;
-        if (selected == 0) {
-            result = cellular__set_data(!data.enabled);
-        } else {
-            char apn[BRUCE_CELLULAR_APN_MAX];
-            if (dialog__text_input("APN", "Empty: automatic", data.apn, false, apn, sizeof(apn)) != BRUCE_OK)
-                continue;
-            if (cellular__set_apn(apn) != BRUCE_OK)
-                dialog__message(BRUCE_DIALOG_ERROR, "APN", "Use letters, digits, dots and dashes");
-        }
-        if (result != BRUCE_OK) return result;
-    }
-}
-
 typedef struct {
     bruce_usb_mode_t mode;
     const char *name;  /* For "config usb mode <name>". */
@@ -1554,31 +1504,6 @@ static int config_app__led_cli(ArgParser *led) {
     return BRUCE_ERR_INVALID_ARGUMENT;
 }
 
-/* "config mobile", "config mobile data on|off", "config mobile apn <name>". */
-static int config_app__mobile_cli(ArgParser *mobile) {
-    if (!cellular__is_available()) {
-        stdio__printf("This device has no cellular modem\n");
-        return BRUCE_ERR_UNSUPPORTED;
-    }
-    const char *setting = ap_get_arg(mobile, "setting");
-    const char *value = ap_get_arg(mobile, "value");
-    if (setting != NULL && strcmp(setting, "data") == 0 && value != NULL) {
-        bool on;
-        return config_app__parse_on_off(value, &on) ? cellular__set_data(on) : BRUCE_ERR_INVALID_ARGUMENT;
-    }
-    if (setting != NULL && strcmp(setting, "apn") == 0) return cellular__set_apn(value != NULL ? value : "");
-    if (setting != NULL) return BRUCE_ERR_INVALID_ARGUMENT;
-    bruce_cellular_data_status_t data;
-    bruce_result_t result = cellular__get_data_status(&data);
-    if (result != BRUCE_OK) return result;
-    stdio__printf(
-        "Mobile data: %s (%s)\nAPN: %s\n", data.enabled ? "on" : "off", config_app__data_state(data.state),
-        data.apn[0] != '\0' ? data.apn : "automatic"
-    );
-    if (data.ip[0] != '\0') stdio__printf("Address: %s\n", data.ip);
-    return BRUCE_OK;
-}
-
 /* Reorders the startup apps, starting with `index` picked up, and persists
  * the new order in one write; `out_list_selected` follows that app. */
 static bruce_result_t config_app__startup_reorder_gui(size_t index, size_t *out_list_selected) {
@@ -1848,7 +1773,6 @@ int config_app_main(int argc, char **argv) {
     ArgParser *audio_volume = audio != NULL ? ap_new_cmd(audio, "volume") : NULL;
     ArgParser *audio_output = audio != NULL ? ap_new_cmd(audio, "output") : NULL;
     ArgParser *audio_microphone = audio != NULL ? ap_new_cmd(audio, "microphone") : NULL;
-    ArgParser *mobile = ap_new_cmd(root, "mobile");
     ArgParser *led = ap_new_cmd(root, "led");
     ArgParser *usb = ap_new_cmd(root, "usb");
     ArgParser *usb_mode = usb != NULL ? ap_new_cmd(usb, "mode") : NULL;
@@ -1893,7 +1817,6 @@ int config_app_main(int argc, char **argv) {
         audio_volume,
         audio_output,
         audio_microphone,
-        mobile,
         led,
         usb,
         usb_mode,
@@ -1978,9 +1901,6 @@ int config_app_main(int argc, char **argv) {
     ap_add_optional_arg(audio_output, "number", "Number in the list");
     ap_set_helptext(audio_microphone, "List the microphones or select one.");
     ap_add_optional_arg(audio_microphone, "number", "Number in the list");
-    ap_set_helptext(mobile, "Mobile data: data on|off, apn <name> (none: automatic).");
-    ap_add_optional_arg(mobile, "setting", "data or apn");
-    ap_add_optional_arg(mobile, "value", "on/off, or the APN");
     ap_set_helptext(led, "RGB LEDs: enabled, color, effect, speed, direction or brightness.");
     ap_add_optional_arg(led, "setting", "enabled, color, effect, speed, direction or brightness");
     ap_add_optional_arg(
@@ -2009,7 +1929,6 @@ int config_app_main(int argc, char **argv) {
     bool display_hierarchy = root_action == display;
     bool theme_hierarchy = root_action == theme;
     bool audio_hierarchy = root_action == audio;
-    bool mobile_hierarchy = root_action == mobile;
     bool led_hierarchy = root_action == led;
     bool usb_hierarchy = root_action == usb;
     bool gui = runtime__is_gui_requested();
@@ -2031,8 +1950,6 @@ int config_app_main(int argc, char **argv) {
         result = gui && !usb_command ? config_app__usb_gui() : config_app__usb_cli(usb, usb_mode, usb_host, usb_type);
     } else if (led_hierarchy) {
         result = gui && ap_get_arg(led, "setting") == NULL ? config_app__led_gui() : config_app__led_cli(led);
-    } else if (mobile_hierarchy) {
-        result = gui ? config_app__mobile_gui() : config_app__mobile_cli(mobile);
     } else if (audio_hierarchy) {
         result = gui ? config_app__audio_gui() : config_app__audio_cli(
                            audio, audio_enabled, audio_volume, audio_output, audio_microphone

@@ -40,6 +40,9 @@ struct bruce_launcher_menu {
 
 bruce_launcher_menu_t *bruce_launcher__menu_load(void);
 void bruce_launcher__menu_free(bruce_launcher_menu_t *menu);
+/* Replaces /config/launcher.conf with the menu this firmware ships, dropping
+ * the user's edits; false if it could not be written. */
+bool bruce_launcher__menu_restore_default(void);
 
 /* Entries always sit immediately after their menu header in the backing
  * memory__external block. */

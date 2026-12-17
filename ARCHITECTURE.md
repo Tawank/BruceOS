@@ -638,7 +638,7 @@ announced by `RING`, and `AT+CPMS?`, where a message count above the one
 before sleep announces a missed text.
 
 Mobile data (`cellular__set_data()`, `cellular__set_apn()`, saved as
-`cellular.data` and `cellular.apn`; Config > Mobile Data, `config mobile`) is lwIP PPP over the modem's CMUX
+`cellular.data` and `cellular.apn`; Network > Cellular > Mobile data, `network mobile`) is lwIP PPP over the modem's CMUX
 multiplexer, so calls and texts keep working during a data link. The modem
 starts at `BRUCE_CELLULAR_BAUD` (115200, about 11 KB/s, too slow for a
 128 kbps audio stream); once it answers, `AT+IPR` moves the link to
@@ -675,7 +675,12 @@ DHCP servers offer the route's.
 `core_sdk/netif.h` exposes this to apps, behind the `network` permission for
 changes: list interfaces and leases, pin the uplink, give an interface a
 fixed address, run a DHCP server on it, share the uplink through it with NAT,
-or route without NAT. That is enough for a router or tethering app: Wi-Fi to
+or route without NAT. The built-in `network` app (Network > Connections, and
+the Connection entries under Network > WiFi, Ethernet and Cellular) shows
+them and does the common cases: prefer one for the internet, fixed address or
+DHCP, and "Share internet", which gives an interface a fixed address
+(192.168.<50 + id>.1/24 unless it has one), a DHCP server and NAT. That and
+the SDK are enough for a router or tethering app: Wi-Fi to
 Ethernet (station uplink, `usb0` with a fixed address, DHCP server and NAT),
 Ethernet or mobile data to Wi-Fi (the access point as the inside). An
 esp-netif DHCP server exists only on interfaces created for it (the access

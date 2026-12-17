@@ -43,7 +43,7 @@ static int s_pinned = -1; /* netif__set_uplink(), or -1. */
 static int s_nat = -1;    /* The inside interface, or -1. */
 static bool s_forwarding;
 static volatile bool s_forward_allowed; /* Read by lwIP for every forwarded packet. */
-static esp_netif_t *s_route;             /* Last one logged. */
+static esp_netif_t *s_route;            /* Last one logged. */
 
 static portMUX_TYPE s_leases_mux = portMUX_INITIALIZER_UNLOCKED;
 static netif__lease_t s_leases[BRUCE_NETIF_LEASES_MAX];
@@ -133,7 +133,8 @@ static bool network__serves(const network__entry_t *entry) {
 /* What can carry the default route: online, with a gateway, serving nobody. */
 static bool network__can_route_locked(const network__entry_t *entry) {
     esp_netif_ip_info_t info;
-    if (entry->kind == BRUCE_NETIF_WIFI_AP || network__serves(entry) || !network__online_locked(entry)) return false;
+    if (entry->kind == BRUCE_NETIF_WIFI_AP || network__serves(entry) || !network__online_locked(entry))
+        return false;
     return entry->kind == BRUCE_NETIF_CELLULAR ||
            (esp_netif_get_ip_info(entry->netif, &info) == ESP_OK && info.gw.addr != 0);
 }
@@ -330,7 +331,8 @@ void network__unregister(esp_netif_t *netif) {
     int id = network__find_locked(netif);
     if (id >= 0) {
         (void)network__nat_locked(id, false);
-        if (s_entries[id].dhcps != NULL) (void)esp_netif_tcpip_exec(network__dhcps_stop_in_lwip, &s_entries[id]);
+        if (s_entries[id].dhcps != NULL)
+            (void)esp_netif_tcpip_exec(network__dhcps_stop_in_lwip, &s_entries[id]);
         if (s_pinned == id) s_pinned = -1;
         if (s_route == netif) s_route = NULL;
         s_entries[id] = (network__entry_t){0};
@@ -373,7 +375,8 @@ static void network__info_locked(int id, netif__info_t *out) {
         out->dns = network__host(dns.ip.u_addr.ip4.addr);
     esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_STOPPED;
     out->dhcp_client = (esp_netif_get_flags(entry->netif) & ESP_NETIF_DHCP_CLIENT) &&
-                       esp_netif_dhcpc_get_status(entry->netif, &status) == ESP_OK && status == ESP_NETIF_DHCP_STARTED;
+                       esp_netif_dhcpc_get_status(entry->netif, &status) == ESP_OK &&
+                       status == ESP_NETIF_DHCP_STARTED;
     out->dhcp_server = network__serves(entry);
     out->nat = s_nat == id;
     out->uplink = out->up && esp_netif_get_default_netif() == entry->netif;
@@ -411,6 +414,8 @@ int netif__uplink(void) {
     network__unlock();
     return id;
 }
+
+int netif__uplink_choice(void) { return s_pinned; }
 
 /* Permission, then the registry's lock and the entry. Unlocks on failure. */
 static bruce_result_t network__begin(int id, network__entry_t **out) {
@@ -546,7 +551,8 @@ bruce_result_t netif__set_dhcp_server(int id, bool enable) {
         if (entry->dhcps != NULL) err = esp_netif_tcpip_exec(network__dhcps_stop_in_lwip, entry);
     } else if (entry->dhcps == NULL) {
         /* It answers from its own address: a fixed one. */
-        bool client = esp_netif_dhcpc_get_status(entry->netif, &status) == ESP_OK && status == ESP_NETIF_DHCP_STARTED;
+        bool client =
+            esp_netif_dhcpc_get_status(entry->netif, &status) == ESP_OK && status == ESP_NETIF_DHCP_STARTED;
         if (client || esp_netif_get_ip_info(entry->netif, &info) != ESP_OK || info.ip.addr == 0) {
             result = BRUCE_ERR_INVALID_STATE;
         } else {

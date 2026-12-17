@@ -72,6 +72,7 @@
 #include "modules/webui/webui_app.h"
 #include "modules/hal/hal_app.h"
 #include "modules/speedtest/speedtest_app.h"
+#include "modules/network/network_app.h"
 #include "modules/wifi/wifi_app.h"
 
 // clang-format off
@@ -139,11 +140,12 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     /* Network - Wi-Fi, web, and remote-access tools. */
     {"browser",              "Browse web pages",                                          "Network", browser_app_main,             16384, false},
     {"curl",                 "Transfer data from URLs",                                   "Network", bnu_curl_app_main,            16384, false},
-    {"speedtest",            "Measure internet speed over Wi-Fi or mobile data",          "Network", speedtest_app_main,           6144,  true },
+    {"speedtest",            "Measure internet speed over the current connection",        "Network", speedtest_app_main,           6144,  true },
     {"ssh",                  "Connect to an SSH server",                                  "Network", ssh_app_main,                 16384, false},
     {"ssh-keygen",           "Generate SSH keys",                                         "Network", ssh_keygen_app_main,          16384, false},
     {"sftp",                 "Browse/download files over SFTP",                           "Network", sftp_app_main,                16384, false},
     {"nc",                   "TCP/UDP client, listener, and port scanner (netcat-style)", "Network", nc_app_main,                  0,     false},
+    {"network",              "Connections, internet route, sharing, mobile data",         "Network", network_app_main,             6144,  false},
     {"nmap",                 "Host discovery and TCP/UDP port scanner (nmap-style)",      "Network", nmap_app_main,                0,     false},
     {"ping",                 "Send ICMP echo requests to a host",                         "Network", bnu_ping_app_main,            0,     false},
     {"webui",                "Start the web interface",                                   "Network", webui_app_main,               0,     false},

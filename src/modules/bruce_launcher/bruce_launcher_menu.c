@@ -221,6 +221,8 @@ static bool bruce_launcher__write_default_config(void) {
     return result == BRUCE_OK && written == length;
 }
 
+bool bruce_launcher__menu_restore_default(void) { return bruce_launcher__write_default_config(); }
+
 /* A JSON command value starting with '/' is ambiguous: app_runner__run_command()
  * (core/app_runner/app_runner.c) resolves a leading '/' word as a direct
  * path launch, so it's a perfectly good command for one specific app/file,

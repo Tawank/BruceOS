@@ -2399,6 +2399,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(netif__list),
     ESP_ELFSYM_EXPORT(netif__get),
     ESP_ELFSYM_EXPORT(netif__uplink),
+    ESP_ELFSYM_EXPORT(netif__uplink_choice),
     ESP_ELFSYM_EXPORT(netif__set_uplink),
     ESP_ELFSYM_EXPORT(netif__set_ipv4),
     ESP_ELFSYM_EXPORT(netif__set_dhcp_server),

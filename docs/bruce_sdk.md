@@ -17906,6 +17906,21 @@ The uplink's id, or -1 when Bruce is offline. Not permission-gated.
 
 ---
 
+## netif__uplink_choice()
+
+```c
+int netif__uplink_choice(void);
+```
+
+The uplink netif__set_uplink() picked, or -1 when Bruce picks. Not permission-gated.
+
+### Returns
+
+`int`
+
+
+---
+
 ## netif__set_uplink()
 
 ```c
