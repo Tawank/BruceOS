@@ -116,3 +116,8 @@ Run the host checks with
    Keyboard" and switch to the key list once the phone connects.
 4. Check `input_bridge usb --keys media` changes the volume on a computer,
    and `input_bridge bt --keys nope` prints the usage and exits.
+5. Open Media Commands, leave it with Home instead of Back, then open
+   Bluetooth → Input Bridge. Verify the usual typing screen (or the menu on
+   boards without a keyboard) opens, not the media list, and the phone stays
+   connected. Repeat from Others → Input Bridge choosing USB: verify it
+   switches to USB.

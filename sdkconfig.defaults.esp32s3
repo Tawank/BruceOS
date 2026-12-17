@@ -11,6 +11,10 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_BT_NIMBLE_ENABLED=y
 # Errors only: NimBLE's info and warning text takes about 12 KB of flash.
 CONFIG_BT_NIMBLE_LOG_LEVEL_ERROR=y
+# Bluetooth keyboard (core/bluetooth/bluetooth_hid_device.c): each paired
+# host subscribes to its 4 input reports and Service Changed. A full store
+# unpairs the oldest device, keyboards Bruce connects to included.
+CONFIG_BT_NIMBLE_MAX_CCCDS=16
 
 # USB device modes (src/core/usb/usb_device.c, components/esp_tinyusb):
 # HID BadUSB (one HID interface: keyboard, mouse and media keys) in the

@@ -38,6 +38,13 @@
 #define BLUETOOTH_HID_DEVICE__BONDS CONFIG_BT_NIMBLE_MAX_BONDS
 /* Both sides' keys per bond, and what each device subscribed to. */
 #define BLUETOOTH_HID_DEVICE__RECORDS (2 * BLUETOOTH_HID_DEVICE__BONDS + CONFIG_BT_NIMBLE_MAX_CCCDS)
+/* Each host subscribes to the four input reports and Service Changed. A full
+ * store unpairs the oldest device, a keyboard Bruce connects to included. */
+#define BLUETOOTH_HID_DEVICE__SUBSCRIPTIONS 5
+_Static_assert(
+    CONFIG_BT_NIMBLE_MAX_CCCDS >= BLUETOOTH_HID_DEVICE__BONDS * BLUETOOTH_HID_DEVICE__SUBSCRIPTIONS,
+    "CONFIG_BT_NIMBLE_MAX_CCCDS too small for the paired hosts' subscriptions"
+);
 
 static const char *const TAG = "bt_hid_device";
 
