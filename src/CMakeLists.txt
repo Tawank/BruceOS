@@ -513,6 +513,12 @@ target_link_options(${COMPONENT_LIB} INTERFACE
                     "LINKER:-u,__wrap_spi_flash_disable_interrupts_caches_and_other_cpu"
                     "LINKER:-u,__muldi3")
 
+# Bruce's lwIP hooks (core/network/bruce_lwip_hooks.h): every file that includes
+# lwIP's options sees them, lwIP's own included.
+idf_component_get_property(bruce_lwip_lib lwip COMPONENT_LIB)
+target_compile_definitions(${bruce_lwip_lib} PUBLIC "ESP_IDF_LWIP_HOOK_FILENAME=\"bruce_lwip_hooks.h\"")
+target_include_directories(${bruce_lwip_lib} PUBLIC "${CMAKE_CURRENT_LIST_DIR}/core/network")
+
 # wolfSSH/wolfSSL build fixups for this ESP-IDF v6 / PSRAM-less / software-crypto
 # configuration; see components/wolfssl_esp_patches/patch_wolfssl_esp_idf6.cmake
 # for the four upstream bugs this patches, and sdkconfig.defaults for the

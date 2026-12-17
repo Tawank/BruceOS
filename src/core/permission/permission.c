@@ -48,6 +48,7 @@ static const char *const s_permission_names[BRUCE_PERMISSION_COUNT] = {
     [BRUCE_PERMISSION_SSH] = "ssh",
     [BRUCE_PERMISSION_PHONE] = "phone",
     [BRUCE_PERMISSION_COPROCESSOR] = "coprocessor",
+    [BRUCE_PERMISSION_NETWORK] = "network",
 };
 
 static StaticSemaphore_t s_mutex_storage;

@@ -652,14 +652,41 @@ frame size of 1500) and opens DLC 0 to 2. From then on the UART carries
 27.010 frames: a `cellular_mux` task splits them, AT traffic goes to DLC 1
 (set up again with the same commands, plus `AT+CATR=4` so URCs come there),
 and DLC 2 dials `ATD*99#` (after `AT+CGDCONT=1` when an APN is set) and then
-carries PPP for an esp-netif PPP interface. esp-netif keeps a started Wi-Fi
-station as the default interface even while it is not connected, so Core
-picks the default itself in this order: USB Ethernet with an address,
-connected Wi-Fi with an address, then mobile data with its DNS servers.
+carries PPP for an esp-netif PPP interface, registered with Core's network
+interfaces (see Network interfaces below), which pick the default route.
 Core watches the PPP phase and dials again 10 seconds after the link drops
 (LCP echo notices a dead one); a registration report in between does not
 end a running link. A DLC 2 that still sits in data mode from the last link
 gets `+++` (a second of silence on each side, per the manual) and `ATH`.
+
+### Network interfaces
+
+Every link registers its esp-netif with `core/network/network.c`
+(`network__register()`, `network__unregister()` before destroying it): the
+Wi-Fi station `wlan0` and access point `ap0`, USB Ethernet `usb0`, mobile
+data `ppp0`; an SPI Ethernet module would be `eth0`. The registry picks the
+default route on every IP event: a pinned uplink while it is up, else wired,
+then Wi-Fi (connected, not just holding its address), then mobile data. An
+access point, or an interface with a DHCP server or no gateway, is never the
+route. lwIP keeps one set of DNS servers, so each interface's own, learned
+when it got its address, go back in when it becomes the route, and Bruce's
+DHCP servers offer the route's.
+
+`core_sdk/netif.h` exposes this to apps, behind the `network` permission for
+changes: list interfaces and leases, pin the uplink, give an interface a
+fixed address, run a DHCP server on it, share the uplink through it with NAT,
+or route without NAT. That is enough for a router or tethering app: Wi-Fi to
+Ethernet (station uplink, `usb0` with a fixed address, DHCP server and NAT),
+Ethernet or mobile data to Wi-Fi (the access point as the inside). An
+esp-netif DHCP server exists only on interfaces created for it (the access
+point); elsewhere Core runs lwIP's `dhcpserver` on the interface itself, on
+lwIP's thread. NAT (`CONFIG_LWIP_IPV4_NAPT`) works on one inside interface at
+a time. `CONFIG_LWIP_IP_FORWARD` is on in the build, but
+`LWIP_HOOK_IP4_CANFORWARD` (`core/network/bruce_lwip_hooks.h`, added through
+`ESP_IDF_LWIP_HOOK_FILENAME` in `src/CMakeLists.txt`) refuses forwarding until
+NAT or `netif__set_forwarding()` is on, so a device on Bruce's access point
+can't reach the station's network by default. Changes outlive the app that
+made them, until changed back or the interface is gone.
 
 Apps that only need the internet don't touch Wi-Fi: `net__is_online()` is
 true while USB Ethernet, Wi-Fi or mobile data is up, and `net__connect_start()` /
@@ -1024,7 +1051,8 @@ Permissions are coarse-grained.  The current vocabulary is:
 
 ```
 http, wifi, bt, gps, rf, input, gpio, ir, rfid, microphone,
-hid, execute, process, storage, config, serial, ssh, phone
+hid, execute, process, storage, config, serial, ssh, phone,
+coprocessor, network
 ```
 
 `gpio` includes raw GPIO, I²C, and SPI. `rf` includes Sub-GHz, LoRa, and NRF24. `audio` is not

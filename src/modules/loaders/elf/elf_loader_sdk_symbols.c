@@ -91,6 +91,7 @@
 #include "core_sdk/udp.h"
 #include "core_sdk/wifi.h"
 #include "core_sdk/net.h"
+#include "core_sdk/netif.h"
 
 /* core_sdk/curses.h's small, representative export subset below needs
  * extern declarations for functions/globals real ncurses defines --
@@ -2393,6 +2394,17 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(net__is_using_ethernet),
     ESP_ELFSYM_EXPORT(net__connect_start),
     ESP_ELFSYM_EXPORT(net__connect_poll),
+
+    /* Network interfaces */
+    ESP_ELFSYM_EXPORT(netif__list),
+    ESP_ELFSYM_EXPORT(netif__get),
+    ESP_ELFSYM_EXPORT(netif__uplink),
+    ESP_ELFSYM_EXPORT(netif__set_uplink),
+    ESP_ELFSYM_EXPORT(netif__set_ipv4),
+    ESP_ELFSYM_EXPORT(netif__set_dhcp_server),
+    ESP_ELFSYM_EXPORT(netif__set_nat),
+    ESP_ELFSYM_EXPORT(netif__set_forwarding),
+    ESP_ELFSYM_EXPORT(netif__leases),
     ESP_ELFSYM_EXPORT(wifi__setup_ap),
     ESP_ELFSYM_EXPORT(wifi__scan),
     ESP_ELFSYM_EXPORT(wifi__scan_start),

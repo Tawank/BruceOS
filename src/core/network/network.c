@@ -2,17 +2,252 @@
 
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <string.h>
 
+#include "bruce_lwip_hooks.h"
+#include "core_sdk/permission.h"
+#include "dhcpserver/dhcpserver.h"
+#include "dhcpserver/dhcpserver_options.h"
 #include "esp_event.h"
+#include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_netif_net_stack.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "lwip/def.h"
+
+static const char *const TAG = "network";
+
+/* One registered interface. Slots are the ids core_sdk/netif.h gives out. */
+typedef struct {
+    esp_netif_t *netif;
+    bruce_netif_kind_t kind;
+    char name[BRUCE_NETIF_NAME_MAX];
+    bool (*online)(void);
+    /* lwIP keeps one set of DNS servers: each interface's own, learned when it
+     * got its address, go back in when it becomes the route. */
+    esp_netif_dns_info_t dns[2];
+    bool has_dns;
+    /* Our DHCP server, on an interface esp-netif made a DHCP client. An access
+     * point has esp-netif's own. */
+    dhcps_t *dhcps;
+} network__entry_t;
 
 static StaticSemaphore_t s_network_mutex_storage;
 static SemaphoreHandle_t s_network_mutex;
 static portMUX_TYPE s_network_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_network_initialized;
-static _Atomic(esp_netif_t *) s_usb_ethernet;
+
+static network__entry_t s_entries[BRUCE_NETIF_MAX];
+static int s_pinned = -1; /* netif__set_uplink(), or -1. */
+static int s_nat = -1;    /* The inside interface, or -1. */
+static bool s_forwarding;
+static volatile bool s_forward_allowed; /* Read by lwIP for every forwarded packet. */
+static esp_netif_t *s_route;             /* Last one logged. */
+
+static portMUX_TYPE s_leases_mux = portMUX_INITIALIZER_UNLOCKED;
+static netif__lease_t s_leases[BRUCE_NETIF_LEASES_MAX];
+static int s_lease_count;
+
+static void network__lock(void) { xSemaphoreTake(s_network_mutex, portMAX_DELAY); }
+static void network__unlock(void) { xSemaphoreGive(s_network_mutex); }
+
+/* esp-netif and lwIP keep addresses in network byte order. */
+static uint32_t network__host(uint32_t address) { return lwip_ntohl(address); }
+static uint32_t network__net(uint32_t address) { return lwip_htonl(address); }
+
+/* ---- Hooks ---------------------------------------------------------------- */
+
+int network__ip4_canforward(struct pbuf *packet, uint32_t destination) {
+    (void)packet;
+    (void)destination;
+    return s_forward_allowed ? -1 : 0;
+}
+
+static void network__update_forwarding_locked(void) { s_forward_allowed = s_forwarding || s_nat >= 0; }
+
+/* ---- Leases --------------------------------------------------------------- */
+
+static void network__record_lease(int id, uint32_t ip, const uint8_t mac[6]) {
+    portENTER_CRITICAL(&s_leases_mux);
+    int at = 0;
+    while (at < s_lease_count && memcmp(s_leases[at].mac, mac, 6) != 0) ++at;
+    if (at == s_lease_count && s_lease_count == BRUCE_NETIF_LEASES_MAX) at = 0; /* Push out the oldest. */
+    if (at < s_lease_count) {
+        memmove(&s_leases[at], &s_leases[at + 1], (size_t)(s_lease_count - at - 1) * sizeof(s_leases[0]));
+        --s_lease_count;
+    }
+    netif__lease_t *lease = &s_leases[s_lease_count++];
+    lease->netif = id;
+    lease->ip = ip;
+    memcpy(lease->mac, mac, 6);
+    portEXIT_CRITICAL(&s_leases_mux);
+}
+
+static void network__forget_leases(int id) {
+    portENTER_CRITICAL(&s_leases_mux);
+    int kept = 0;
+    for (int i = 0; i < s_lease_count; ++i) {
+        if (s_leases[i].netif != id) s_leases[kept++] = s_leases[i];
+    }
+    s_lease_count = kept;
+    portEXIT_CRITICAL(&s_leases_mux);
+}
+
+/* Our servers' new leases, on lwIP's thread. */
+static void network__dhcps_lease(void *arg, u8_t client_ip[4], u8_t client_mac[6]) {
+    uint32_t ip = (uint32_t)client_ip[0] << 24 | (uint32_t)client_ip[1] << 16 | (uint32_t)client_ip[2] << 8 |
+                  client_ip[3];
+    network__record_lease((int)(intptr_t)arg, ip, client_mac);
+}
+
+/* ---- Registry ------------------------------------------------------------- */
+
+static int network__find_locked(esp_netif_t *netif) {
+    for (int i = 0; netif != NULL && i < BRUCE_NETIF_MAX; ++i) {
+        if (s_entries[i].netif == netif) return i;
+    }
+    return -1;
+}
+
+static network__entry_t *network__entry_locked(int id) {
+    return id >= 0 && id < BRUCE_NETIF_MAX && s_entries[id].netif != NULL ? &s_entries[id] : NULL;
+}
+
+static bool network__has_address(esp_netif_t *netif, esp_netif_ip_info_t *info) {
+    return esp_netif_is_netif_up(netif) && esp_netif_get_ip_info(netif, info) == ESP_OK && info->ip.addr != 0;
+}
+
+static bool network__online_locked(const network__entry_t *entry) {
+    esp_netif_ip_info_t info;
+    return network__has_address(entry->netif, &info) && (entry->online == NULL || entry->online());
+}
+
+static bool network__serves(const network__entry_t *entry) {
+    esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_STOPPED;
+    if (entry->dhcps != NULL) return true;
+    return (esp_netif_get_flags(entry->netif) & ESP_NETIF_DHCP_SERVER) &&
+           esp_netif_dhcps_get_status(entry->netif, &status) == ESP_OK && status == ESP_NETIF_DHCP_STARTED;
+}
+
+/* What can carry the default route: online, with a gateway, serving nobody. */
+static bool network__can_route_locked(const network__entry_t *entry) {
+    esp_netif_ip_info_t info;
+    if (entry->kind == BRUCE_NETIF_WIFI_AP || network__serves(entry) || !network__online_locked(entry)) return false;
+    return entry->kind == BRUCE_NETIF_CELLULAR ||
+           (esp_netif_get_ip_info(entry->netif, &info) == ESP_OK && info.gw.addr != 0);
+}
+
+static int network__rank(bruce_netif_kind_t kind) {
+    switch (kind) {
+        case BRUCE_NETIF_USB_ETHERNET:
+        case BRUCE_NETIF_ETHERNET: return 3;
+        case BRUCE_NETIF_WIFI_STATION: return 2;
+        case BRUCE_NETIF_CELLULAR: return 1;
+        default: return 0;
+    }
+}
+
+static int network__pick_locked(void) {
+    if (network__entry_locked(s_pinned) && network__can_route_locked(&s_entries[s_pinned])) return s_pinned;
+    int best = -1;
+    for (int i = 0; i < BRUCE_NETIF_MAX; ++i) {
+        if (s_entries[i].netif == NULL || !network__can_route_locked(&s_entries[i])) continue;
+        if (best < 0 || network__rank(s_entries[i].kind) > network__rank(s_entries[best].kind)) best = i;
+    }
+    return best;
+}
+
+typedef struct {
+    dhcps_t *dhcps;
+    ip_addr_t dns;
+} network__dns_offer_t;
+
+static esp_err_t network__dhcps_dns_in_lwip(void *context) {
+    network__dns_offer_t *offer = context;
+    dhcps_offer_t enabled = OFFER_DNS;
+    (void)dhcps_set_option_info(offer->dhcps, DOMAIN_NAME_SERVER, &enabled, sizeof(enabled));
+    return dhcps_dns_setserver(offer->dhcps, &offer->dns) == ERR_OK ? ESP_OK : ESP_FAIL;
+}
+
+/* Devices on our DHCP servers ask the uplink's DNS server. */
+static void network__offer_dns_locked(const esp_netif_dns_info_t *dns) {
+    for (int i = 0; i < BRUCE_NETIF_MAX; ++i) {
+        network__entry_t *entry = &s_entries[i];
+        if (entry->netif == NULL) continue;
+        if (entry->dhcps != NULL) {
+            network__dns_offer_t offer = {.dhcps = entry->dhcps};
+            offer.dns.type = IPADDR_TYPE_V4;
+            ip_addr_set_ip4_u32(&offer.dns, dns->ip.u_addr.ip4.addr);
+            (void)esp_netif_tcpip_exec(network__dhcps_dns_in_lwip, &offer);
+        } else if (network__serves(entry)) {
+            /* An access point's own server takes it as the interface's DNS. */
+            (void)esp_netif_set_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, (esp_netif_dns_info_t *)dns);
+        }
+    }
+}
+
+static esp_netif_t *network__route_locked(bool refresh_dns) {
+    int id = network__pick_locked();
+    esp_netif_t *route = id >= 0 ? s_entries[id].netif : NULL;
+    if (route == NULL) return NULL;
+    bool changed = esp_netif_get_default_netif() != route;
+    if (changed) (void)esp_netif_set_default_netif(route);
+    if ((changed || refresh_dns) && s_entries[id].has_dns) {
+        (void)esp_netif_set_dns_info(route, ESP_NETIF_DNS_MAIN, &s_entries[id].dns[0]);
+        (void)esp_netif_set_dns_info(route, ESP_NETIF_DNS_BACKUP, &s_entries[id].dns[1]);
+        network__offer_dns_locked(&s_entries[id].dns[0]);
+    }
+    if (route != s_route) {
+        s_route = route;
+        ESP_LOGW(TAG, "internet now goes over %s", s_entries[id].name);
+    }
+    return route;
+}
+
+esp_netif_t *network__update_route(void) {
+    if (network__init() != BRUCE_OK) return NULL;
+    network__lock();
+    esp_netif_t *route = network__route_locked(false);
+    network__unlock();
+    return route;
+}
+
+static void network__learn_dns_locked(network__entry_t *entry) {
+    entry->has_dns = esp_netif_get_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, &entry->dns[0]) == ESP_OK &&
+                     entry->dns[0].ip.u_addr.ip4.addr != 0;
+    if (esp_netif_get_dns_info(entry->netif, ESP_NETIF_DNS_BACKUP, &entry->dns[1]) != ESP_OK)
+        memset(&entry->dns[1], 0, sizeof(entry->dns[1]));
+}
+
+static void network__ip_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    (void)arg;
+    (void)base;
+    network__lock();
+    switch (id) {
+        case IP_EVENT_STA_GOT_IP:
+        case IP_EVENT_ETH_GOT_IP:
+        case IP_EVENT_PPP_GOT_IP:
+        case IP_EVENT_CUSTOM_GOT_IP: {
+            /* DHCP just set lwIP's DNS servers to this interface's. */
+            int found = network__find_locked(((ip_event_got_ip_t *)data)->esp_netif);
+            if (found >= 0) network__learn_dns_locked(&s_entries[found]);
+            /* Put the route's own back, should that have been another. */
+            (void)network__route_locked(true);
+            break;
+        }
+        case IP_EVENT_ASSIGNED_IP_TO_CLIENT: {
+            const ip_event_assigned_ip_to_client_t *client = data;
+            int found = network__find_locked(client->esp_netif);
+            if (found >= 0) network__record_lease(found, network__host(client->ip.addr), client->mac);
+            break;
+        }
+        case IP_EVENT_TX_RX:
+        case IP_EVENT_GOT_IP6: break;
+        default: (void)network__route_locked(false); break; /* Lost an address, went up or down. */
+    }
+    network__unlock();
+}
 
 bruce_result_t network__init(void) {
     if (s_network_mutex == NULL) {
@@ -33,6 +268,8 @@ bruce_result_t network__init(void) {
     /* The default loop carries netif, DHCP and HTTP client events; it stays,
      * since Wi-Fi and mobile data come and go independently. */
     if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) err = esp_event_loop_create_default();
+    if (err == ESP_OK || err == ESP_ERR_INVALID_STATE)
+        err = esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, network__ip_event, NULL);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         xSemaphoreGive(s_network_mutex);
         return BRUCE_ERR_IO;
@@ -42,16 +279,317 @@ bruce_result_t network__init(void) {
     return BRUCE_OK;
 }
 
-void network__register_usb_ethernet(esp_netif_t *netif) {
-    atomic_store(&s_usb_ethernet, netif);
+int network__register(esp_netif_t *netif, bruce_netif_kind_t kind, const char *name, bool (*online)(void)) {
+    if (netif == NULL || name == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_result_t result = network__init();
+    if (result != BRUCE_OK) return result;
+    network__lock();
+    int id = network__find_locked(netif);
+    for (int i = 0; id < 0 && i < BRUCE_NETIF_MAX; ++i) {
+        if (s_entries[i].netif == NULL) id = i;
+    }
+    if (id >= 0 && s_entries[id].netif == NULL) {
+        s_entries[id] = (network__entry_t){.netif = netif, .kind = kind, .online = online};
+        strlcpy(s_entries[id].name, name, sizeof(s_entries[id].name));
+    }
+    network__unlock();
+    if (id < 0) ESP_LOGE(TAG, "no room for %s", name);
+    return id >= 0 ? id : BRUCE_ERR_RESOURCE_LIMIT;
+}
+
+static esp_err_t network__dhcps_stop_in_lwip(void *context) {
+    network__entry_t *entry = context;
+    struct netif *lwip = esp_netif_get_netif_impl(entry->netif);
+    if (lwip != NULL) (void)dhcps_stop(entry->dhcps, lwip);
+    dhcps_delete(entry->dhcps);
+    entry->dhcps = NULL;
+    return ESP_OK;
+}
+
+static bruce_result_t network__nat_locked(int id, bool enable) {
+    if (!enable) {
+        if (s_nat != id) return BRUCE_OK;
+        (void)esp_netif_napt_disable(s_entries[id].netif);
+        s_nat = -1;
+    } else if (s_nat != id) {
+        if (s_nat >= 0) (void)esp_netif_napt_disable(s_entries[s_nat].netif);
+        s_nat = -1;
+        esp_err_t err = esp_netif_napt_enable(s_entries[id].netif);
+        network__update_forwarding_locked();
+        if (err == ESP_ERR_NOT_SUPPORTED) return BRUCE_ERR_UNSUPPORTED;
+        if (err != ESP_OK) return BRUCE_ERR_IO;
+        s_nat = id;
+    }
+    network__update_forwarding_locked();
+    return BRUCE_OK;
+}
+
+void network__unregister(esp_netif_t *netif) {
+    if (s_network_mutex == NULL) return;
+    network__lock();
+    int id = network__find_locked(netif);
+    if (id >= 0) {
+        (void)network__nat_locked(id, false);
+        if (s_entries[id].dhcps != NULL) (void)esp_netif_tcpip_exec(network__dhcps_stop_in_lwip, &s_entries[id]);
+        if (s_pinned == id) s_pinned = -1;
+        if (s_route == netif) s_route = NULL;
+        s_entries[id] = (network__entry_t){0};
+        network__forget_leases(id);
+        (void)network__route_locked(true);
+    }
+    network__unlock();
 }
 
 esp_netif_t *network__usb_ethernet_online(void) {
-    esp_netif_t *ethernet = atomic_load(&s_usb_ethernet);
-    esp_netif_ip_info_t info;
-    if (ethernet != NULL && esp_netif_is_netif_up(ethernet) &&
-        esp_netif_get_ip_info(ethernet, &info) == ESP_OK && info.ip.addr != 0) {
-        return ethernet;
+    if (s_network_mutex == NULL) return NULL;
+    esp_netif_t *found = NULL;
+    network__lock();
+    for (int i = 0; found == NULL && i < BRUCE_NETIF_MAX; ++i) {
+        if (s_entries[i].kind == BRUCE_NETIF_USB_ETHERNET && s_entries[i].netif != NULL &&
+            network__online_locked(&s_entries[i]))
+            found = s_entries[i].netif;
     }
-    return NULL;
+    network__unlock();
+    return found;
+}
+
+/* ---- core_sdk/netif.h ----------------------------------------------------- */
+
+static void network__info_locked(int id, netif__info_t *out) {
+    const network__entry_t *entry = &s_entries[id];
+    *out = (netif__info_t){.id = id, .kind = entry->kind};
+    strlcpy(out->name, entry->name, sizeof(out->name));
+    if (entry->kind != BRUCE_NETIF_CELLULAR) (void)esp_netif_get_mac(entry->netif, out->mac);
+    esp_netif_ip_info_t info;
+    out->up = network__has_address(entry->netif, &info);
+    if (out->up) {
+        out->ip = network__host(info.ip.addr);
+        out->netmask = network__host(info.netmask.addr);
+        out->gateway = network__host(info.gw.addr);
+    }
+    esp_netif_dns_info_t dns;
+    if (entry->has_dns) out->dns = network__host(entry->dns[0].ip.u_addr.ip4.addr);
+    else if (out->up && esp_netif_get_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, &dns) == ESP_OK)
+        out->dns = network__host(dns.ip.u_addr.ip4.addr);
+    esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_STOPPED;
+    out->dhcp_client = (esp_netif_get_flags(entry->netif) & ESP_NETIF_DHCP_CLIENT) &&
+                       esp_netif_dhcpc_get_status(entry->netif, &status) == ESP_OK && status == ESP_NETIF_DHCP_STARTED;
+    out->dhcp_server = network__serves(entry);
+    out->nat = s_nat == id;
+    out->uplink = out->up && esp_netif_get_default_netif() == entry->netif;
+}
+
+int netif__list(netif__info_t *out, size_t capacity) {
+    if (out == NULL && capacity > 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (s_network_mutex == NULL) return 0;
+    int count = 0;
+    network__lock();
+    for (int i = 0; i < BRUCE_NETIF_MAX && (size_t)count < capacity; ++i) {
+        if (s_entries[i].netif != NULL) network__info_locked(i, &out[count++]);
+    }
+    network__unlock();
+    return count;
+}
+
+bruce_result_t netif__get(int id, netif__info_t *out) {
+    if (out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (s_network_mutex == NULL) return BRUCE_ERR_NOT_FOUND;
+    network__lock();
+    bool found = network__entry_locked(id) != NULL;
+    if (found) network__info_locked(id, out);
+    network__unlock();
+    return found ? BRUCE_OK : BRUCE_ERR_NOT_FOUND;
+}
+
+int netif__uplink(void) {
+    if (s_network_mutex == NULL) return -1;
+    network__lock();
+    esp_netif_t *route = esp_netif_get_default_netif();
+    int id = network__find_locked(route);
+    esp_netif_ip_info_t info;
+    if (id >= 0 && !network__has_address(route, &info)) id = -1;
+    network__unlock();
+    return id;
+}
+
+/* Permission, then the registry's lock and the entry. Unlocks on failure. */
+static bruce_result_t network__begin(int id, network__entry_t **out) {
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_NETWORK);
+    if (result == BRUCE_OK) result = network__init();
+    if (result != BRUCE_OK) return result;
+    network__lock();
+    *out = network__entry_locked(id);
+    if (*out != NULL) return BRUCE_OK;
+    network__unlock();
+    return BRUCE_ERR_NOT_FOUND;
+}
+
+/* Permission and the registry's lock, for calls on no one interface. */
+static bruce_result_t network__begin_any(void) {
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_NETWORK);
+    if (result == BRUCE_OK) result = network__init();
+    if (result == BRUCE_OK) network__lock();
+    return result;
+}
+
+bruce_result_t netif__set_uplink(int id) {
+    network__entry_t *entry = NULL;
+    bruce_result_t result = id == -1 ? network__begin_any() : network__begin(id, &entry);
+    if (result != BRUCE_OK) return result;
+    s_pinned = id;
+    (void)network__route_locked(true);
+    network__unlock();
+    return BRUCE_OK;
+}
+
+static esp_netif_ip_info_t network__ip_info(const netif__ipv4_t *config) {
+    esp_netif_ip_info_t info = {0};
+    info.ip.addr = network__net(config->ip);
+    info.netmask.addr = network__net(config->netmask);
+    info.gw.addr = network__net(config->gateway);
+    return info;
+}
+
+static bruce_result_t network__error(esp_err_t err) {
+    return err == ESP_OK ? BRUCE_OK : err == ESP_ERR_INVALID_ARG ? BRUCE_ERR_INVALID_ARGUMENT : BRUCE_ERR_IO;
+}
+
+bruce_result_t netif__set_ipv4(int id, const netif__ipv4_t *config) {
+    if (config != NULL && (config->ip == 0 || config->netmask == 0)) return BRUCE_ERR_INVALID_ARGUMENT;
+    network__entry_t *entry = NULL;
+    bruce_result_t result = network__begin(id, &entry);
+    if (result != BRUCE_OK) return result;
+    esp_netif_flags_t flags = esp_netif_get_flags(entry->netif);
+    esp_err_t err = ESP_OK;
+    if (entry->kind == BRUCE_NETIF_CELLULAR || (flags & ESP_NETIF_FLAG_IS_PPP)) {
+        result = BRUCE_ERR_UNSUPPORTED;
+    } else if (flags & ESP_NETIF_DHCP_SERVER) {
+        /* An access point: its server restarts on the new subnet. */
+        if (config == NULL) {
+            result = BRUCE_ERR_UNSUPPORTED;
+        } else {
+            bool serving = network__serves(entry);
+            if (serving) (void)esp_netif_dhcps_stop(entry->netif);
+            esp_netif_ip_info_t info = network__ip_info(config);
+            err = esp_netif_set_ip_info(entry->netif, &info);
+            if (serving) (void)esp_netif_dhcps_start(entry->netif);
+        }
+    } else if (config == NULL) {
+        if (entry->dhcps != NULL) (void)esp_netif_tcpip_exec(network__dhcps_stop_in_lwip, entry);
+        entry->has_dns = false;
+        err = esp_netif_dhcpc_start(entry->netif);
+        if (err == ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) err = ESP_OK;
+    } else {
+        err = esp_netif_dhcpc_stop(entry->netif);
+        if (err == ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) err = ESP_OK;
+        esp_netif_ip_info_t info = network__ip_info(config);
+        if (err == ESP_OK) err = esp_netif_set_ip_info(entry->netif, &info);
+        memset(entry->dns, 0, sizeof(entry->dns));
+        entry->has_dns = config->dns != 0;
+        entry->dns[0].ip.type = ESP_IPADDR_TYPE_V4;
+        entry->dns[0].ip.u_addr.ip4.addr = network__net(config->dns);
+    }
+    if (result == BRUCE_OK) result = network__error(err);
+    (void)network__route_locked(true);
+    network__unlock();
+    return result;
+}
+
+typedef struct {
+    network__entry_t *entry;
+    int id;
+    esp_ip4_addr_t ip, netmask;
+} network__dhcps_start_t;
+
+static esp_err_t network__dhcps_start_in_lwip(void *context) {
+    network__dhcps_start_t *start = context;
+    struct netif *lwip = esp_netif_get_netif_impl(start->entry->netif);
+    dhcps_t *dhcps = lwip != NULL ? dhcps_new() : NULL;
+    if (dhcps == NULL) return ESP_ERR_NO_MEM;
+    ip4_addr_t ip = {.addr = start->ip.addr}, netmask = {.addr = start->netmask.addr};
+    (void)dhcps_set_new_lease_cb(dhcps, network__dhcps_lease, (void *)(intptr_t)start->id);
+    (void)dhcps_set_option_info(dhcps, SUBNET_MASK, &netmask, sizeof(netmask));
+    if (dhcps_start(dhcps, lwip, ip) != ERR_OK) {
+        dhcps_delete(dhcps);
+        return ESP_FAIL;
+    }
+    start->entry->dhcps = dhcps;
+    return ESP_OK;
+}
+
+bruce_result_t netif__set_dhcp_server(int id, bool enable) {
+    network__entry_t *entry = NULL;
+    bruce_result_t result = network__begin(id, &entry);
+    if (result != BRUCE_OK) return result;
+    esp_netif_flags_t flags = esp_netif_get_flags(entry->netif);
+    esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_STOPPED;
+    esp_netif_ip_info_t info;
+    esp_err_t err = ESP_OK;
+    if (entry->kind == BRUCE_NETIF_CELLULAR || (flags & ESP_NETIF_FLAG_IS_PPP)) {
+        result = BRUCE_ERR_UNSUPPORTED;
+    } else if (flags & ESP_NETIF_DHCP_SERVER) {
+        /* Restarted: the DNS offer can only change while it is stopped.
+         * Unset, devices would ask Bruce, which answers no DNS. */
+        err = esp_netif_dhcps_stop(entry->netif);
+        if (err == ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) err = ESP_OK;
+        if (enable && err == ESP_OK) {
+            uint8_t offer = OFFER_DNS;
+            (void)esp_netif_dhcps_option(
+                entry->netif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer)
+            );
+            int route = network__find_locked(esp_netif_get_default_netif());
+            if (route >= 0 && s_entries[route].has_dns)
+                (void)esp_netif_set_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, &s_entries[route].dns[0]);
+            err = esp_netif_dhcps_start(entry->netif);
+        }
+    } else if (!enable) {
+        if (entry->dhcps != NULL) err = esp_netif_tcpip_exec(network__dhcps_stop_in_lwip, entry);
+    } else if (entry->dhcps == NULL) {
+        /* It answers from its own address: a fixed one. */
+        bool client = esp_netif_dhcpc_get_status(entry->netif, &status) == ESP_OK && status == ESP_NETIF_DHCP_STARTED;
+        if (client || esp_netif_get_ip_info(entry->netif, &info) != ESP_OK || info.ip.addr == 0) {
+            result = BRUCE_ERR_INVALID_STATE;
+        } else {
+            network__dhcps_start_t start = {.entry = entry, .id = id, .ip = info.ip, .netmask = info.netmask};
+            err = esp_netif_tcpip_exec(network__dhcps_start_in_lwip, &start);
+            if (err == ESP_ERR_NO_MEM) result = BRUCE_ERR_NO_MEMORY;
+        }
+    }
+    if (!enable) network__forget_leases(id);
+    if (result == BRUCE_OK) result = network__error(err);
+    /* Serving takes it off the route; devices get the uplink's DNS. */
+    (void)network__route_locked(true);
+    network__unlock();
+    return result;
+}
+
+bruce_result_t netif__set_nat(int id, bool enable) {
+    network__entry_t *entry = NULL;
+    bruce_result_t result = network__begin(id, &entry);
+    if (result != BRUCE_OK) return result;
+    esp_netif_ip_info_t info;
+    if (enable && !network__has_address(entry->netif, &info)) result = BRUCE_ERR_INVALID_STATE;
+    else result = network__nat_locked(id, enable);
+    network__unlock();
+    return result;
+}
+
+bruce_result_t netif__set_forwarding(bool enable) {
+    bruce_result_t result = network__begin_any();
+    if (result != BRUCE_OK) return result;
+    s_forwarding = enable;
+    network__update_forwarding_locked();
+    network__unlock();
+    return BRUCE_OK;
+}
+
+int netif__leases(netif__lease_t *out, size_t capacity) {
+    if (out == NULL && capacity > 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_NETWORK);
+    if (result != BRUCE_OK) return result;
+    portENTER_CRITICAL(&s_leases_mux);
+    int count = s_lease_count < (int)capacity ? s_lease_count : (int)capacity;
+    memcpy(out, &s_leases[s_lease_count - count], (size_t)count * sizeof(out[0]));
+    portEXIT_CRITICAL(&s_leases_mux);
+    return count;
 }

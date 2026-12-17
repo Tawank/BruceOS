@@ -1356,6 +1356,7 @@ static bool cellular__ppp_create(void) {
         s_ppp = NULL;
         return false;
     }
+    (void)network__register(s_ppp, BRUCE_NETIF_CELLULAR, "ppp0", cellular__data_online);
     return true;
 }
 
@@ -1422,24 +1423,13 @@ static void cellular__data_stop(void) {
     ESP_LOGW(TAG, "mobile data stopped");
 }
 
-/* esp-netif keeps a started Wi-Fi station as the default interface even
- * while it is not connected. Prefer a wired connection with an address,
- * then connected Wi-Fi, then mobile data. */
+/* core/network picks the route: wired, then Wi-Fi, then mobile data, unless
+ * an app picked one. Mobile data's DNS servers go back in when it takes over. */
 static void cellular__data_route(void) {
-    esp_netif_t *wifi = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    esp_netif_ip_info_t info;
-    bool use_wifi = wifi != NULL && wifi__is_connected_internal() && esp_netif_get_ip_info(wifi, &info) == ESP_OK &&
-                    info.ip.addr != 0;
-    esp_netif_t *route = network__usb_ethernet_online();
-    if (route == NULL) route = use_wifi ? wifi : s_data_connected ? s_ppp : NULL;
-    if (route == NULL || esp_netif_get_default_netif() == route) return;
-    (void)esp_netif_set_default_netif(route);
-    if (route == s_ppp) {
-        (void)esp_netif_set_dns_info(s_ppp, ESP_NETIF_DNS_MAIN, &s_ppp_dns[0]);
-        (void)esp_netif_set_dns_info(s_ppp, ESP_NETIF_DNS_BACKUP, &s_ppp_dns[1]);
-    }
-    const char *transport = route == s_ppp ? "mobile data" : route == wifi ? "Wi-Fi" : "Ethernet";
-    ESP_LOGW(TAG, "internet now goes over %s", transport);
+    esp_netif_t *before = esp_netif_get_default_netif();
+    if (network__update_route() != s_ppp || before == s_ppp) return;
+    (void)esp_netif_set_dns_info(s_ppp, ESP_NETIF_DNS_MAIN, &s_ppp_dns[0]);
+    (void)esp_netif_set_dns_info(s_ppp, ESP_NETIF_DNS_BACKUP, &s_ppp_dns[1]);
 }
 
 /* Keeps the data link up while mobile data is on. Runs on the modem task. */

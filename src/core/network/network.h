@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stdbool.h>
+
+#include "core_sdk/netif.h"
 #include "core_sdk/result.h"
 #include "esp_netif.h"
 
@@ -9,8 +12,19 @@
  * event loop, without starting Wi-Fi or requiring a radio permission. */
 bruce_result_t network__init(void);
 
-/* Registers the persistent USB Ethernet netif after it is created. */
-void network__register_usb_ethernet(esp_netif_t *netif);
+/* Adds a transport's netif to the interfaces core_sdk/netif.h shows, and lets
+ * it carry the default route. `online`, optional, says whether the link is
+ * really usable beyond having an address (a Wi-Fi station keeps its address
+ * for a while after losing the access point). Returns its id, or a negative
+ * Core error. Registering the same netif again returns its id. */
+int network__register(esp_netif_t *netif, bruce_netif_kind_t kind, const char *name, bool (*online)(void));
+
+/* Before destroying a registered netif: stops its DHCP server and NAT. */
+void network__unregister(esp_netif_t *netif);
+
+/* Points the default route at the best interface that is online and returns
+ * it, or NULL when none is. Cheap when nothing changed. */
+esp_netif_t *network__update_route(void);
 
 /* The USB Ethernet interface while it is up and has an IPv4 address. */
 esp_netif_t *network__usb_ethernet_online(void);

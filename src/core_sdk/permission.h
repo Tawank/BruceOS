@@ -39,6 +39,7 @@ typedef enum {
     BRUCE_PERMISSION_SSH,
     BRUCE_PERMISSION_PHONE,
     BRUCE_PERMISSION_COPROCESSOR,
+    BRUCE_PERMISSION_NETWORK, /**< Change addresses, routing and sharing (core_sdk/netif.h). */
     BRUCE_PERMISSION_COUNT,
 } bruce_permission_t;
 

@@ -191,12 +191,15 @@ bruce_result_t wifi__init(void) {
         xSemaphoreGive(s_wifi_mutex);
         return BRUCE_ERR_NO_MEMORY;
     }
+    /* It keeps its address for a while after losing the access point. */
+    (void)network__register(s_sta_netif, BRUCE_NETIF_WIFI_STATION, "wlan0", wifi__is_connected_internal);
     s_ap_netif = esp_netif_create_default_wifi_ap();
     if (s_ap_netif == NULL) {
         ESP_LOGE(TAG, "could not create access-point netif");
         xSemaphoreGive(s_wifi_mutex);
         return BRUCE_ERR_NO_MEMORY;
     }
+    (void)network__register(s_ap_netif, BRUCE_NETIF_WIFI_AP, "ap0", NULL);
     /* On an ESP without Wi-Fi, esp_wifi_* reach the coprocessor's
      * (hal/drivers/coprocessor/hosted.h); held until wifi__disconnect(). */
     const hal_device_t *coprocessor = hal_device_find("coprocessor");
@@ -249,10 +252,12 @@ bruce_result_t wifi__disconnect(void) {
     esp_err_t deinit_err = esp_wifi_deinit();
     hal_device_put(hal_device_find("coprocessor"));
     if (s_sta_netif != NULL) {
+        network__unregister(s_sta_netif);
         esp_netif_destroy_default_wifi(s_sta_netif);
         s_sta_netif = NULL;
     }
     if (s_ap_netif != NULL) {
+        network__unregister(s_ap_netif);
         esp_netif_destroy_default_wifi(s_ap_netif);
         s_ap_netif = NULL;
     }

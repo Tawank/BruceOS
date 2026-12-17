@@ -235,3 +235,9 @@ CONFIG_FATFS_VOLUME_COUNT=4
 
 # Allow full configuration descriptors from composite USB audio devices.
 CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=1024
+
+# Routing between interfaces for router and tethering apps (core_sdk/netif.h).
+# Off at run time until an app turns on NAT or forwarding: core/network's
+# LWIP_HOOK_IP4_CANFORWARD refuses it otherwise.
+CONFIG_LWIP_IP_FORWARD=y
+CONFIG_LWIP_IPV4_NAPT=y

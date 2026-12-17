@@ -373,7 +373,7 @@ static esp_netif_t *usb_ethernet__netif_create(void) {
         return NULL;
     }
     s_netif = netif;
-    network__register_usb_ethernet(netif);
+    (void)network__register(netif, BRUCE_NETIF_USB_ETHERNET, "usb0", NULL);
     return netif;
 }
 

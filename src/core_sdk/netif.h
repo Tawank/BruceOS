@@ -1,0 +1,157 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core_sdk/result.h"
+
+/**
+ * @brief Bruce's network interfaces, and routing between them.
+ *
+ * Every link Bruce has registers here: the Wi-Fi station and access point,
+ * USB Ethernet, mobile data, and later Ethernet modules. An app can list
+ * them, pick which one carries Bruce's own traffic (the uplink), give one a
+ * fixed address and a DHCP server, and share the uplink through it with NAT:
+ * a router, a hotspot from Ethernet or mobile data, Wi-Fi to Ethernet.
+ *
+ * Addresses are IPv4 in host byte order, as net__parse_ipv4() gives them.
+ * Changes stay until changed back or the interface goes away (Wi-Fi turned
+ * off); they are not undone when the app that made them ends, so a tethering
+ * app turns them off when it stops. Forwarding between interfaces is off
+ * until netif__set_nat() or netif__set_forwarding() turns it on.
+ */
+
+/** Interfaces Bruce can have at once. */
+#define BRUCE_NETIF_MAX 8
+#define BRUCE_NETIF_NAME_MAX 8
+/** DHCP leases netif__leases() remembers, newest kept. */
+#define BRUCE_NETIF_LEASES_MAX 16
+
+typedef enum {
+    BRUCE_NETIF_WIFI_STATION,
+    BRUCE_NETIF_WIFI_AP,
+    BRUCE_NETIF_USB_ETHERNET,
+    BRUCE_NETIF_ETHERNET, /**< An Ethernet chip or module, such as on SPI. */
+    BRUCE_NETIF_CELLULAR,
+    BRUCE_NETIF_OTHER,
+} bruce_netif_kind_t;
+
+typedef struct {
+    int id; /**< For the other calls; stays while the interface exists. */
+    bruce_netif_kind_t kind;
+    char name[BRUCE_NETIF_NAME_MAX]; /**< "wlan0", "ap0", "usb0", "eth0", "ppp0". */
+    uint8_t mac[6];                  /**< Zero for mobile data. */
+    bool up;                         /**< Running, with an address. */
+    bool uplink;                     /**< Carries Bruce's own traffic: the default route. */
+    bool dhcp_client;                /**< Its address comes from the network, else it is fixed. */
+    bool dhcp_server;                /**< Hands out addresses to devices on it. */
+    bool nat;                        /**< Shares the uplink with the devices on it. */
+    uint32_t ip, netmask, gateway, dns; /**< Zero when none. */
+} netif__info_t;
+
+/** A fixed address. A zero gateway keeps the interface from becoming the uplink. */
+typedef struct {
+    uint32_t ip, netmask, gateway;
+    uint32_t dns; /**< Zero for none. */
+} netif__ipv4_t;
+
+/** An address one of Bruce's DHCP servers handed out. */
+typedef struct {
+    int netif; /**< The interface it went out on. */
+    uint32_t ip;
+    uint8_t mac[6];
+} netif__lease_t;
+
+/**
+ * @brief Lists the interfaces. Returns how many were copied, at most `capacity`.
+ * Not permission-gated.
+ *
+ * @param out Receives the interfaces.
+ * @param capacity Entries `out` holds; BRUCE_NETIF_MAX is always enough.
+ */
+int netif__list(netif__info_t *out, size_t capacity);
+
+/**
+ * @brief One interface. BRUCE_ERR_NOT_FOUND once it is gone. Not permission-gated.
+ *
+ * @param id From netif__list().
+ * @param out Receives it.
+ */
+bruce_result_t netif__get(int id, netif__info_t *out);
+
+/** @brief The uplink's id, or -1 when Bruce is offline. Not permission-gated. */
+int netif__uplink(void);
+
+/**
+ * @brief Picks the uplink, or -1 to let Bruce pick: Ethernet, then Wi-Fi, then mobile data.
+ *
+ * While the one picked is down, Bruce picks as with -1, and returns to it
+ * when it is back. An access point, or an interface with a DHCP server or no
+ * gateway, is never the uplink.
+ *
+ * @param id From netif__list(), or -1.
+ * @permission network
+ */
+bruce_result_t netif__set_uplink(int id);
+
+/**
+ * @brief Gives an interface a fixed address, or NULL to take one from DHCP again.
+ *
+ * Mobile data takes no fixed address (BRUCE_ERR_UNSUPPORTED), and an access
+ * point always has one: NULL is refused there. Stops a DHCP server on it first
+ * when going back to DHCP.
+ *
+ * @param id From netif__list().
+ * @param config The address, or NULL.
+ * @permission network
+ */
+bruce_result_t netif__set_ipv4(int id, const netif__ipv4_t *config);
+
+/**
+ * @brief Hands out addresses on an interface, from its own subnet.
+ *
+ * Devices get Bruce as their gateway and the uplink's DNS server. Needs a
+ * fixed address first (BRUCE_ERR_INVALID_STATE) except on an access point,
+ * which has one. Not on mobile data.
+ *
+ * @param id From netif__list().
+ * @param enable true to start, false to stop.
+ * @permission network
+ */
+bruce_result_t netif__set_dhcp_server(int id, bool enable);
+
+/**
+ * @brief Shares the uplink with the devices on an interface (NAT).
+ *
+ * One interface at a time: turning it on moves it from another. Turns on
+ * forwarding while on. The interface needs an address.
+ *
+ * @param id The inside interface, from netif__list().
+ * @param enable true to share, false to stop.
+ * @permission network
+ */
+bruce_result_t netif__set_nat(int id, bool enable);
+
+/**
+ * @brief Routes packets between interfaces without NAT, for subnets that know Bruce as their router.
+ *
+ * Off by default, so that a device on one network can't reach another
+ * through Bruce. netif__set_nat() forwards what it needs on its own.
+ *
+ * @param enable true to forward.
+ * @permission network
+ */
+bruce_result_t netif__set_forwarding(bool enable);
+
+/**
+ * @brief Addresses Bruce's DHCP servers handed out, newest last.
+ *
+ * Returns how many were copied, at most `capacity`. A device that left keeps
+ * its entry until it is pushed out or its interface goes away.
+ *
+ * @param out Receives them.
+ * @param capacity Entries `out` holds; BRUCE_NETIF_LEASES_MAX is always enough.
+ * @permission network
+ */
+int netif__leases(netif__lease_t *out, size_t capacity);
