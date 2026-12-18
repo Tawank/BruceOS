@@ -136,7 +136,8 @@ static bool network__can_route_locked(const network__entry_t *entry) {
     if (entry->kind == BRUCE_NETIF_WIFI_AP || network__serves(entry) || !network__online_locked(entry))
         return false;
     return entry->kind == BRUCE_NETIF_CELLULAR ||
-           (esp_netif_get_ip_info(entry->netif, &info) == ESP_OK && info.gw.addr != 0);
+           (esp_netif_get_ip_info(entry->netif, &info) == ESP_OK && info.gw.addr != 0 &&
+            info.gw.addr != info.ip.addr);
 }
 
 static int network__rank(bruce_netif_kind_t kind) {
@@ -171,8 +172,19 @@ static esp_err_t network__dhcps_dns_in_lwip(void *context) {
     return dhcps_dns_setserver(offer->dhcps, &offer->dns) == ERR_OK ? ESP_OK : ESP_FAIL;
 }
 
+static bool network__dns_is_set(const esp_netif_dns_info_t *dns) {
+    return dns->ip.type == ESP_IPADDR_TYPE_V4 && dns->ip.u_addr.ip4.addr != 0;
+}
+
+static esp_netif_dns_info_t *network__client_dns_locked(int uplink) {
+    if (uplink < 0) return NULL;
+    esp_netif_dns_info_t *dns = s_entries[uplink].dns;
+    if (network__dns_is_set(&dns[0])) return &dns[0];
+    return network__dns_is_set(&dns[1]) ? &dns[1] : NULL;
+}
+
 /* Devices on our DHCP servers ask the uplink's DNS server. */
-static void network__offer_dns_locked(const esp_netif_dns_info_t *dns) {
+static void network__offer_dns_locked(esp_netif_dns_info_t *dns) {
     for (int i = 0; i < BRUCE_NETIF_MAX; ++i) {
         network__entry_t *entry = &s_entries[i];
         if (entry->netif == NULL) continue;
@@ -183,7 +195,7 @@ static void network__offer_dns_locked(const esp_netif_dns_info_t *dns) {
             (void)esp_netif_tcpip_exec(network__dhcps_dns_in_lwip, &offer);
         } else if (network__serves(entry)) {
             /* An access point's own server takes it as the interface's DNS. */
-            (void)esp_netif_set_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, (esp_netif_dns_info_t *)dns);
+            (void)esp_netif_set_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, dns);
         }
     }
 }
@@ -194,10 +206,13 @@ static esp_netif_t *network__route_locked(bool refresh_dns) {
     if (route == NULL) return NULL;
     bool changed = esp_netif_get_default_netif() != route;
     if (changed) (void)esp_netif_set_default_netif(route);
-    if ((changed || refresh_dns) && s_entries[id].has_dns) {
-        (void)esp_netif_set_dns_info(route, ESP_NETIF_DNS_MAIN, &s_entries[id].dns[0]);
-        (void)esp_netif_set_dns_info(route, ESP_NETIF_DNS_BACKUP, &s_entries[id].dns[1]);
-        network__offer_dns_locked(&s_entries[id].dns[0]);
+    if (changed || refresh_dns || route != s_route) {
+        if (network__dns_is_set(&s_entries[id].dns[0]))
+            (void)esp_netif_set_dns_info(route, ESP_NETIF_DNS_MAIN, &s_entries[id].dns[0]);
+        if (network__dns_is_set(&s_entries[id].dns[1]))
+            (void)esp_netif_set_dns_info(route, ESP_NETIF_DNS_BACKUP, &s_entries[id].dns[1]);
+        esp_netif_dns_info_t *dns = network__client_dns_locked(id);
+        if (dns != NULL) network__offer_dns_locked(dns);
     }
     if (route != s_route) {
         s_route = route;
@@ -543,8 +558,8 @@ bruce_result_t netif__set_dhcp_server(int id, bool enable) {
                 entry->netif, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer)
             );
             int route = network__find_locked(esp_netif_get_default_netif());
-            if (route >= 0 && s_entries[route].has_dns)
-                (void)esp_netif_set_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, &s_entries[route].dns[0]);
+            esp_netif_dns_info_t *dns = network__client_dns_locked(route);
+            if (dns != NULL) (void)esp_netif_set_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, dns);
             err = esp_netif_dhcps_start(entry->netif);
         }
     } else if (!enable) {

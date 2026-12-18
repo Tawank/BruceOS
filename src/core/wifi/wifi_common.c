@@ -34,6 +34,7 @@
  * (see wifi__scan_poll()). */
 #define WIFI__SCAN_CACHE_MAX 32
 #define WIFI__STATUS_ICON_KEY "core.wifi"
+#define WIFI__AP_STATUS_ICON_KEY "core.wifi_ap"
 #define WIFI__CONNECT_TASK_STACK 6144
 
 static const char *const TAG = "bruce_wifi";
@@ -100,8 +101,10 @@ static void wifi__event_handler(void *arg, esp_event_base_t event_base, int32_t 
         clock__notify_network_connected();
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_START) {
         xEventGroupSetBits(s_wifi_events, WIFI__AP_BIT);
+        (void)status_icon__push_named(WIFI__AP_STATUS_ICON_KEY, "access-point");
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STOP) {
         xEventGroupClearBits(s_wifi_events, WIFI__AP_BIT);
+        (void)status_icon__remove(WIFI__AP_STATUS_ICON_KEY);
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_SCAN_DONE) {
         xEventGroupSetBits(s_wifi_events, WIFI__SCAN_DONE_BIT);
     }
@@ -266,6 +269,7 @@ bruce_result_t wifi__disconnect(void) {
     s_initialized = false;
     s_ap_running = false;
     s_active_ssid[0] = '\0';
+    (void)status_icon__remove(WIFI__AP_STATUS_ICON_KEY); /* No AP_STOP event once the driver is gone. */
     xSemaphoreGive(s_wifi_mutex);
     return stop_err == ESP_OK && deinit_err == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
 }

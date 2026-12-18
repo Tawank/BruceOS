@@ -328,6 +328,7 @@ static lv_obj_t *speed__label(lv_obj_t *parent, int scale, uint16_t color) {
 
 static void speed__result_box(lv_obj_t *parent, result_box_t *box, const char *caption) {
     lv_obj_t *column = speed__box(parent, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_height(column, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(column, 1);
     lv_obj_set_flex_align(column, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     box->caption = speed__label(column, 1, config__get_color_text_muted());
@@ -371,6 +372,8 @@ static void speed__build(speed_t *speed) {
 
     lv_obj_t *again = lv_button_create(screen);
     lv_obj_set_width(again, LV_PCT(100));
+    lv_obj_set_style_pad_all(again, 2 * s_scale, 0);
+    lv_obj_set_style_text_font(again, lvgl__font(s_scale), 0);
     lv_obj_set_flex_flow(again, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(again, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_gap(again, 6 * s_scale, 0);

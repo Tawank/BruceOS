@@ -20,7 +20,8 @@
 #include "usb/usb_helpers.h"
 
 /* CDC (USB-IF "Communications Class Subclass Specification for Ethernet
- * Control Model Devices", ECM 1.2). */
+ * Control Model Devices", ECM 1.2, and "... for Network Control Model
+ * Devices", NCM 1.0: what Android's USB tethering is on many phones). */
 #define USB_ETHERNET__CDC_CLASS 0x02
 #define USB_ETHERNET__ECM_SUBCLASS 0x06
 #define USB_ETHERNET__NCM_SUBCLASS 0x0D
@@ -28,6 +29,7 @@
 #define USB_ETHERNET__CS_INTERFACE 0x24
 #define USB_ETHERNET__UNION_FUNCTIONAL 0x06
 #define USB_ETHERNET__ETHERNET_FUNCTIONAL 0x0F
+#define USB_ETHERNET__NCM_FUNCTIONAL 0x1A
 #define USB_ETHERNET__SET_PACKET_FILTER 0x43
 #define USB_ETHERNET__NETWORK_CONNECTION 0x00
 #define USB_ETHERNET__NOTIFICATION_REQUEST_TYPE 0xA1
@@ -48,6 +50,20 @@
 #define USB_ETHERNET__DESCRIPTOR_MAX 512
 #define USB_ETHERNET__LEARNED 4
 #define USB_ETHERNET__STATUS_ICON_KEY "core.usb_ethernet"
+
+/* NCM: frames travel in NTBs (transfer blocks), 16-bit format, no CRC. */
+#define USB_ETHERNET__GET_NTB_PARAMETERS 0x80
+#define USB_ETHERNET__SET_NTB_INPUT_SIZE 0x86
+#define USB_ETHERNET__NCM_NTB_PARAMETERS_SIZE 28
+/* bmNetworkCapabilities: SET_NTB_INPUT_SIZE takes 8 bytes, not 4. */
+#define USB_ETHERNET__NCM_CAP_NTB_INPUT_8 0x20
+#define USB_ETHERNET__NTH16_SIGNATURE 0x484D434Eu /* "NCMH" */
+#define USB_ETHERNET__NDP16_NO_CRC 0x304D434Eu    /* "NCM0" */
+#define USB_ETHERNET__NTH16_SIZE 12
+/* One datagram entry, then the zero entry that ends the list. */
+#define USB_ETHERNET__NDP16_SIZE 16
+/* The smallest NTB a device must accept both ways: one whole frame fits. */
+#define USB_ETHERNET__NTB 2048
 
 static const char *const TAG = "usb_ethernet";
 
@@ -82,6 +98,8 @@ typedef struct {
     uint8_t in_endpoint;
     uint8_t out_endpoint;
     uint8_t mac_string; /* iMACAddress; 0: none. */
+    bool ncm;
+    uint8_t ncm_capabilities; /* NCM functional descriptor's bmNetworkCapabilities. */
 } usb_ethernet__layout_t;
 
 static struct {
@@ -106,6 +124,12 @@ static struct {
     TickType_t opened;
     uint32_t address; /* Last one told to the user. */
     uint8_t mac[6];
+    /* NCM: how the device wants the NTBs we send laid out. */
+    uint16_t ntb_out_max;
+    uint16_t ndp_out_alignment;
+    uint16_t out_divisor;
+    uint16_t out_remainder;
+    uint16_t tx_sequence; /* lwIP's thread only. */
 } s_eth;
 
 /* The Ethernet stack's RX pbufs hold a reference to this netif until the
@@ -145,8 +169,8 @@ bool usb_ethernet__enum_filter(const usb_device_desc_t *device, uint8_t *configu
     return true;
 }
 
-/* The ECM function of a configuration: a CDC ECM interface, then a data
- * interface with a setting that has both bulk endpoints. */
+/* The ECM or NCM function of a configuration: a CDC ECM or NCM interface,
+ * then a data interface with a setting that has both bulk endpoints. */
 static bool usb_ethernet__parse(const usb_config_desc_t *config, uint16_t total, usb_ethernet__layout_t *layout) {
     memset(layout, 0, sizeof(*layout));
     if (total < sizeof(*config) || config->bLength < sizeof(*config)) return false;
@@ -161,11 +185,13 @@ static bool usb_ethernet__parse(const usb_config_desc_t *config, uint16_t total,
             if (descriptor->bLength < sizeof(usb_intf_desc_t)) return false;
             const usb_intf_desc_t *interface = (const usb_intf_desc_t *)descriptor;
             in_control = !control && interface->bInterfaceClass == USB_ETHERNET__CDC_CLASS &&
-                         interface->bInterfaceSubClass == USB_ETHERNET__ECM_SUBCLASS &&
+                         (interface->bInterfaceSubClass == USB_ETHERNET__ECM_SUBCLASS ||
+                          interface->bInterfaceSubClass == USB_ETHERNET__NCM_SUBCLASS) &&
                          interface->bAlternateSetting == 0;
             if (in_control) {
                 control = true;
                 layout->control_interface = interface->bInterfaceNumber;
+                layout->ncm = interface->bInterfaceSubClass == USB_ETHERNET__NCM_SUBCLASS;
             }
             in_data = control && !data && interface->bInterfaceClass == USB_ETHERNET__DATA_CLASS &&
                       interface->bNumEndpoints >= 2 &&
@@ -192,6 +218,8 @@ static bool usb_ethernet__parse(const usb_config_desc_t *config, uint16_t total,
         } else if (in_control && descriptor->bDescriptorType == USB_ETHERNET__CS_INTERFACE) {
             if (descriptor->bLength >= 4 && bytes[2] == USB_ETHERNET__ETHERNET_FUNCTIONAL) {
                 layout->mac_string = bytes[3];
+            } else if (descriptor->bLength >= 6 && bytes[2] == USB_ETHERNET__NCM_FUNCTIONAL) {
+                layout->ncm_capabilities = bytes[5];
             } else if (descriptor->bLength >= 5 && bytes[2] == USB_ETHERNET__UNION_FUNCTIONAL &&
                        bytes[3] == layout->control_interface) {
                 data_interface = bytes[4];
@@ -272,12 +300,13 @@ static void usb_ethernet__learn(const usb_device_desc_t *descriptor, const usb_c
             s_learned[s_learned_next].product = descriptor->idProduct;
             s_learned[s_learned_next].configuration = value;
             s_learned_next = (s_learned_next + 1) % USB_ETHERNET__LEARNED;
-            ESP_LOGI(TAG, "%04x:%04x has ECM in configuration %u", descriptor->idVendor, descriptor->idProduct, value);
+            ESP_LOGI(TAG, "%04x:%04x has ECM or NCM in configuration %u", descriptor->idVendor, descriptor->idProduct,
+                     value);
             usb_ethernet__notify("Ethernet adapter", "Unplug it and plug it back in");
             return;
         }
     }
-    usb_ethernet__notify("Ethernet adapter", "No usable CDC-ECM configuration");
+    usb_ethernet__notify("Ethernet adapter", "No usable CDC-ECM or NCM configuration");
 }
 #endif
 
@@ -294,18 +323,58 @@ static void usb_ethernet__notified(usb_transfer_t *transfer) {
     }
 }
 
+static uint16_t usb_ethernet__le16(const uint8_t *bytes) { return (uint16_t)(bytes[0] | bytes[1] << 8); }
+
+static uint32_t usb_ethernet__le32(const uint8_t *bytes) {
+    return (uint32_t)usb_ethernet__le16(bytes) | (uint32_t)usb_ethernet__le16(bytes + 2) << 16;
+}
+
+static void usb_ethernet__put16(uint8_t *bytes, uint16_t value) {
+    bytes[0] = (uint8_t)value;
+    bytes[1] = (uint8_t)(value >> 8);
+}
+
+/* lwIP keeps the frame until it's done with it, then frees it through
+ * usb_ethernet__free_rx(); the transfer goes straight back. */
+static void usb_ethernet__deliver(const uint8_t *data, int length) {
+    if (length < USB_ETHERNET__MIN_FRAME || length > USB_ETHERNET__FRAME) return;
+    void *frame = malloc(length);
+    if (frame == NULL) return;
+    memcpy(frame, data, length);
+    (void)esp_netif_receive(s_eth.netif, frame, length, NULL);
+}
+
+/* An NTB16: its header, then a chain of datagram pointer tables (NDPs),
+ * each listing datagrams by offset and length, up to a zero entry. */
+static void usb_ethernet__deliver_ntb(const uint8_t *ntb, int length) {
+    if (length < USB_ETHERNET__NTH16_SIZE || usb_ethernet__le32(ntb) != USB_ETHERNET__NTH16_SIGNATURE) return;
+    int block = usb_ethernet__le16(ntb + 8);
+    if (block != 0 && block < length) length = block;
+    int ndp = usb_ethernet__le16(ntb + 10);
+    for (int tables = 0; ndp != 0 && tables < 8; ++tables) {
+        if (ndp % 4 != 0 || ndp < USB_ETHERNET__NTH16_SIZE || ndp + 8 > length) return;
+        if (usb_ethernet__le32(ntb + ndp) != USB_ETHERNET__NDP16_NO_CRC) return;
+        int end = ndp + usb_ethernet__le16(ntb + ndp + 4);
+        if (end > length) end = length;
+        for (int entry = ndp + 8; entry + 4 <= end; entry += 4) {
+            int index = usb_ethernet__le16(ntb + entry);
+            int size = usb_ethernet__le16(ntb + entry + 2);
+            if (index == 0 || size == 0) break;
+            if (index + size <= length) usb_ethernet__deliver(ntb + index, size);
+        }
+        ndp = usb_ethernet__le16(ntb + ndp + 6);
+    }
+}
+
 static void usb_ethernet__received(usb_transfer_t *transfer) {
     int slot = (int)(intptr_t)transfer->context;
     s_eth.rx_busy[slot] = false;
     if (transfer->status != USB_TRANSFER_STATUS_COMPLETED) return;
-    int length = transfer->actual_num_bytes;
-    if (s_eth.running && s_eth.link_up && length >= USB_ETHERNET__MIN_FRAME && length <= USB_ETHERNET__FRAME) {
-        /* lwIP keeps the frame until it's done with it, then frees it
-         * through usb_ethernet__free_rx(); the transfer goes straight back. */
-        void *frame = malloc(length);
-        if (frame != NULL) {
-            memcpy(frame, transfer->data_buffer, length);
-            (void)esp_netif_receive(s_eth.netif, frame, length, NULL);
+    if (s_eth.running && s_eth.link_up) {
+        if (s_eth.layout.ncm) {
+            usb_ethernet__deliver_ntb(transfer->data_buffer, transfer->actual_num_bytes);
+        } else {
+            usb_ethernet__deliver(transfer->data_buffer, transfer->actual_num_bytes);
         }
     }
     if (s_eth.running) s_eth.rx_busy[slot] = usb_host_transfer_submit(transfer) == ESP_OK;
@@ -334,8 +403,39 @@ static esp_err_t usb_ethernet__transmit(void *handle, void *buffer, size_t lengt
     portEXIT_CRITICAL(&s_tx_lock);
     if (slot < 0) return ESP_ERR_NO_MEM; /* All in flight: lwIP drops it, as a full queue would. */
     usb_transfer_t *transfer = s_eth.tx[slot];
-    memcpy(transfer->data_buffer, buffer, length);
-    transfer->num_bytes = length;
+    if (s_eth.layout.ncm) {
+        /* One datagram per NTB: header, NDP, then the frame where the
+         * device wants datagrams to start. */
+        uint8_t *ntb = transfer->data_buffer;
+        int ndp = (USB_ETHERNET__NTH16_SIZE + s_eth.ndp_out_alignment - 1) / s_eth.ndp_out_alignment *
+                  s_eth.ndp_out_alignment;
+        int offset = ndp + USB_ETHERNET__NDP16_SIZE;
+        offset += (s_eth.out_remainder - offset % s_eth.out_divisor + s_eth.out_divisor) % s_eth.out_divisor;
+        int total = offset + (int)length;
+        if (total > s_eth.ntb_out_max) {
+            portENTER_CRITICAL(&s_tx_lock);
+            s_eth.tx_busy[slot] = false;
+            portEXIT_CRITICAL(&s_tx_lock);
+            return ESP_ERR_INVALID_SIZE;
+        }
+        memset(ntb, 0, offset);
+        usb_ethernet__put16(ntb, (uint16_t)USB_ETHERNET__NTH16_SIGNATURE);
+        usb_ethernet__put16(ntb + 2, (uint16_t)(USB_ETHERNET__NTH16_SIGNATURE >> 16));
+        usb_ethernet__put16(ntb + 4, USB_ETHERNET__NTH16_SIZE);
+        usb_ethernet__put16(ntb + 6, s_eth.tx_sequence++);
+        usb_ethernet__put16(ntb + 8, (uint16_t)total);
+        usb_ethernet__put16(ntb + 10, (uint16_t)ndp);
+        usb_ethernet__put16(ntb + ndp, (uint16_t)USB_ETHERNET__NDP16_NO_CRC);
+        usb_ethernet__put16(ntb + ndp + 2, (uint16_t)(USB_ETHERNET__NDP16_NO_CRC >> 16));
+        usb_ethernet__put16(ntb + ndp + 4, USB_ETHERNET__NDP16_SIZE);
+        usb_ethernet__put16(ntb + ndp + 8, (uint16_t)offset);
+        usb_ethernet__put16(ntb + ndp + 10, (uint16_t)length);
+        memcpy(ntb + offset, buffer, length);
+        transfer->num_bytes = total;
+    } else {
+        memcpy(transfer->data_buffer, buffer, length);
+        transfer->num_bytes = length;
+    }
     if (usb_host_transfer_submit(transfer) == ESP_OK) return ESP_OK;
     portENTER_CRITICAL(&s_tx_lock);
     s_eth.tx_busy[slot] = false;
@@ -461,6 +561,47 @@ void usb_ethernet__close(void) {
     ESP_LOGI(TAG, "adapter closed");
 }
 
+/* Reads how the device wants NTBs laid out and limits the ones it sends to
+ * our receive transfers. */
+static bool usb_ethernet__ncm_setup(usb_device_handle_t device, const usb_ethernet__layout_t *layout) {
+    const uint8_t class_in =
+        USB_BM_REQUEST_TYPE_DIR_IN | USB_BM_REQUEST_TYPE_TYPE_CLASS | USB_BM_REQUEST_TYPE_RECIP_INTERFACE;
+    const uint8_t class_out =
+        USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_CLASS | USB_BM_REQUEST_TYPE_RECIP_INTERFACE;
+    uint8_t params[USB_ETHERNET__NCM_NTB_PARAMETERS_SIZE];
+    uint16_t received = 0;
+    if (!usb_host__control(device, class_in, USB_ETHERNET__GET_NTB_PARAMETERS, 0, layout->control_interface, params,
+                           sizeof(params), &received) ||
+        received < sizeof(params)) {
+        ESP_LOGW(TAG, "NCM: no NTB parameters");
+        return false;
+    }
+    uint32_t in_max = usb_ethernet__le32(params + 4);
+    uint32_t out_max = usb_ethernet__le32(params + 16);
+    uint16_t divisor = usb_ethernet__le16(params + 20);
+    uint16_t remainder = usb_ethernet__le16(params + 22);
+    uint16_t alignment = usb_ethernet__le16(params + 24);
+    s_eth.ntb_out_max = out_max < USB_ETHERNET__NTB ? (uint16_t)out_max : USB_ETHERNET__NTB;
+    s_eth.out_divisor = divisor >= 1 && divisor <= 64 ? divisor : 4;
+    s_eth.out_remainder = remainder % s_eth.out_divisor;
+    s_eth.ndp_out_alignment = alignment >= 4 && alignment <= 64 && (alignment & (alignment - 1)) == 0 ? alignment : 4;
+    ESP_LOGI(TAG, "NCM: in %u, out %u, divisor %u+%u, alignment %u", (unsigned)in_max, (unsigned)out_max,
+             s_eth.out_divisor, s_eth.out_remainder, s_eth.ndp_out_alignment);
+    if (in_max > USB_ETHERNET__NTB) {
+        /* dwNtbInMaxSize, and wNtbInMaxDatagrams (0: any) when the device takes it. */
+        uint8_t size[8] = {0};
+        size[0] = USB_ETHERNET__NTB & 0xFF;
+        size[1] = USB_ETHERNET__NTB >> 8;
+        uint16_t length = layout->ncm_capabilities & USB_ETHERNET__NCM_CAP_NTB_INPUT_8 ? 8 : 4;
+        if (!usb_host__control(device, class_out, USB_ETHERNET__SET_NTB_INPUT_SIZE, 0, layout->control_interface, size,
+                               length, NULL)) {
+            ESP_LOGW(TAG, "NCM: NTB input size refused");
+            return false;
+        }
+    }
+    return true;
+}
+
 bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t device,
                         const usb_device_desc_t *descriptor, const usb_config_desc_t *config) {
     if (s_eth.device != NULL || descriptor == NULL) return false;
@@ -473,7 +614,7 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
 #if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
             usb_ethernet__learn(descriptor, config);
 #else
-            usb_ethernet__notify("Ethernet adapter", "No active CDC-ECM configuration");
+            usb_ethernet__notify("Ethernet adapter", "No active CDC-ECM or NCM configuration");
 #endif
         }
         s_eth.device = NULL;
@@ -484,6 +625,9 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
     s_eth.data_claimed =
         usb_host_interface_claim(client, device, layout->data_interface, layout->data_alternate) == ESP_OK;
     if (!s_eth.data_claimed) failed = "claim";
+    /* NCM's transfer blocks are agreed while the data interface is still
+     * in its setting without endpoints. */
+    if (failed == NULL && layout->ncm && !usb_ethernet__ncm_setup(device, layout)) failed = "NCM parameters";
     /* Claiming is the library's bookkeeping; the device hears of the
      * setting with the data endpoints only from SET_INTERFACE. */
     if (failed == NULL && layout->data_alternate != 0 &&
@@ -514,11 +658,13 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
         s_eth.notify = usb_ethernet__transfer(layout->notify_size, layout->notify_endpoint, usb_ethernet__notified, 0);
     }
     for (int i = 0; failed == NULL && i < USB_ETHERNET__RX; ++i) {
-        s_eth.rx[i] = usb_ethernet__transfer(USB_ETHERNET__FRAME, layout->in_endpoint, usb_ethernet__received, i);
+        size_t size = layout->ncm ? USB_ETHERNET__NTB : USB_ETHERNET__FRAME;
+        s_eth.rx[i] = usb_ethernet__transfer(size, layout->in_endpoint, usb_ethernet__received, i);
         if (s_eth.rx[i] == NULL) failed = "memory";
     }
     for (int i = 0; failed == NULL && i < USB_ETHERNET__TX; ++i) {
-        s_eth.tx[i] = usb_ethernet__transfer(USB_ETHERNET__FRAME, layout->out_endpoint, usb_ethernet__sent, i);
+        size_t size = layout->ncm ? USB_ETHERNET__NTB : USB_ETHERNET__FRAME;
+        s_eth.tx[i] = usb_ethernet__transfer(size, layout->out_endpoint, usb_ethernet__sent, i);
         if (s_eth.tx[i] == NULL) failed = "memory";
     }
     if (failed == NULL) {

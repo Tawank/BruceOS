@@ -143,9 +143,11 @@ static bruce_result_t network_app__share(const netif__info_t *info, bool on) {
     }
     bruce_result_t result = BRUCE_OK;
     if (!ap && (info->dhcp_client || info->ip == 0)) {
+        uint32_t address = 0xc0a80001u | (uint32_t)((NETWORK_APP__SHARE_SUBNET + (unsigned)info->id) & 0xffu) << 8;
         const netif__ipv4_t fixed = {
-            .ip = 0xc0a80001u | (uint32_t)((NETWORK_APP__SHARE_SUBNET + (unsigned)info->id) & 0xffu) << 8,
+            .ip = address,
             .netmask = 0xffffff00u,
+            .gateway = address,
         };
         result = netif__set_ipv4(info->id, &fixed);
     }

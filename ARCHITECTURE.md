@@ -667,10 +667,10 @@ Wi-Fi station `wlan0` and access point `ap0`, USB Ethernet `usb0`, mobile
 data `ppp0`; an SPI Ethernet module would be `eth0`. The registry picks the
 default route on every IP event: a pinned uplink while it is up, else wired,
 then Wi-Fi (connected, not just holding its address), then mobile data. An
-access point, or an interface with a DHCP server or no gateway, is never the
-route. lwIP keeps one set of DNS servers, so each interface's own, learned
-when it got its address, go back in when it becomes the route, and Bruce's
-DHCP servers offer the route's.
+access point, an interface with a DHCP server, or an interface without an
+upstream gateway is never the route. ESP-IDF tracks DNS servers per interface.
+Bruce's DHCP servers advertise the selected uplink's primary IPv4 DNS server
+when available and its backup IPv4 DNS server otherwise.
 
 `core_sdk/netif.h` exposes this to apps, behind the `network` permission for
 changes: list interfaces and leases, pin the uplink, give an interface a
@@ -679,7 +679,8 @@ or route without NAT. The built-in `network` app (Network > Connections, and
 the Connection entries under Network > WiFi, Ethernet and Cellular) shows
 them and does the common cases: prefer one for the internet, fixed address or
 DHCP, and "Share internet", which gives an interface a fixed address
-(192.168.<50 + id>.1/24 unless it has one), a DHCP server and NAT. That and
+(192.168.<50 + id>.1/24 unless it has one), a DHCP server and NAT. An automatically
+assigned address also serves as the DHCP clients' default gateway. That and
 the SDK are enough for a router or tethering app: Wi-Fi to
 Ethernet (station uplink, `usb0` with a fixed address, DHCP server and NAT),
 Ethernet or mobile data to Wi-Fi (the access point as the inside). An
@@ -1448,7 +1449,9 @@ port: the device needs a powered hub or its own power.
   `unmount usb1` ejects only that drive and refuses while it has an open file.
   The default FAT configuration reserves four volumes for the SD card and
   three USB drives.
-- **USB Ethernet** uses one adapter exposing CDC-ECM. In Host mode, plug in
+- **USB Ethernet** uses one adapter exposing CDC-ECM or CDC-NCM (Android
+  USB tethering on many phones is NCM; RNDIS is not supported). NCM frames
+  travel one per transfer block, at most 2048 bytes each way. In Host mode, plug in
   the adapter and connect it to a network with DHCP. Bruce reports the
   assigned IPv4 address. The `USB_ETH` interface shares the Core network
   stack, so transport-neutral apps such as HTTP clients can use it with
