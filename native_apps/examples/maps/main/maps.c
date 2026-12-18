@@ -40,6 +40,7 @@ typedef struct {
     map_view_t start_view;
     tiles_t tiles;
     hud_state_t hud;
+    markers_t markers;
     uint64_t hint_until_ms;
     search_t search;
     search_place_t history[SEARCH_RESULTS_MAX]; /* The latest first. */
@@ -375,25 +376,49 @@ static void maps__end_route(maps_t *app) {
 }
 
 /* Zooms so the whole route fits on screen, centred on it. */
-static void maps__fit_route(maps_t *app) {
-    geo_point_t low = app->route.points[0], high = low;
-    for (size_t i = 1; i < app->route.point_count; ++i) {
-        geo_point_t p = app->route.points[i];
+static void maps__fit_points(maps_t *app, const geo_point_t *points, size_t count, int point_zoom) {
+    geo_point_t low = points[0], high = low;
+    for (size_t i = 1; i < count; ++i) {
+        geo_point_t p = points[i];
         if (p.x < low.x) low.x = p.x;
         if (p.y < low.y) low.y = p.y;
         if (p.x > high.x) high.x = p.x;
         if (p.y > high.y) high.y = p.y;
     }
     int width = display__width() * 3 / 4, height = display__height() / 2;
-    int zoom = ROUTE_ZOOM;
+    int zoom = point_zoom;
     while (zoom > GEO_MIN_ZOOM &&
-           (((high.x - low.x) >> (ROUTE_ZOOM - zoom)) > width || ((high.y - low.y) >> (ROUTE_ZOOM - zoom)) > height)) {
+           (((high.x - low.x) >> (point_zoom - zoom)) > width || ((high.y - low.y) >> (point_zoom - zoom)) > height)) {
         zoom--;
     }
     if (zoom > GEO_MAX_ZOOM - 1) zoom = GEO_MAX_ZOOM - 1;
     app->view.zoom = zoom;
-    app->view.center.x = (int32_t)(((int64_t)low.x + high.x) / 2) >> (ROUTE_ZOOM - zoom);
-    app->view.center.y = (int32_t)(((int64_t)low.y + high.y) / 2) >> (ROUTE_ZOOM - zoom);
+    app->view.center.x = (int32_t)(((int64_t)low.x + high.x) / 2) >> (point_zoom - zoom);
+    app->view.center.y = (int32_t)(((int64_t)low.y + high.y) / 2) >> (point_zoom - zoom);
+}
+
+static bruce_result_t maps__load_log(maps_t *app, const char *path) {
+    bruce_result_t result = markers__load(&app->markers, path);
+    if (result != BRUCE_OK) {
+        const char *message = result == BRUCE_ERR_NOT_FOUND ? "File missing or no coordinates found"
+                              : result == BRUCE_ERR_NO_MEMORY ? "Not enough memory"
+                                                             : "Could not read log";
+        dialog__message(BRUCE_DIALOG_ERROR, "GPS log", message);
+        return result;
+    }
+    app->hud.markers = &app->markers;
+    app->locate_pending = app->hud.following = false;
+    maps__fit_points(app, app->markers.points, app->markers.count, GEO_MAX_ZOOM);
+    app->dirty = true;
+    if (app->markers.truncated)
+        dialog__message(BRUCE_DIALOG_WARNING, "GPS log", "Showing the first 4096 points");
+    return BRUCE_OK;
+}
+
+static void maps__open_log(maps_t *app) {
+    char path[BRUCE_STORAGE_PATH_MAX];
+    if (dialog__pick_file("/", ".csv,.gpx", path, sizeof(path), "GPS log") == BRUCE_OK)
+        (void)maps__load_log(app, path);
 }
 
 static void maps__show_step(maps_t *app, size_t step) {
@@ -440,7 +465,7 @@ static void maps__route_ready(maps_t *app, route_t *route) {
             app->hud.following = true;
         }
     } else {
-        maps__fit_route(app);
+        maps__fit_points(app, app->route.points, app->route.point_count, ROUTE_ZOOM);
         app->hud.following = false;
     }
     maps__update_banner(app);
@@ -748,7 +773,10 @@ static void maps__turn(maps_t *app, float degrees) {
 }
 
 static void maps__menu(maps_t *app) {
-    enum { NAV_MODE, SEARCH, DIRECTIONS, STEPS, END_ROUTE, LOCATE, GPS_OFF, CLEAR_PIN, VIEW_3D, ONLINE, BIG, EXIT, BACK };
+    enum {
+        NAV_MODE, SEARCH, DIRECTIONS, STEPS, END_ROUTE, LOCATE, GPS_OFF, CLEAR_PIN,
+        VIEW_3D, ONLINE, BIG, OPEN_LOG, CLEAR_LOG, EXIT, BACK
+    };
     hud_nav_mode_t next_mode = maps__next_nav_mode(app);
     char nav_label[32];
     snprintf(nav_label, sizeof(nav_label), "Change to %s", s_nav_names[next_mode]);
@@ -765,6 +793,8 @@ static void maps__menu(maps_t *app) {
         [ONLINE] = {.label = "Online tiles", .icon_name = "earth",
                     .right_text = app->tiles.online ? "On" : "Off"},
         [BIG] = {.label = "Bigger text", .icon_name = "format-size", .right_text = app->view.big ? "On" : "Off"},
+        [OPEN_LOG] = {.label = "Open GPS log", .icon_name = "file-document"},
+        [CLEAR_LOG] = {.label = "Clear GPS log", .icon_name = "close"},
         [EXIT] = {.label = "Exit", .icon_name = "power"},
         [BACK] = {.label = "Back", .icon_name = "arrow-left"},
     };
@@ -772,6 +802,7 @@ static void maps__menu(maps_t *app) {
     int actions[sizeof(all) / sizeof(all[0])];
     size_t count = 0;
     for (int i = 0; i < (int)(sizeof(all) / sizeof(all[0])); ++i) {
+        if (i == CLEAR_LOG && app->markers.count == 0) continue;
         if (i == CLEAR_PIN && !app->hud.pin) continue;
         if ((i == STEPS || i == END_ROUTE) && !maps__has_route(app)) continue;
         if (i == LOCATE && !app->gps_available) continue;
@@ -792,6 +823,11 @@ static void maps__menu(maps_t *app) {
             case LOCATE: maps__locate(app); break;
             case GPS_OFF: maps__gps_off(app); break;
             case CLEAR_PIN: maps__clear_pin(app); break;
+            case OPEN_LOG: maps__open_log(app); break;
+            case CLEAR_LOG:
+                markers__free(&app->markers);
+                app->dirty = true;
+                break;
             case VIEW_3D: maps__toggle_3d(app); break;
             case ONLINE: maps__toggle_online(app); break;
             case BIG: maps__toggle_big(app); break;
@@ -926,6 +962,7 @@ static bool maps__draw(maps_t *app, int width, int height) {
         view3d__draw(&app->view3d, &app->view, &app->tiles, &app->hud, width, height);
         hud_state_t flat = app->hud;
         flat.route = NULL;
+        flat.markers = NULL;
         flat.pin = flat.me = false;
         flat.following = true;
         hud__draw(&app->view, &flat, width, height);
@@ -1019,8 +1056,10 @@ static void maps__run(maps_t *app) {
 }
 
 int app_main(int argc, char **argv) {
-    (void)argc;
-    (void)argv;
+    if (argc > 2 || (argc == 2 && strcmp(argv[1], "--help") == 0)) {
+        stdio__printf("Usage: maps [<log.csv|track.gpx>]\n");
+        return argc > 2 ? BRUCE_ERR_INVALID_ARGUMENT : BRUCE_OK;
+    }
     maps_t *app = memory__calloc(1, sizeof(maps_t));
     if (app == NULL) return 1;
 
@@ -1047,14 +1086,17 @@ int app_main(int argc, char **argv) {
         return 1;
     }
 
-    app->running = true;
-    app->dirty = true;
-    maps__run(app);
-
-    maps__save_view(app);
+    bruce_result_t result = argc == 2 ? maps__load_log(app, argv[1]) : BRUCE_OK;
+    if (result == BRUCE_OK) {
+        app->running = true;
+        app->dirty = true;
+        maps__run(app);
+        maps__save_view(app);
+    }
     search__cancel(&app->search);
     maps__end_route(app);
+    markers__free(&app->markers);
     tiles__deinit(&app->tiles);
     memory__free(app);
-    return 0;
+    return result;
 }

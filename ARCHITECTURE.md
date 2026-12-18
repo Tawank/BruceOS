@@ -226,6 +226,11 @@ resolves the same way a `.sh` file does). See `core_sdk/filetype.h` for the
 full detection order, used the same way by the file manager and the `file`
 command.
 
+The default extensions table opens `.gpx` tracks in Maps using
+`application/gpx+xml`. Filetype recognizes the `WigleWifi-` header in files
+without a configured extension and uses the local type `text/x-wigle-csv`
+to look up the Maps handler. Ordinary CSV files follow the text fallback.
+
 Any caller — including `app_runner__run()` itself — that needs to start an
 arbitrary path rather than a `/bin/<name>` command uses the loader-agnostic:
 

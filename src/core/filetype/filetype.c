@@ -281,6 +281,7 @@ static const uint8_t FILETYPE_SIG_FLAC[] = {'f', 'L', 'a', 'C'};
 static const uint8_t FILETYPE_SIG_OGG[] = {'O', 'g', 'g', 'S'};
 static const uint8_t FILETYPE_SIG_7Z[] = {'7', 'z', 0xbc, 0xaf, 0x27, 0x1c};
 static const uint8_t FILETYPE_SIG_RAR[] = {'R', 'a', 'r', '!', 0x1a, 0x07};
+static const uint8_t FILETYPE_SIG_WIGLE[] = "WigleWifi-";
 
 /* Longest/most specific signatures first, so e.g. RIFF's generic 4 bytes
  * never shadows something that also starts with them. */
@@ -375,6 +376,24 @@ static void filetype__identify_from_bytes_locked(
     if (extension_entry != NULL) {
         filetype__fill_from_entry(extension_entry, out_info);
         out_info->is_binary = filetype__looks_binary(bytes, size);
+        return;
+    }
+
+    /* A WiGLE export identifies itself before its CSV column names. Ordinary
+     * CSV files continue through the usual text detection. */
+    size_t offset = size >= 3 && memcmp(bytes, "\xef\xbb\xbf", 3) == 0 ? 3 : 0;
+    size_t prefix_size = sizeof(FILETYPE_SIG_WIGLE) - 1;
+    if (size > offset + prefix_size && memcmp(bytes + offset, FILETYPE_SIG_WIGLE, prefix_size) == 0 &&
+        bytes[offset + prefix_size] >= '0' && bytes[offset + prefix_size] <= '9') {
+        const char *mimetype = "text/x-wigle-csv";
+        cJSON *entry = filetype__entry_for_mimetype(mimetype);
+        if (entry != NULL) {
+            filetype__fill_from_entry(entry, out_info);
+        } else {
+            snprintf(out_info->description, sizeof(out_info->description), "WiGLE wardriving CSV");
+            snprintf(out_info->mimetype, sizeof(out_info->mimetype), "%s", mimetype);
+            snprintf(out_info->icon, sizeof(out_info->icon), "map-marker");
+        }
         return;
     }
 

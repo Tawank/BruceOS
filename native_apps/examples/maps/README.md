@@ -35,6 +35,24 @@ arrow icon while Prev/Next pan. The menu also has *Search*, *Directions*,
 screens show +/- buttons from the start; elsewhere they appear with the
 first touch (a mouse).
 
+## GPS logs
+
+Copy a log to the SD card, then choose **Open GPS log** from the Maps menu.
+Maps fits the imported pins on screen. **Clear GPS log** removes the pins.
+Each import replaces the previous log, with up to 4,096 points per import.
+
+To open a log on startup, pass its path from the Bruce shell, for example
+`maps "/sdcard/261218_120000_wardriving.csv"`.
+
+- [Wardriving CSV](samples/261218_120000_wardriving.csv) uses the original
+  Bruce WiGLE format. A pin marks the GPS receiver's position when it
+  detected a Wi-Fi network or BLE device.
+- [GPS Tracker GPX](samples/261218_120000_gps_tracker.gpx) uses the original
+  Bruce track-point format. Each pin marks a position recorded along the
+  device's path.
+
+Both samples use synthetic observations.
+
 ## 3D view
 
 *3D view* in the menu tilts the map into a perspective looking ahead. The

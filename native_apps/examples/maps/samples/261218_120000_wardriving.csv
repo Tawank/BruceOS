@@ -1,0 +1,5 @@
+WigleWifi-1.6,appRelease=v1.0,model=M5Stack GPS Unit,release=v1.0,device=ESP32 M5Stack,display=SPI TFT,board=ESP32 M5Stack,brand=Bruce,star=Sol,body=4,subBody=1
+MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type
+02:00:00:00:00:01,"Demo WiFi, North",[WPA2],2026-12-18 12:00:00,1,2412,-52,37.769420,-122.486480,65.000000,1.100000,,,WIFI
+02:00:00:00:00:02,"Demo WiFi South",[WPA2],2026-12-18 12:01:00,6,2437,-64,37.768680,-122.485710,64.000000,1.200000,,,WIFI
+02:00:00:00:00:03,"Demo BLE",Misc [BLE],2026-12-18 12:02:00,0,,-71,37.768340,-122.484820,63.000000,1.100000,,,BLE

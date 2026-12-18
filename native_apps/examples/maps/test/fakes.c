@@ -263,7 +263,19 @@ bruce_result_t storage__open(const char *path, uint32_t flags, bruce_file_id_t *
     }
     fake_file_t *file = fakes__file(path);
     if (flags & BRUCE_STORAGE_OPEN_TRUNCATE) file->size = 0;
+    file->offset = 0;
     *out_file = (bruce_file_id_t)(file - fakes.files) + 1;
+    return BRUCE_OK;
+}
+
+bruce_result_t storage__read(bruce_file_id_t file, void *buffer, size_t capacity, size_t *out_size) {
+    fake_file_t *entry = &fakes.files[file - 1];
+    size_t remaining = entry->contents != NULL ? entry->size - entry->offset : 0;
+    *out_size = remaining < capacity ? remaining : capacity;
+    if (*out_size != 0) {
+        memcpy(buffer, entry->contents + entry->offset, *out_size);
+        entry->offset += *out_size;
+    }
     return BRUCE_OK;
 }
 
@@ -544,6 +556,15 @@ bruce_result_t dialog__message(bruce_dialog_kind_t kind, const char *title, cons
     return BRUCE_OK;
 }
 
+bruce_result_t dialog__pick_file(
+    const char *initial, const char *filter, char *path, size_t size, const char *title
+) {
+    (void)initial, (void)filter, (void)title;
+    if (fakes.picked_path == NULL) return BRUCE_ERR_CANCELLED;
+    snprintf(path, size, "%s", fakes.picked_path);
+    return BRUCE_OK;
+}
+
 bruce_result_t dialog__choice(
     const char *title, const char *message, const bruce_dialog_choice_t *choices, size_t choice_count,
     size_t *out_selected
@@ -551,7 +572,7 @@ bruce_result_t dialog__choice(
     (void)title, (void)message;
     fakes.choice_calls++;
     fakes.choice_count = choice_count;
-    for (size_t i = 0; i < choice_count && i < 8; ++i) {
+    for (size_t i = 0; i < choice_count && i < FAKE_CHOICES_MAX; ++i) {
         const char *right = choices[i].right_text != NULL ? choices[i].right_text : "";
         const char *icon = choices[i].icon_name != NULL ? choices[i].icon_name : "";
         snprintf(fakes.choice_labels[i], sizeof(fakes.choice_labels[i]), "%s", choices[i].label);
@@ -565,4 +586,9 @@ bruce_result_t dialog__choice(
 bruce_result_t runtime__delay(uint32_t milliseconds) {
     (void)milliseconds;
     return BRUCE_OK;
+}
+
+int stdio__printf(const char *format, ...) {
+    (void)format;
+    return 0;
 }

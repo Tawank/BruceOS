@@ -19,6 +19,7 @@ static void start(void) {
 static void stop(void) {
     search__cancel(&app.search);
     maps__end_route(&app);
+    markers__free(&app.markers);
     tiles__deinit(&app.tiles);
 }
 
@@ -394,12 +395,12 @@ static void menu_offers_clear_pin_with_a_pin(void) {
     fakes.choice_result = BRUCE_OK;
     fakes.choice = 3;
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 9u);
+    CHECK_EQ(fakes.choice_count, 10u);
     CHECK_STR(fakes.choice_labels[3], "Clear pin");
     CHECK(!app.hud.pin);
     CHECK(app.hud.place == NULL);
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 8u);
+    CHECK_EQ(fakes.choice_count, 9u);
     stop();
 }
 
@@ -444,12 +445,12 @@ static void menu_hides_nav_mode_with_keyboard_or_touch(void) {
     start();
     fakes.has_keyboard = true;
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 7u);
+    CHECK_EQ(fakes.choice_count, 8u);
     CHECK_STR(fakes.choice_labels[0], "Search");
     fakes.has_keyboard = false;
     fakes.has_touch = true;
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 7u);
+    CHECK_EQ(fakes.choice_count, 8u);
     CHECK_STR(fakes.choice_labels[0], "Search");
     stop();
 }
@@ -457,7 +458,7 @@ static void menu_hides_nav_mode_with_keyboard_or_touch(void) {
 static void menu_exit_stops(void) {
     start();
     fakes.choice_result = BRUCE_OK;
-    fakes.choice = 6;
+    fakes.choice = 7;
     maps__menu(&app);
     CHECK(!app.running);
     stop();
@@ -496,12 +497,12 @@ static void status_reflects_loading_and_network(void) {
 static void menu_has_icons_and_back_last(void) {
     start();
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 8u);
+    CHECK_EQ(fakes.choice_count, 9u);
     CHECK_STR(fakes.choice_icons[0], "arrow-up-down");
-    CHECK_STR(fakes.choice_labels[7], "Back");
-    CHECK_STR(fakes.choice_icons[7], "arrow-left");
+    CHECK_STR(fakes.choice_labels[8], "Back");
+    CHECK_STR(fakes.choice_icons[8], "arrow-left");
     CHECK_STR(fakes.choice_icons[5], "format-size");
-    CHECK_STR(fakes.choice_icons[6], "power");
+    CHECK_STR(fakes.choice_icons[7], "power");
     app.hud.nav_mode = HUD_NAV_LEFT_RIGHT;
     maps__menu(&app);
     CHECK_STR(fakes.choice_icons[0], "plus");
@@ -511,7 +512,7 @@ static void menu_has_icons_and_back_last(void) {
 static void menu_back_just_closes(void) {
     start();
     fakes.choice_result = BRUCE_OK;
-    fakes.choice = 7;
+    fakes.choice = 8;
     map_view_t before = app.view;
     maps__menu(&app);
     CHECK(app.running);
@@ -698,7 +699,7 @@ static void menu_turns_gps_off(void) {
     start();
     app.gps_available = true;
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 9u);
+    CHECK_EQ(fakes.choice_count, 10u);
     maps__locate(&app);
     gps_here(50.1, 20.1);
     fakes.choice_result = BRUCE_OK;
@@ -753,7 +754,7 @@ static void gps_error_hides_location(void) {
     CHECK(!app.hud.locate_button);
     CHECK(app.hud.gps_status == NULL);
     maps__menu(&app);
-    CHECK_EQ(fakes.choice_count, 8u);
+    CHECK_EQ(fakes.choice_count, 9u);
     stop();
 }
 
@@ -842,6 +843,70 @@ static void directions_report_no_route(void) {
     CHECK_STR(fakes.message, "No route found");
     CHECK_EQ(app.route.point_count, 0u);
     stop();
+}
+
+static void opens_original_bruce_log_samples(void) {
+    const char *samples[] = {
+        "../samples/261218_120000_wardriving.csv",
+        "../samples/261218_120000_gps_tracker.gpx",
+    };
+    const geo_point_t first[] = {
+        geo__from_lat_lon(37.769420, -122.486480, GEO_MAX_ZOOM),
+        geo__from_lat_lon(37.769650, -122.486220, GEO_MAX_ZOOM),
+    };
+    char content[2][2048];
+    start();
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+        FILE *file = fopen(samples[i], "rb");
+        CHECK(file != NULL);
+        if (file == NULL) break;
+        size_t size = fread(content[i], 1, sizeof(content[i]), file);
+        fclose(file);
+        CHECK(size < sizeof(content[i]));
+        fakes__add_file(samples[i], size);
+        fakes.files[i].contents = content[i];
+        fakes.picked_path = samples[i];
+        fakes.choice_result = BRUCE_OK;
+        fakes.choice = 6;
+        maps__menu(&app);
+        CHECK_STR(fakes.choice_labels[6], "Open GPS log");
+        CHECK_EQ(app.markers.count, 3u);
+        if (app.markers.count == 3) {
+            CHECK_EQ(app.markers.points[0].x, first[i].x);
+            CHECK_EQ(app.markers.points[0].y, first[i].y);
+        }
+
+        fakes.draw_count = 0;
+        CHECK(maps__draw(&app, fakes.width, fakes.height));
+        size_t icons = 0;
+        for (size_t j = 0; j < fakes.draw_count; ++j) {
+            if (fakes.draws[j].kind == FAKE_ICON && strcmp(fakes.draws[j].text, "map-marker") == 0) ++icons;
+        }
+        CHECK_EQ(icons, 15u); /* Each pin draws its icon and four halo offsets. */
+    }
+    fakes.choice = 7;
+    maps__menu(&app);
+    CHECK_STR(fakes.choice_labels[7], "Clear GPS log");
+    CHECK_EQ(app.markers.count, 0u);
+    stop();
+}
+
+static void app_main_opens_log_argument(void) {
+    static const char log[] = "CurrentLatitude,CurrentLongitude\n37.769420,-122.486480\n";
+    char path[] = "/sdcard/demo observations.csv";
+    char *args[] = {"maps", path};
+    fakes__add_file(path, sizeof(log) - 1);
+    fakes.files[0].contents = log;
+    fakes.polls_until_back = 8;
+    CHECK_EQ(app_main(2, args), BRUCE_OK);
+    CHECK(fakes__count(FAKE_ICON) > 0);
+    bool drew_pin = false;
+    for (size_t i = 0; i < fakes.draw_count; ++i) {
+        if (fakes.draws[i].kind == FAKE_ICON && strcmp(fakes.draws[i].text, "map-marker") == 0)
+            drew_pin = true;
+    }
+    CHECK(drew_pin);
+    CHECK_EQ(fakes.message_count, 0);
 }
 
 static void app_main_draws_loads_and_exits(void) {
@@ -1049,6 +1114,8 @@ SUITE(maps_tests,
       TEST(directions_preview_steps_through_the_route),
       TEST(directions_navigate_reroute_and_arrive),
       TEST(directions_report_no_route),
+      TEST(opens_original_bruce_log_samples),
+      TEST(app_main_opens_log_argument),
       TEST(app_main_draws_loads_and_exits),
       TEST(no_wifi_status_clears_when_wifi_comes_back),
       TEST(scrolling_keeps_five_downloads_and_cancels_far_ones),

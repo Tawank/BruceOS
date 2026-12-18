@@ -251,9 +251,10 @@ static bool view3d__project_lat_lon(const view3d_camera_t *cam, double lat, doub
 }
 
 /* A pin standing up from the ground. */
-static void view3d__draw_pin(const view3d_camera_t *cam, double lat, double lon, int scale) {
+static void view3d__draw_pin(const view3d_camera_t *cam, geo_point_t point, int scale) {
     float sx, sy;
-    if (!view3d__project_lat_lon(cam, lat, lon, &sx, &sy)) return;
+    if (!view3d__project(cam, (float)(point.x - cam->cx), (float)(point.y - cam->cy), &sx, &sy, NULL)) return;
+    if (sx < -6 * scale || sx > cam->width + 6 * scale || sy < 0 || sy > cam->height + 22 * scale) return;
     bool epaper = display__is_epaper();
     uint16_t color = epaper ? BRUCE_COLOR_BLACK : VIEW3D_PIN;
     display__fill_rect((int16_t)sx - scale, (int16_t)sy - 14 * scale, 3 * scale, 14 * scale, color);
@@ -288,7 +289,14 @@ void view3d__draw(const view3d_t *view3d, const map_view_t *view, tiles_t *tiles
     view3d__draw_sky(&cam);
     view3d__draw_ground(&cam, tiles);
     if (hud->route != NULL) view3d__draw_route(&cam, hud->route);
-    if (hud->pin) view3d__draw_pin(&cam, hud->pin_lat, hud->pin_lon, scale);
+    if (hud->markers != NULL) {
+        int shift = GEO_MAX_ZOOM - cam.zoom;
+        for (size_t i = 0; i < hud->markers->count; ++i) {
+            geo_point_t point = hud->markers->points[i];
+            view3d__draw_pin(&cam, (geo_point_t){point.x >> shift, point.y >> shift}, scale);
+        }
+    }
+    if (hud->pin) view3d__draw_pin(&cam, geo__from_lat_lon(hud->pin_lat, hud->pin_lon, cam.zoom), scale);
     if (!hud->following) view3d__draw_crosshair(&cam, scale);
     if (hud->me) view3d__draw_me(&cam, hud->me_lat, hud->me_lon, scale);
 }

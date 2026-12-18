@@ -84,10 +84,10 @@ bool selftest__run_filetype_shebang_case(void) {
 }
 
 bool selftest__run_filetype_text_binary_case(void) {
-    static const char text_bytes[] = "hello world\n";
+    static const char text_bytes[] = "Name,Value\nExample,1\n";
     bruce_filetype_info_t text_info;
     bruce_result_t text_result =
-        filetype__identify_bytes(NULL, (const uint8_t *)text_bytes, strlen(text_bytes), &text_info);
+        filetype__identify_bytes("example.csv", (const uint8_t *)text_bytes, strlen(text_bytes), &text_info);
     bool text_ok = text_result == BRUCE_OK && !text_info.is_binary &&
                    strcmp(text_info.description, "ASCII text") == 0;
 
@@ -97,7 +97,15 @@ bool selftest__run_filetype_text_binary_case(void) {
     bool binary_ok =
         binary_result == BRUCE_OK && binary_info.is_binary && strcmp(binary_info.description, "data") == 0;
 
-    bool ok = text_ok && binary_ok;
+    static const char wigle_bytes[] = "\xef\xbb\xbfWigleWifi-1.6,appRelease=v1.0\r\n";
+    bruce_filetype_info_t wigle_info;
+    bruce_result_t wigle_result = filetype__identify_bytes(
+        "wardriving.csv", (const uint8_t *)wigle_bytes, sizeof(wigle_bytes) - 1, &wigle_info
+    );
+    bool wigle_ok = wigle_result == BRUCE_OK && !wigle_info.is_binary &&
+                    strcmp(wigle_info.mimetype, "text/x-wigle-csv") == 0;
+
+    bool ok = text_ok && binary_ok && wigle_ok;
     printf("[selftest] filetype/text_binary: %s\n", ok ? "OK" : "FAIL");
     return ok;
 }

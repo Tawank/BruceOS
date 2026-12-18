@@ -252,6 +252,19 @@
       "icon": "server"
     },
     {
+      "description": "GPS Exchange track",
+      "program": "maps",
+      "extensions": [".gpx"],
+      "mimetypes": ["application/gpx+xml"],
+      "icon": "map-marker"
+    },
+    {
+      "description": "WiGLE wardriving CSV",
+      "program": "maps",
+      "mimetypes": ["text/x-wigle-csv"],
+      "icon": "map-marker"
+    },
+    {
       "description": "Sub-GHz signals",
       "program": "remote",
       "extensions": [".sub"],

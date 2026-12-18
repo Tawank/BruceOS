@@ -138,8 +138,7 @@ static void hud__draw_crosshair(int cx, int cy) {
 }
 
 /* The marker's tip touches the place; a dark halo keeps it visible on any map colour. */
-static void hud__draw_pin(const map_view_t *view, double lat, double lon, int width, int height) {
-    geo_point_t point = geo__from_lat_lon(lat, lon, view->zoom);
+static void hud__draw_pin(const map_view_t *view, geo_point_t point, int width, int height) {
     int size = HUD_PIN_SIZE * s_scale;
     int x = point.x - view->center.x + width / 2 - size / 2;
     int y = point.y - view->center.y + height / 2 - size + 2 * s_scale;
@@ -573,7 +572,15 @@ void hud__draw(const map_view_t *view, const hud_state_t *state, int width, int 
     s_ink = epaper ? BRUCE_COLOR_BLACK : HUD_GREY_INK;
 
     if (state->route != NULL) hud__draw_route(view, state->route, width, height);
-    if (state->pin) hud__draw_pin(view, state->pin_lat, state->pin_lon, width, height);
+    if (state->markers != NULL) {
+        int shift = GEO_MAX_ZOOM - view->zoom;
+        for (size_t i = 0; i < state->markers->count; ++i) {
+            geo_point_t point = state->markers->points[i];
+            hud__draw_pin(view, (geo_point_t){point.x >> shift, point.y >> shift}, width, height);
+        }
+    }
+    if (state->pin)
+        hud__draw_pin(view, geo__from_lat_lon(state->pin_lat, state->pin_lon, view->zoom), width, height);
     if (!state->following) hud__draw_crosshair(width / 2, height / 2);
     if (state->me) hud__draw_me(view, state->me_lat, state->me_lon, width, height);
     int top = hud__row_y(2);

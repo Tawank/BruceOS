@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="ISO-8859-1" standalone="yes"?>
+<gpx version="1.1" creator="Bruce Firmware" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata>
+    <name>Bruce GPS Tracker</name>
+    <desc>Synthetic sample for Maps</desc>
+  </metadata>
+  <trk>
+    <name>Bruce Route</name>
+    <trkseg>
+      <trkpt lat="37.769650" lon="-122.486220">
+        <sym>Waypoint</sym>
+        <ele>65.000000</ele>
+        <hdop>1.100000</hdop>
+        <sat>8</sat>
+      </trkpt>
+      <trkpt lat="37.769040" lon="-122.485560">
+        <sym>Waypoint</sym>
+        <ele>64.000000</ele>
+        <hdop>1.200000</hdop>
+        <sat>8</sat>
+      </trkpt>
+      <trkpt lat="37.768440" lon="-122.484910">
+        <sym>Waypoint</sym>
+        <ele>63.000000</ele>
+        <hdop>1.100000</hdop>
+        <sat>9</sat>
+      </trkpt>
+    </trkseg>
+  </trk>
+</gpx>

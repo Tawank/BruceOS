@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 #include "map_view.h"
+#include "markers.h"
 #include "route.h"
 
 /* What Prev/Next do. */
@@ -33,6 +34,7 @@ typedef struct {
     hud_nav_mode_t nav_mode;
     const char *hint[2]; /* Short-lived message centred near the bottom. */
     const char *hint_icon;
+    const markers_t *markers;
     bool pin;            /* Marker for the place found by search. */
     double pin_lat;
     double pin_lon;

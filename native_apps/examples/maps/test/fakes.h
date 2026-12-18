@@ -16,6 +16,7 @@
 #define FAKE_DRAWS_MAX 2048
 #define FAKE_FILES_MAX 128
 #define FAKE_CONFIG_MAX 16
+#define FAKE_CHOICES_MAX 16
 #define FAKE_EVENTS_MAX 16
 #define FAKE_JOBS_MAX 32
 
@@ -43,6 +44,8 @@ typedef struct {
     bool used;
     char path[192];
     size_t size;
+    const char *contents;
+    size_t offset;
 } fake_file_t;
 
 typedef struct {
@@ -54,6 +57,7 @@ typedef struct {
     int frames;
 
     fake_file_t files[FAKE_FILES_MAX];
+    const char *picked_path;
     int mkdir_count;
     bruce_result_t storage_exists_result;
     bruce_result_t storage_mkdir_result;
@@ -114,9 +118,9 @@ typedef struct {
     bruce_result_t choice_result;
     int choice_calls;
     size_t choice_count;
-    char choice_labels[8][32];
-    char choice_icons[8][32];
-    char choice_right_text[8][8];
+    char choice_labels[FAKE_CHOICES_MAX][32];
+    char choice_icons[FAKE_CHOICES_MAX][32];
+    char choice_right_text[FAKE_CHOICES_MAX][8];
     int message_count;
     char message[64];
 } fakes_t;
