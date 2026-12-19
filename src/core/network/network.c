@@ -20,6 +20,7 @@
 #include "lwip/def.h"
 #include "lwip/etharp.h"
 #include "mdns.h"
+#include "neighbor_dns.h"
 
 static const char *const TAG = "network";
 
@@ -850,7 +851,7 @@ static const struct {
 
 static void network__classify_results(
     const mdns_result_t *results, esp_netif_t *link, netif__device_type_t type,
-    const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types
+    const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types, netif__neighbor_details_t *details
 ) {
     for (const mdns_result_t *record = results; record != NULL; record = record->next) {
         if (record->esp_netif != link) continue;
@@ -858,18 +859,23 @@ static void network__classify_results(
             if (address->addr.type != ESP_IPADDR_TYPE_V4) continue;
             uint32_t ip = network__host(address->addr.u_addr.ip4.addr);
             for (size_t i = 0; i < count; ++i) {
-                if (neighbors[i].ip == ip && types[i] == BRUCE_NETIF_DEVICE_UNKNOWN) types[i] = type;
+                if (neighbors[i].ip != ip) continue;
+                netif__device_type_t *type_out = types != NULL ? &types[i] : &details[i].type;
+                if (*type_out == BRUCE_NETIF_DEVICE_UNKNOWN) *type_out = type;
+                if (details != NULL && details[i].hostname[0] == '\0' && record->hostname != NULL &&
+                    strspn(record->hostname, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.") ==
+                        strlen(record->hostname)) {
+                    strlcpy(details[i].hostname, record->hostname, sizeof(details[i].hostname));
+                }
             }
         }
     }
 }
 
-bruce_result_t netif__classify_neighbors(
-    int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types
+static bruce_result_t network__describe_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types,
+    netif__neighbor_details_t *details
 ) {
-    if (count == 0) return BRUCE_OK;
-    if (neighbors == NULL || types == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
-    for (size_t i = 0; i < count; ++i) types[i] = BRUCE_NETIF_DEVICE_UNKNOWN;
 
     network__entry_t *entry;
     bruce_result_t result = network__begin(id, &entry);
@@ -911,7 +917,9 @@ bruce_result_t netif__classify_neighbors(
             if (!mdns_query_async_get_results(queries[i], remaining_ms, &records, NULL)) continue;
             network__lock();
             if (s_classify_netif == link)
-                network__classify_results(records, link, network__device_services[i].type, neighbors, count, types);
+                network__classify_results(
+                    records, link, network__device_services[i].type, neighbors, count, types, details
+                );
             network__unlock();
             mdns_query_results_free(records);
             (void)mdns_query_async_delete(queries[i]);
@@ -929,4 +937,47 @@ bruce_result_t netif__classify_neighbors(
     s_classifying = false;
     network__unlock();
     return err == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
+}
+
+bruce_result_t netif__classify_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types
+) {
+    if (count == 0) return BRUCE_OK;
+    if (neighbors == NULL || types == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; ++i) types[i] = BRUCE_NETIF_DEVICE_UNKNOWN;
+    return network__describe_neighbors(id, neighbors, count, types, NULL);
+}
+
+bruce_result_t netif__describe_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details
+) {
+    if (count == 0) return BRUCE_OK;
+    if (neighbors == NULL || details == NULL || count > 256) return BRUCE_ERR_INVALID_ARGUMENT;
+    memset(details, 0, count * sizeof(*details));
+
+    network__entry_t *entry;
+    bruce_result_t result = network__begin(id, &entry);
+    if (result != BRUCE_OK) return result;
+    netif__info_t info;
+    network__info_locked(id, &info);
+    char interface[8];
+    bool has_name = esp_netif_get_netif_impl_name(entry->netif, interface) == ESP_OK;
+    network__unlock();
+    if (!info.up || !network__discoverable(info.kind)) return BRUCE_ERR_INVALID_STATE;
+
+    if (has_name && info.netmask != 0) {
+        /* Lease names may be served by the router even if DHCP advertises
+         * another resolver. Keep reverse lookups on the selected link. */
+        const uint32_t servers[] = {info.dns, info.gateway};
+        for (size_t i = 0; i < sizeof(servers) / sizeof(servers[0]); ++i) {
+            uint32_t server = servers[i];
+            if (server == 0 || server == info.ip || (server & info.netmask) != (info.ip & info.netmask) ||
+                (i > 0 && server == servers[0])) continue;
+            neighbor_dns__lookup(interface, info.ip, server, neighbors, count, details);
+        }
+    }
+
+    result = network__describe_neighbors(id, neighbors, count, NULL, details);
+    if (has_name) neighbor_dns__lookup(interface, info.ip, 0, neighbors, count, details);
+    return result;
 }

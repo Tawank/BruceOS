@@ -226,3 +226,17 @@ typedef enum {
 bruce_result_t netif__classify_neighbors(
     int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types
 );
+
+
+#define BRUCE_NETIF_HOSTNAME_MAX 64
+
+typedef struct {
+    netif__device_type_t type;
+    char hostname[BRUCE_NETIF_HOSTNAME_MAX]; /**< Empty when no hostname was available. */
+} netif__neighbor_details_t;
+
+/** Looks up advertised services and local DNS hostnames. Blocks briefly.
+ * Provide one output entry per neighbor, up to 256. @permission network */
+bruce_result_t netif__describe_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details
+);

@@ -712,8 +712,10 @@ restores the ports' prior IPv4 settings. The bridge has no spanning tree,
 so connect it between separate Ethernet segments.
 
 **Network → Network devices** lists local IPv4 neighbors by address and
-shows their MAC addresses. Devices that advertise a recognized DNS-SD
-service show a type after the address. The TCP GUI uses the same picker in Client
+shows their MAC addresses. It shows hostnames when the local DNS server
+or the device answers a reverse lookup, or a recognized DNS-SD service
+provides one.
+A recognized device type appears when available. The TCP GUI uses the same picker in Client
 and Port scan. `netif__discover_start()` and `netif__discover_poll()` expose
 incremental ARP discovery to apps with the network permission. Discovery
 uses one active Wi-Fi or Ethernet interface at a time and searches the

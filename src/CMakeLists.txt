@@ -165,6 +165,7 @@ idf_component_register(SRCS
                     "core/memory/memory_rtc.c"
                     "core/net/net.c"
                     "core/network/network.c"
+                    "core/network/neighbor_dns.c"
                     "core/network/ethernet.c"
                     "core/network/ethernet_bridge.c"
                     "core/notification/notification.c"

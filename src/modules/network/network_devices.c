@@ -8,13 +8,14 @@
 #include "core_sdk/netif.h"
 
 #define NETWORK_DEVICES_MAX 256
+#define NETWORK_DEVICES_LABEL_MAX (BRUCE_NET_IPV4_TEXT_MAX + 2 + BRUCE_NETIF_HOSTNAME_MAX)
 
 typedef struct {
     netif__discovery_t scan;
     size_t count;
     netif__neighbor_t neighbors[NETWORK_DEVICES_MAX];
-    netif__device_type_t types[NETWORK_DEVICES_MAX];
-    char labels[NETWORK_DEVICES_MAX][32];
+    netif__neighbor_details_t *details;
+    char (*labels)[NETWORK_DEVICES_LABEL_MAX];
     bruce_dialog_choice_t choices[NETWORK_DEVICES_MAX + 2];
 } network_devices__screen_t;
 
@@ -104,14 +105,31 @@ static bruce_result_t network_devices__open(char *host, size_t capacity) {
                     dialog__message(BRUCE_DIALOG_ERROR, "Network devices", result__to_string(result));
                 break;
             }
-            (void)netif__classify_neighbors(id, screen->neighbors, screen->count, screen->types);
+            free(screen->details);
+            free(screen->labels);
+            screen->details = NULL;
+            screen->labels = NULL;
+            if (screen->count != 0) {
+                screen->details = calloc(screen->count, sizeof(*screen->details));
+                screen->labels = calloc(screen->count, sizeof(*screen->labels));
+                if (screen->details == NULL || screen->labels == NULL) {
+                    result = BRUCE_ERR_NO_MEMORY;
+                    break;
+                }
+                (void)netif__describe_neighbors(id, screen->neighbors, screen->count, screen->details);
+            }
             for (size_t i = 0; i < screen->count; ++i) {
                 char address[BRUCE_NET_IPV4_TEXT_MAX];
                 net__format_ipv4(screen->neighbors[i].ip, address, sizeof(address));
-                const char *type = network_devices__type_label(screen->types[i]);
+                const netif__neighbor_details_t *details = &screen->details[i];
+                const char *hostname = details->hostname;
+                const char *type = network_devices__type_label(details->type);
+                const char *suffix = hostname[0] ? hostname : type;
                 snprintf(screen->labels[i], sizeof(screen->labels[i]), "%s%s%s",
-                         address, type ? "  " : "", type ? type : "");
-                screen->choices[i] = (bruce_dialog_choice_t){.label = screen->labels[i]};
+                         address, suffix ? "  " : "", suffix ? suffix : "");
+                screen->choices[i] = (bruce_dialog_choice_t){
+                    .label = screen->labels[i], .right_text = hostname[0] ? type : NULL,
+                };
             }
             screen->choices[screen->count] = (bruce_dialog_choice_t){.label = "Rescan"};
             screen->choices[screen->count + 1] = (bruce_dialog_choice_t){.label = "Back"};
@@ -137,11 +155,18 @@ static bruce_result_t network_devices__open(char *host, size_t capacity) {
         }
 
         const uint8_t *mac = screen->neighbors[selected].mac;
-        char detail[40];
-        snprintf(detail, sizeof(detail), "%s  %02X:%02X:%02X:%02X:%02X:%02X",
-                 name, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-        dialog__message(BRUCE_DIALOG_INFO, screen->labels[selected], detail);
+        char address[BRUCE_NET_IPV4_TEXT_MAX];
+        net__format_ipv4(screen->neighbors[selected].ip, address, sizeof(address));
+        const netif__neighbor_details_t *details = &screen->details[selected];
+        const char *type = network_devices__type_label(details->type);
+        char detail[120];
+        snprintf(detail, sizeof(detail), "%s%s%s%s%s  %02X:%02X:%02X:%02X:%02X:%02X",
+                 details->hostname, details->hostname[0] ? "\n" : "",
+                 type ? type : "", type ? "\n" : "", name, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        dialog__message(BRUCE_DIALOG_INFO, address, detail);
     }
+    free(screen->details);
+    free(screen->labels);
     free(screen);
     return result;
 }
