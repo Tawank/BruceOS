@@ -8,6 +8,7 @@
 #include <strings.h>
 
 #include "args.h"
+#include "core_sdk/app_runner.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/memory.h"
 #include "core_sdk/net.h"
@@ -17,6 +18,7 @@
 #include "core_sdk/stdio.h"
 #include "core_sdk/storage.h"
 #include "core_sdk/tty.h"
+#include "modules/network/network_devices.h"
 
 #define SSH_APP_BUFFER_SIZE 256u
 #define SSH_APP_IO_TIMEOUT_MS 20u
@@ -643,7 +645,34 @@ static bruce_result_t ssh_app__client(
     return result;
 }
 
+static int ssh_app__gui(void) {
+    const bruce_dialog_choice_t choices[] = {
+        {.label = "Enter hostname or IP"},
+        {.label = "Choose local device"},
+    };
+    size_t selected = 0;
+    bruce_result_t result = dialog__choice_ex("SSH", "Remote host", choices, 2, &selected, BRUCE_DIALOG_WINDOW);
+    if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
+    char host[SSH_APP_HOST_MAX], username[SSH_APP_USERNAME_MAX], port_text[8];
+    result = selected == 0 ? dialog__text_input("SSH", "Remote host", NULL, false, host, sizeof(host))
+                           : network_devices__pick(host, sizeof(host));
+    if (result == BRUCE_OK) result = dialog__text_input("SSH", "Username", NULL, false, username, sizeof(username));
+    if (result == BRUCE_OK) result = dialog__number_input("SSH", "Remote port", "22", port_text, sizeof(port_text));
+    if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
+
+    uint16_t port;
+    const char *safe_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-_@";
+    if (host[0] == '\0' || host[0] == '-' || strspn(host, safe_chars) != strlen(host) ||
+        username[0] == '\0' || username[0] == '-' || strspn(username, safe_chars) != strlen(username) ||
+        !ssh_app__parse_port(port_text, &port))
+        return dialog__message(BRUCE_DIALOG_ERROR, "SSH", "Enter a valid host, username and port");
+    char command[SSH_APP_HOST_MAX + SSH_APP_USERNAME_MAX + 32];
+    snprintf(command, sizeof(command), "GUI=1 terminal ssh %s %u %s", host, (unsigned int)port, username);
+    return app_runner__run_command(command, BRUCE_LAUNCH_FOREGROUND);
+}
+
 int ssh_app_main(int argc, char **argv) {
+    if (argc == 1 && runtime__is_gui_requested()) return ssh_app__gui();
     ArgParser *root = ap_new_parser();
     if (root == NULL) return BRUCE_ERR_NO_MEMORY;
     ap_set_helptext(

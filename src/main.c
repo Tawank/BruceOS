@@ -145,6 +145,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"ssh",                  "Connect to an SSH server",                                  "Network", ssh_app_main,                 16384, false},
     {"ssh-keygen",           "Generate SSH keys",                                         "Network", ssh_keygen_app_main,          16384, false},
     {"sftp",                 "Browse/download files over SFTP",                           "Network", sftp_app_main,                16384, false},
+    {"telnet",               "Connect to a Telnet server",                               "Network", telnet_app_main,               0,     false},
     {"nc",                   "TCP/UDP client, listener, and port scanner (netcat-style)", "Network", nc_app_main,                  0,     false},
     {"network",              "Connections, internet route, sharing, mobile data",         "Network", network_app_main,             6144,  false},
     {"nmap",                 "Host discovery and TCP/UDP port scanner (nmap-style)",      "Network", nmap_app_main,                0,     false},

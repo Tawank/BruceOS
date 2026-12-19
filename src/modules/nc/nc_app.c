@@ -79,6 +79,7 @@ static bruce_result_t nc_app__send_all(bruce_tcp_id_t socket, const char *data, 
  * aside), bundled so the mode functions below take one pointer instead of an
  * ever-growing parameter list. */
 typedef struct {
+    bool telnet;
     bool verbose;              /* -v */
     bool crlf;                 /* -C */
     bool keep_listening;       /* -k, TCP listener only */
@@ -99,6 +100,10 @@ typedef struct {
  * -l` session needs, since a UDP socket has no fixed peer of its own). */
 typedef struct {
     bool is_udp;
+    bool telnet;
+    bool remote_echo;
+    uint8_t telnet_command;
+    enum { TELNET_DATA, TELNET_COMMAND, TELNET_OPTION, TELNET_SUBOPTION, TELNET_SUB_COMMAND } telnet_state;
     bruce_tcp_id_t tcp_socket;
     bruce_udp_id_t udp_socket;
     bruce_udp_endpoint_t udp_peer;
@@ -141,6 +146,54 @@ static void nc_app__dump_chunk(bruce_file_id_t file, char direction, const void 
     *offset += size;
 }
 
+enum { TELNET_SE = 240, TELNET_SB = 250, TELNET_WILL, TELNET_WONT, TELNET_DO, TELNET_DONT, TELNET_IAC };
+
+static bruce_result_t nc_app__telnet_filter(nc_app__transport_t *transport, uint8_t *bytes, size_t *size) {
+    size_t written = 0;
+    for (size_t i = 0; i < *size; ++i) {
+        uint8_t byte = bytes[i];
+        switch (transport->telnet_state) {
+            case TELNET_DATA:
+                if (byte == TELNET_IAC) transport->telnet_state = TELNET_COMMAND;
+                else bytes[written++] = byte;
+                break;
+            case TELNET_COMMAND:
+                transport->telnet_state = TELNET_DATA;
+                if (byte >= TELNET_WILL && byte <= TELNET_DONT) {
+                    transport->telnet_command = byte;
+                    transport->telnet_state = TELNET_OPTION;
+                } else if (byte == TELNET_SB) transport->telnet_state = TELNET_SUBOPTION;
+                else if (byte == TELNET_IAC) bytes[written++] = byte;
+                break;
+            case TELNET_OPTION: {
+                uint8_t reply = 0;
+                uint8_t command = transport->telnet_command;
+                if (command == TELNET_WILL) reply = byte == 1 || byte == 3 ? TELNET_DO : TELNET_DONT;
+                if (command == TELNET_DO) reply = byte == 3 ? TELNET_WILL : TELNET_WONT;
+                if (byte == 1 && (command == TELNET_WILL || command == TELNET_WONT))
+                    transport->remote_echo = command == TELNET_WILL;
+                transport->telnet_state = TELNET_DATA;
+                if (reply != 0) {
+                    const uint8_t response[] = {TELNET_IAC, reply, byte};
+                    bruce_result_t result = nc_app__send_all(
+                        transport->tcp_socket, (const char *)response, sizeof(response)
+                    );
+                    if (result != BRUCE_OK) return result;
+                }
+                break;
+            }
+            case TELNET_SUBOPTION:
+                if (byte == TELNET_IAC) transport->telnet_state = TELNET_SUB_COMMAND;
+                break;
+            case TELNET_SUB_COMMAND:
+                transport->telnet_state = byte == TELNET_SE ? TELNET_DATA : TELNET_SUBOPTION;
+                break;
+        }
+    }
+    *size = written;
+    return written != 0 ? BRUCE_OK : BRUCE_ERR_TIMEOUT;
+}
+
 static bruce_result_t
 nc_app__transport_read(nc_app__transport_t *transport, void *buffer, size_t capacity, uint32_t timeout_ms, size_t *out_size) {
     bruce_result_t result;
@@ -154,6 +207,8 @@ nc_app__transport_read(nc_app__transport_t *transport, void *buffer, size_t capa
     } else {
         result = tcp__read(transport->tcp_socket, buffer, capacity, timeout_ms, out_size);
     }
+    if (result == BRUCE_OK && transport->telnet && *out_size > 0)
+        result = nc_app__telnet_filter(transport, buffer, out_size);
     if (result == BRUCE_OK && *out_size > 0 && transport->dump_file != BRUCE_FILE_ID_INVALID) {
         nc_app__dump_chunk(transport->dump_file, '<', buffer, *out_size, &transport->dump_received_offset);
     }
@@ -206,6 +261,8 @@ nc_app__forward_stdin(nc_app__transport_t *transport, const nc_app__options_t *o
                     translated[translated_size++] = '\n';
                     if (input[i] == '\r' && i + 1 < send_size && input[i + 1] == '\n') ++i; /* don't double a real "\r\n" */
                 } else {
+                    if (transport->telnet && (uint8_t)input[i] == TELNET_IAC)
+                        translated[translated_size++] = input[i];
                     translated[translated_size++] = input[i];
                 }
             }
@@ -219,7 +276,7 @@ nc_app__forward_stdin(nc_app__transport_t *transport, const nc_app__options_t *o
          * see what they just typed. Enter arrives as a bare '\r' (which
          * would only reset the cursor to column 0), so echo it as "\r\n" to
          * actually start a new line. */
-        for (size_t i = 0; i < send_size; ++i) {
+        for (size_t i = 0; !transport->remote_echo && i < send_size; ++i) {
             if (input[i] == '\r') (void)stdio__write("\r\n", 2);
             else (void)stdio__write(&input[i], 1);
         }
@@ -380,7 +437,9 @@ static int nc_app__client(const char *host, uint16_t port, const nc_app__options
         return result;
     }
 
-    nc_app__transport_t transport = {.is_udp = false, .tcp_socket = socket, .dump_file = opts->dump_file};
+    nc_app__transport_t transport = {
+        .telnet = opts->telnet, .tcp_socket = socket, .dump_file = opts->dump_file,
+    };
     if (opts->exec_cmd != NULL) {
         if (opts->verbose) stdio__printf("nc: connected (tcp), handing off to -e\n");
         result = nc_app__exec_session(&transport, opts);
@@ -713,6 +772,34 @@ static int nc_app__gui(void) {
         snprintf(command, sizeof(command), "GUI=1 terminal nc -l %u", (unsigned int)port);
     }
     return app_runner__run_command(command, BRUCE_LAUNCH_FOREGROUND);
+}
+
+int telnet_app_main(int argc, char **argv) {
+    const char *target = argc > 1 ? argv[1] : NULL;
+    uint16_t port = 23;
+    if (argc == 1 && runtime__is_gui_requested()) {
+        char host[BRUCE_TCP_HOST_MAX];
+        bruce_result_t result = nc_app__choose_host("Telnet", "Remote host", host, sizeof(host));
+        if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
+        char port_text[8];
+        result = dialog__number_input("Telnet", "Remote port", "23", port_text, sizeof(port_text));
+        if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
+        if (!nc_app__parse_port(port_text, &port) || host[0] == '-' ||
+            host[0] == '\0' || strspn(host, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-_") != strlen(host))
+            return dialog__message(BRUCE_DIALOG_ERROR, "Telnet", "Enter a valid host and port");
+        char command[BRUCE_TCP_HOST_MAX + 32];
+        snprintf(command, sizeof(command), "GUI=1 terminal telnet %s %u", host, (unsigned int)port);
+        return app_runner__run_command(command, BRUCE_LAUNCH_FOREGROUND);
+    }
+    if (target == NULL || argc > 3 || (argc == 3 && !nc_app__parse_port(argv[2], &port))) {
+        stdio__printf("Usage: telnet <host> [port]\n");
+        return BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    const nc_app__options_t options = {
+        .telnet = true, .crlf = true, .timeout_ms = NC_APP_DEFAULT_CONNECT_TIMEOUT_MS,
+        .quit_after_ms = UINT32_MAX, .dump_file = BRUCE_FILE_ID_INVALID,
+    };
+    return nc_app__client(target, port, &options);
 }
 
 int nc_app_main(int argc, char **argv) {
