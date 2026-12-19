@@ -14,7 +14,7 @@
 #define DNS_IN 1
 #define DNS_QUERY_SIZE 48
 #define DNS_REPLY_SIZE 512
-#define DNS_WAIT_US 500000
+#define DNS_WAIT_US 750000
 #define MDNS_GROUP 0xe00000fbu
 #define MDNS_PORT 5353
 
@@ -28,13 +28,14 @@ static void neighbor_dns__ptr_name(uint32_t ip, char name[32]) {
              (unsigned)((ip >> 16) & 255), (unsigned)(ip >> 24));
 }
 
-static size_t neighbor_dns__query(uint8_t packet[DNS_QUERY_SIZE], uint16_t id, uint32_t ip) {
+static size_t neighbor_dns__query(uint8_t packet[DNS_QUERY_SIZE], uint16_t id, uint32_t ip, bool multicast) {
     char name[32];
     neighbor_dns__ptr_name(ip, name);
     memset(packet, 0, DNS_HEADER_SIZE);
     packet[0] = id >> 8;
     packet[1] = id;
-    packet[5] = 1;   /* One question. Request a local answer without recursion. */
+    packet[2] = multicast ? 0 : 1; /* A conventional recursive query for the on-link DNS server. */
+    packet[5] = 1;
     size_t cursor = DNS_HEADER_SIZE;
     const char *label = name;
     while (*label != '\0') {
@@ -88,28 +89,33 @@ static size_t neighbor_dns__name(
 
 static void neighbor_dns__answer(
     const uint8_t *packet, size_t size, uint16_t first_id, const netif__neighbor_t *neighbors,
-    size_t count, netif__neighbor_details_t *details
+    size_t count, netif__neighbor_details_t *details, bool multicast
 ) {
-    if (size < DNS_HEADER_SIZE || (neighbor_dns__u16(packet + 2) & 0xfa0f) != 0x8000 ||
-        neighbor_dns__u16(packet + 4) != 1) return;
+    if (size < DNS_HEADER_SIZE || (neighbor_dns__u16(packet + 2) & 0xfa0f) != 0x8000) return;
+    unsigned questions = neighbor_dns__u16(packet + 4);
+    if (questions != 1 && !(multicast && questions == 0)) return;
     size_t i = (uint16_t)(neighbor_dns__u16(packet) - first_id);
     if (i >= count || details[i].hostname[0] != '\0') return;
     char expected[32], name[256];
     neighbor_dns__ptr_name(neighbors[i].ip, expected);
-    size_t field = neighbor_dns__name(packet, size, DNS_HEADER_SIZE, name, sizeof(name));
-    size_t pos = DNS_HEADER_SIZE + field;
-    if (field == 0 || size - pos < 4 || strcasecmp(name, expected) != 0 ||
-        neighbor_dns__u16(packet + pos) != DNS_PTR || neighbor_dns__u16(packet + pos + 2) != DNS_IN)
-        return;
-    pos += 4;
+    size_t pos = DNS_HEADER_SIZE;
+    uint16_t class_mask = multicast ? 0x7fff : 0xffff;
+    if (questions == 1) {
+        size_t field = neighbor_dns__name(packet, size, pos, name, sizeof(name));
+        pos += field;
+        if (field == 0 || size - pos < 4 || strcasecmp(name, expected) != 0 ||
+            neighbor_dns__u16(packet + pos) != DNS_PTR ||
+            (neighbor_dns__u16(packet + pos + 2) & class_mask) != DNS_IN) return;
+        pos += 4;
+    }
 
     unsigned answers = neighbor_dns__u16(packet + 6);
     while (answers-- > 0) {
-        field = neighbor_dns__name(packet, size, pos, name, sizeof(name));
+        size_t field = neighbor_dns__name(packet, size, pos, name, sizeof(name));
         if (field == 0 || size - pos - field < 10) return;
         pos += field;
         bool match = strcasecmp(name, expected) == 0 && neighbor_dns__u16(packet + pos) == DNS_PTR &&
-                     neighbor_dns__u16(packet + pos + 2) == DNS_IN;
+                     (neighbor_dns__u16(packet + pos + 2) & class_mask) == DNS_IN;
         size_t length = neighbor_dns__u16(packet + pos + 8);
         pos += 10;
         if (length > size - pos) return;
@@ -136,7 +142,7 @@ static void neighbor_dns__drain(
             size_t index = (uint16_t)(neighbor_dns__u16(packet) - first_id);
             if (index >= count || ntohl(sender.sin_addr.s_addr) != neighbors[index].ip) continue;
         }
-        neighbor_dns__answer(packet, (size_t)size, first_id, neighbors, count, details);
+        neighbor_dns__answer(packet, (size_t)size, first_id, neighbors, count, details, multicast);
     }
 }
 
@@ -179,9 +185,11 @@ void neighbor_dns__lookup(
     for (size_t i = 0; i < count; ++i) {
         if (details[i].hostname[0] != '\0') continue;
         uint8_t packet[DNS_QUERY_SIZE];
-        size_t size = neighbor_dns__query(packet, (uint16_t)(first_id + i), neighbors[i].ip);
-        if (sendto(fd, packet, size, MSG_DONTWAIT, (const struct sockaddr *)&remote, sizeof(remote)) > 0)
-            sent = true;
+        size_t size = neighbor_dns__query(packet, (uint16_t)(first_id + i), neighbors[i].ip, multicast);
+        ssize_t written = multicast
+                              ? sendto(fd, packet, size, MSG_DONTWAIT, (const struct sockaddr *)&remote, sizeof(remote))
+                              : send(fd, packet, size, MSG_DONTWAIT);
+        if (written == (ssize_t)size) sent = true;
         neighbor_dns__drain(fd, first_id, neighbors, count, details, multicast);
     }
     int64_t deadline = esp_timer_get_time() + DNS_WAIT_US;

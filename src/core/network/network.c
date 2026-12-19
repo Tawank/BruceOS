@@ -61,7 +61,12 @@ static network__bridge_port_t s_bridge_ports[2];
 static bool s_bridge_usb_ready;
 
 static portMUX_TYPE s_leases_mux = portMUX_INITIALIZER_UNLOCKED;
-static netif__lease_t s_leases[BRUCE_NETIF_LEASES_MAX];
+typedef struct {
+    netif__lease_t lease;
+    char hostname[BRUCE_NETIF_HOSTNAME_MAX];
+} network__lease_t;
+
+static network__lease_t s_leases[BRUCE_NETIF_LEASES_MAX];
 static int s_lease_count;
 
 /* Only one short-lived mDNS session at a time. Unregister a removed link
@@ -88,19 +93,24 @@ static void network__update_forwarding_locked(void) { s_forward_allowed = s_forw
 
 /* ---- Leases --------------------------------------------------------------- */
 
-static void network__record_lease(int id, uint32_t ip, const uint8_t mac[6]) {
+static void network__record_lease(int id, uint32_t ip, const uint8_t mac[6], const char *hostname) {
     portENTER_CRITICAL(&s_leases_mux);
     int at = 0;
-    while (at < s_lease_count && memcmp(s_leases[at].mac, mac, 6) != 0) ++at;
+    while (at < s_lease_count && (s_leases[at].lease.netif != id ||
+                                 memcmp(s_leases[at].lease.mac, mac, 6) != 0)) ++at;
+    char saved_hostname[BRUCE_NETIF_HOSTNAME_MAX] = {0};
+    if (hostname != NULL && hostname[0] != '\0') strlcpy(saved_hostname, hostname, sizeof(saved_hostname));
+    else if (at < s_lease_count) memcpy(saved_hostname, s_leases[at].hostname, sizeof(saved_hostname));
     if (at == s_lease_count && s_lease_count == BRUCE_NETIF_LEASES_MAX) at = 0; /* Push out the oldest. */
     if (at < s_lease_count) {
         memmove(&s_leases[at], &s_leases[at + 1], (size_t)(s_lease_count - at - 1) * sizeof(s_leases[0]));
         --s_lease_count;
     }
-    netif__lease_t *lease = &s_leases[s_lease_count++];
-    lease->netif = id;
-    lease->ip = ip;
-    memcpy(lease->mac, mac, 6);
+    network__lease_t *entry = &s_leases[s_lease_count++];
+    entry->lease.netif = id;
+    entry->lease.ip = ip;
+    memcpy(entry->lease.mac, mac, 6);
+    memcpy(entry->hostname, saved_hostname, sizeof(entry->hostname));
     portEXIT_CRITICAL(&s_leases_mux);
 }
 
@@ -108,7 +118,7 @@ static void network__forget_leases(int id) {
     portENTER_CRITICAL(&s_leases_mux);
     int kept = 0;
     for (int i = 0; i < s_lease_count; ++i) {
-        if (s_leases[i].netif != id) s_leases[kept++] = s_leases[i];
+        if (s_leases[i].lease.netif != id) s_leases[kept++] = s_leases[i];
     }
     s_lease_count = kept;
     portEXIT_CRITICAL(&s_leases_mux);
@@ -118,7 +128,12 @@ static void network__forget_leases(int id) {
 static void network__dhcps_lease(void *arg, u8_t client_ip[4], u8_t client_mac[6]) {
     uint32_t ip = (uint32_t)client_ip[0] << 24 | (uint32_t)client_ip[1] << 16 | (uint32_t)client_ip[2] << 8 |
                   client_ip[3];
-    network__record_lease((int)(intptr_t)arg, ip, client_mac);
+    int id = (int)(intptr_t)arg;
+    char hostname[BRUCE_NETIF_HOSTNAME_MAX] = {0};
+#if CONFIG_LWIP_DHCPS_REPORT_CLIENT_HOSTNAME
+    (void)dhcps_get_hostname_on_mac(s_entries[id].dhcps, client_mac, hostname, sizeof(hostname));
+#endif
+    network__record_lease(id, ip, client_mac, hostname);
 }
 
 /* ---- Registry ------------------------------------------------------------- */
@@ -283,7 +298,11 @@ static void network__ip_event(void *arg, esp_event_base_t base, int32_t id, void
         case IP_EVENT_ASSIGNED_IP_TO_CLIENT: {
             const ip_event_assigned_ip_to_client_t *client = data;
             int found = network__find_locked(client->esp_netif);
-            if (found >= 0) network__record_lease(found, network__host(client->ip.addr), client->mac);
+            const char *hostname = NULL;
+#if CONFIG_LWIP_DHCPS_REPORT_CLIENT_HOSTNAME
+            hostname = client->hostname;
+#endif
+            if (found >= 0) network__record_lease(found, network__host(client->ip.addr), client->mac, hostname);
             break;
         }
         case IP_EVENT_TX_RX:
@@ -742,7 +761,7 @@ int netif__leases(netif__lease_t *out, size_t capacity) {
     if (result != BRUCE_OK) return result;
     portENTER_CRITICAL(&s_leases_mux);
     int count = s_lease_count < (int)capacity ? s_lease_count : (int)capacity;
-    memcpy(out, &s_leases[s_lease_count - count], (size_t)count * sizeof(out[0]));
+    for (int i = 0; i < count; ++i) out[i] = s_leases[s_lease_count - count + i].lease;
     portEXIT_CRITICAL(&s_leases_mux);
     return count;
 }
@@ -848,6 +867,11 @@ static const struct {
     {"_googlecast", BRUCE_NETIF_DEVICE_MEDIA_PLAYER},
     {"_airplay", BRUCE_NETIF_DEVICE_MEDIA_PLAYER},
     {"_smb", BRUCE_NETIF_DEVICE_FILE_SERVER},
+    /* These services can reveal an ordinary host without identifying its type. */
+    {"_workstation", BRUCE_NETIF_DEVICE_UNKNOWN},
+    {"_companion-link", BRUCE_NETIF_DEVICE_UNKNOWN},
+    {"_apple-mobdev2", BRUCE_NETIF_DEVICE_UNKNOWN},
+    {"_adb-tls-connect", BRUCE_NETIF_DEVICE_UNKNOWN},
 };
 
 static void network__classify_results(
@@ -906,6 +930,8 @@ static bruce_result_t network__describe_neighbors(
         size_t service_count = sizeof(queries) / sizeof(queries[0]);
         int64_t deadline = esp_timer_get_time() + WAIT_MS * 1000;
         for (size_t i = 0; i < service_count; ++i) {
+            queries[i] = NULL;
+            if (details == NULL && network__device_services[i].type == BRUCE_NETIF_DEVICE_UNKNOWN) continue;
             queries[i] = mdns_query_async_new(
                 NULL, network__device_services[i].service, "_tcp", MDNS_TYPE_PTR, QUERY_MS, 24, NULL
             );
@@ -965,6 +991,17 @@ bruce_result_t netif__describe_neighbors(
     bool has_name = esp_netif_get_netif_impl_name(entry->netif, interface) == ESP_OK;
     network__unlock();
     if (!info.up || !network__discoverable(info.kind)) return BRUCE_ERR_INVALID_STATE;
+
+    portENTER_CRITICAL(&s_leases_mux);
+    for (int i = 0; i < s_lease_count; ++i) {
+        const network__lease_t *entry = &s_leases[i];
+        if (entry->lease.netif != id || entry->hostname[0] == '\0') continue;
+        for (size_t j = 0; j < count; ++j) {
+            if (entry->lease.ip == neighbors[j].ip && memcmp(entry->lease.mac, neighbors[j].mac, 6) == 0)
+                memcpy(details[j].hostname, entry->hostname, sizeof(details[j].hostname));
+        }
+    }
+    portEXIT_CRITICAL(&s_leases_mux);
 
     if (has_name && info.netmask != 0) {
         /* Lease names may be served by the router even if DHCP advertises

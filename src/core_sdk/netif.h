@@ -240,3 +240,7 @@ typedef struct {
 bruce_result_t netif__describe_neighbors(
     int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details
 );
+
+
+/** Returns a flash-backed vendor label for a known MAC prefix, or NULL. */
+const char *netif__mac_vendor(const uint8_t mac[6]);

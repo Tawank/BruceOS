@@ -166,6 +166,7 @@ idf_component_register(SRCS
                     "core/net/net.c"
                     "core/network/network.c"
                     "core/network/neighbor_dns.c"
+                    "core/network/mac_vendor.c"
                     "core/network/ethernet.c"
                     "core/network/ethernet_bridge.c"
                     "core/notification/notification.c"
@@ -591,6 +592,8 @@ target_compile_definitions(${bruce_wolfssh_lib} PRIVATE DEFAULT_WINDOW_SZ=2000)
 # expecting a ./configure-generated wolfssl/options.h that this managed
 # component packaging never produces.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE WOLFSSL_USER_SETTINGS)
+
+target_add_binary_data(${COMPONENT_LIB} "${CMAKE_CURRENT_LIST_DIR}/../embedded_resources/data/mac_vendors.bin" BINARY)
 
 # Each module-local embedded_resources.h (e.g. modules/webui/, modules/
 # bruce_launcher/) is generated from tools/generate_embedded_resources.py's

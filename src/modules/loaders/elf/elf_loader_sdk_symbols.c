@@ -2415,6 +2415,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(netif__discover_poll),
     ESP_ELFSYM_EXPORT(netif__classify_neighbors),
     ESP_ELFSYM_EXPORT(netif__describe_neighbors),
+    ESP_ELFSYM_EXPORT(netif__mac_vendor),
     ESP_ELFSYM_EXPORT(wifi__setup_ap),
     ESP_ELFSYM_EXPORT(wifi__scan),
     ESP_ELFSYM_EXPORT(wifi__scan_start),

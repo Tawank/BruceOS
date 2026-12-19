@@ -124,11 +124,12 @@ static bruce_result_t network_devices__open(char *host, size_t capacity) {
                 const netif__neighbor_details_t *details = &screen->details[i];
                 const char *hostname = details->hostname;
                 const char *type = network_devices__type_label(details->type);
-                const char *suffix = hostname[0] ? hostname : type;
+                const char *vendor = netif__mac_vendor(screen->neighbors[i].mac);
+                const char *suffix = hostname[0] ? hostname : vendor != NULL ? vendor : type;
                 snprintf(screen->labels[i], sizeof(screen->labels[i]), "%s%s%s",
                          address, suffix ? "  " : "", suffix ? suffix : "");
                 screen->choices[i] = (bruce_dialog_choice_t){
-                    .label = screen->labels[i], .right_text = hostname[0] ? type : NULL,
+                    .label = screen->labels[i], .right_text = suffix != type ? type : NULL,
                 };
             }
             screen->choices[screen->count] = (bruce_dialog_choice_t){.label = "Rescan"};
@@ -159,10 +160,12 @@ static bruce_result_t network_devices__open(char *host, size_t capacity) {
         net__format_ipv4(screen->neighbors[selected].ip, address, sizeof(address));
         const netif__neighbor_details_t *details = &screen->details[selected];
         const char *type = network_devices__type_label(details->type);
-        char detail[120];
-        snprintf(detail, sizeof(detail), "%s%s%s%s%s  %02X:%02X:%02X:%02X:%02X:%02X",
+        const char *vendor = netif__mac_vendor(mac);
+        char detail[144];
+        snprintf(detail, sizeof(detail), "%s%s%s%s%s%s%s  %02X:%02X:%02X:%02X:%02X:%02X",
                  details->hostname, details->hostname[0] ? "\n" : "",
-                 type ? type : "", type ? "\n" : "", name, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+                 type ? type : "", type ? "\n" : "", vendor ? vendor : "", vendor ? "\n" : "",
+                 name, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
         dialog__message(BRUCE_DIALOG_INFO, address, detail);
     }
     free(screen->details);
