@@ -711,6 +711,14 @@ the upstream router. Turning the bridge off or removing the USB adapter
 restores the ports' prior IPv4 settings. The bridge has no spanning tree,
 so connect it between separate Ethernet segments.
 
+**Network → Network devices** lists local IPv4 neighbors by address and
+shows their MAC addresses. The TCP GUI can use the same picker in Client
+and Port scan. `netif__discover_start()` and `netif__discover_poll()` expose
+incremental ARP discovery to apps with the network permission. Discovery
+uses one active Wi-Fi or Ethernet interface at a time and searches the
+local subnet, limited to Bruce's own /24 on larger subnets. It can miss
+sleeping or isolated devices, and cached entries can outlive a peer.
+
 Apps that only need the internet don't touch Wi-Fi: `net__is_online()` is
 true while an Ethernet uplink, Wi-Fi or mobile data is up, and `net__connect_start()` /
 `net__connect_poll()` first wait up to 15 seconds for mobile data that is

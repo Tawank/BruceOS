@@ -172,3 +172,38 @@ bruce_result_t netif__set_forwarding(bool enable);
  * @permission network
  */
 int netif__leases(netif__lease_t *out, size_t capacity);
+
+/** An IPv4 neighbor visible on the selected link. */
+typedef struct {
+    uint32_t ip;
+    uint8_t mac[6];
+} netif__neighbor_t;
+
+/** Caller-owned discovery state. Initialize with netif__discover_start().
+ * No resources are retained between polls, so stopping needs no cleanup. */
+typedef struct {
+    int id;
+    uint32_t ip, netmask;
+    uint32_t pending, next, last;
+    int64_t ready_at_us;
+} netif__discovery_t;
+
+/**
+ * @brief Prepares ARP discovery on an active Wi-Fi or Ethernet interface.
+ * Searches usable addresses in the local subnet, limited to Bruce's own
+ * /24 on larger subnets. Cellular and interfaces without IPv4 are excluded.
+ * @permission network
+ */
+bruce_result_t netif__discover_start(int id, netif__discovery_t *scan);
+
+/** Maximum number of neighbors returned by a single poll. */
+#define BRUCE_NETIF_DISCOVERY_BATCH 8
+
+/**
+ * @brief Advances discovery without waiting for replies and returns a batch.
+ * Call periodically until *complete is true. Returns the number of entries
+ * written to out (which must hold BRUCE_NETIF_DISCOVERY_BATCH), or a negative
+ * BRUCE_ERR_* on failure. ARP cache entries can outlive a disconnected peer.
+ * @permission network
+ */
+int netif__discover_poll(netif__discovery_t *scan, netif__neighbor_t *out, bool *complete);

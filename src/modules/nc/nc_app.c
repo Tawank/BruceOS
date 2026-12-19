@@ -18,6 +18,7 @@
 #include "core_sdk/tty.h"
 #include "core_sdk/udp.h"
 #include "core_sdk/wifi.h"
+#include "modules/network/network_devices.h"
 
 #define NC_APP_BUFFER_SIZE 256u
 #define NC_APP_IO_TIMEOUT_MS 40u
@@ -577,6 +578,23 @@ static int nc_app__scan(const char *host, uint16_t low, uint16_t high, const nc_
     return BRUCE_OK;
 }
 
+static bruce_result_t nc_app__choose_host(const char *title, const char *prompt, char *host, size_t capacity) {
+    const bruce_dialog_choice_t choices[] = {
+        {.label = "Enter hostname or IP"},
+        {.label = "Choose local device"},
+        {.label = "Back"},
+    };
+    for (;;) {
+        size_t selected = 0;
+        bruce_result_t result = dialog__choice_ex(title, prompt, choices, 3, &selected, BRUCE_DIALOG_WINDOW);
+        if (result != BRUCE_OK) return result;
+        if (selected == 2) return BRUCE_ERR_CANCELLED;
+        if (selected == 0) return dialog__text_input(title, prompt, NULL, false, host, capacity);
+        result = network_devices__pick(host, capacity);
+        if (result != BRUCE_ERR_CANCELLED) return result;
+    }
+}
+
 static int nc_app__gui(void) {
     const bruce_dialog_choice_t choices[] = {
         {.label = "Client",          .value = "client",   .icon_name = "cellphone"},
@@ -595,7 +613,7 @@ static int nc_app__gui(void) {
     char command[BRUCE_TCP_HOST_MAX + 64];
     if (scan) {
         char host[BRUCE_TCP_HOST_MAX];
-        bruce_result_t host_result = dialog__text_input("nc scan", "Target host", NULL, false, host, sizeof(host));
+        bruce_result_t host_result = nc_app__choose_host("nc scan", "Target host", host, sizeof(host));
         if (host_result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (host_result != BRUCE_OK) return host_result;
         if (host[0] == '\0') {
@@ -627,7 +645,7 @@ static int nc_app__gui(void) {
     if (client) {
         char host[BRUCE_TCP_HOST_MAX];
         bruce_result_t host_result =
-            dialog__text_input("nc client", "Remote host", NULL, false, host, sizeof(host));
+            nc_app__choose_host("nc client", "Remote host", host, sizeof(host));
         if (host_result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (host_result != BRUCE_OK) return host_result;
         if (host[0] == '\0') {

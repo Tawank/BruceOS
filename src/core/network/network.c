@@ -12,11 +12,13 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
+#include "esp_timer.h"
 #include "ethernet.h"
 #include "ethernet_bridge.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "lwip/def.h"
+#include "lwip/etharp.h"
 
 static const char *const TAG = "network";
 
@@ -721,4 +723,92 @@ int netif__leases(netif__lease_t *out, size_t capacity) {
     memcpy(out, &s_leases[s_lease_count - count], (size_t)count * sizeof(out[0]));
     portEXIT_CRITICAL(&s_leases_mux);
     return count;
+}
+
+/* ---- Local IPv4 discovery ------------------------------------------------- */
+
+static bool network__discoverable(bruce_netif_kind_t kind) {
+    return kind == BRUCE_NETIF_WIFI_STATION || kind == BRUCE_NETIF_WIFI_AP ||
+           kind == BRUCE_NETIF_ETHERNET || kind == BRUCE_NETIF_USB_ETHERNET;
+}
+
+bruce_result_t netif__discover_start(int id, netif__discovery_t *scan) {
+    if (scan == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_NETWORK);
+    if (result != BRUCE_OK) return result;
+    netif__info_t info;
+    result = netif__get(id, &info);
+    if (result != BRUCE_OK) return result;
+    if (!network__discoverable(info.kind)) return BRUCE_ERR_UNSUPPORTED;
+    if (!info.up || info.netmask == 0) return BRUCE_ERR_INVALID_STATE;
+
+    uint32_t subnet = info.ip & info.netmask;
+    uint32_t broadcast = subnet | ~info.netmask;
+    uint32_t first = subnet + 1;
+    uint32_t last = broadcast - 1;
+    if (info.netmask < UINT32_C(0xffffff00)) {
+        uint32_t block = info.ip & UINT32_C(0xffffff00);
+        if (first < block) first = block;
+        if (last > (block | 255u)) last = block | 255u;
+    }
+    if (broadcast - subnet < 3) return BRUCE_ERR_UNSUPPORTED;
+    *scan = (netif__discovery_t){
+        .id = id, .ip = info.ip, .netmask = info.netmask, .pending = first, .next = first, .last = last,
+    };
+    return BRUCE_OK;
+}
+
+typedef struct {
+    esp_netif_t *netif;
+    netif__discovery_t *scan;
+    netif__neighbor_t *out;
+    int count;
+} network__discovery_poll_t;
+
+static esp_err_t network__discover_in_lwip(void *context) {
+    network__discovery_poll_t *poll = context;
+    netif__discovery_t *scan = poll->scan;
+    struct netif *link = esp_netif_get_netif_impl(poll->netif);
+    if (link == NULL || !(link->flags & NETIF_FLAG_ETHARP) || !netif_is_up(link) || !netif_is_link_up(link) ||
+        netif_ip4_addr(link)->addr != network__net(scan->ip) ||
+        netif_ip4_netmask(link)->addr != network__net(scan->netmask)) return ESP_ERR_INVALID_STATE;
+
+    for (uint32_t ip = scan->pending; ip < scan->next; ++ip) {
+        if (ip == scan->ip) continue;
+        ip4_addr_t address = {.addr = network__net(ip)};
+        struct eth_addr *mac;
+        const ip4_addr_t *cached;
+        if (etharp_find_addr(link, &address, &mac, &cached) < 0) continue;
+        netif__neighbor_t *neighbor = &poll->out[poll->count++];
+        neighbor->ip = ip;
+        memcpy(neighbor->mac, mac->addr, sizeof(neighbor->mac));
+    }
+
+    scan->pending = scan->next;
+    for (unsigned i = 0; i < BRUCE_NETIF_DISCOVERY_BATCH && scan->next <= scan->last; ++i, ++scan->next) {
+        if (scan->next == scan->ip) continue;
+        ip4_addr_t address = {.addr = network__net(scan->next)};
+        (void)etharp_request(link, &address);
+    }
+    /* Leave room for replies in lwIP's small ARP cache before sending again. */
+    scan->ready_at_us = esp_timer_get_time() + 150000;
+    return ESP_OK;
+}
+
+int netif__discover_poll(netif__discovery_t *scan, netif__neighbor_t *out, bool *complete) {
+    if (scan == NULL || out == NULL || complete == NULL || scan->netmask == 0 ||
+        scan->pending > scan->next || scan->next - scan->pending > BRUCE_NETIF_DISCOVERY_BATCH ||
+        scan->last == UINT32_MAX) return BRUCE_ERR_INVALID_ARGUMENT;
+    *complete = scan->pending > scan->last;
+    if (*complete || esp_timer_get_time() < scan->ready_at_us) return 0;
+
+    network__entry_t *entry;
+    bruce_result_t result = network__begin(scan->id, &entry);
+    if (result != BRUCE_OK) return result;
+    network__discovery_poll_t poll = {.netif = entry->netif, .scan = scan, .out = out};
+    esp_err_t err = esp_netif_tcpip_exec(network__discover_in_lwip, &poll);
+    network__unlock();
+    if (err != ESP_OK) return err == ESP_ERR_INVALID_STATE ? BRUCE_ERR_INVALID_STATE : BRUCE_ERR_IO;
+    *complete = scan->pending > scan->last;
+    return poll.count;
 }

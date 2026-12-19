@@ -393,6 +393,7 @@ idf_component_register(SRCS
                     "modules/wifi/wifi_app.c"
                     "modules/speedtest/speedtest_app.c"
                     "modules/network/network_app.c"
+                    "modules/network/network_devices.c"
                     "modules/webui/webui_app.c"
                     "modules/webui/webui_http.c"
                     "modules/webui/webui_memory.c"
@@ -751,7 +752,9 @@ target_include_directories(bruce_sdk_builtin_speedtest_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}/modules/speedtest")
 bruce_use_lvgl(bruce_sdk_builtin_speedtest_check)
 
-add_library(bruce_sdk_builtin_network_check OBJECT "modules/network/network_app.c")
+add_library(bruce_sdk_builtin_network_check OBJECT
+            "modules/network/network_app.c"
+            "modules/network/network_devices.c")
 target_include_directories(bruce_sdk_builtin_network_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/network")

@@ -20,6 +20,7 @@
       "Connection info": "network info cellular"
     },
     "Connections@ip-network": "network",
+    "Network devices@lan-connect": "network devices",
     "Speed test@speedometer": "speedtest",
     "WebUI@web": "webui",
     "TCP@lan-connect": "nc"
