@@ -448,9 +448,14 @@ static void network__info_locked(int id, netif__info_t *out) {
     *out = (netif__info_t){.id = id, .kind = entry->kind};
     strlcpy(out->name, entry->name, sizeof(out->name));
     if (entry->kind != BRUCE_NETIF_CELLULAR) (void)esp_netif_get_mac(entry->netif, out->mac);
+    esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_STOPPED;
+    out->dhcp_client = (esp_netif_get_flags(entry->netif) & ESP_NETIF_DHCP_CLIENT) &&
+                       esp_netif_dhcpc_get_status(entry->netif, &status) == ESP_OK &&
+                       status == ESP_NETIF_DHCP_STARTED;
     esp_netif_ip_info_t info;
-    out->up = network__has_address(entry->netif, &info);
-    if (out->up) {
+    bool has_ip = esp_netif_get_ip_info(entry->netif, &info) == ESP_OK && info.ip.addr != 0;
+    out->up = has_ip && esp_netif_is_netif_up(entry->netif);
+    if (has_ip && (out->up || !out->dhcp_client)) {
         out->ip = network__host(info.ip.addr);
         out->netmask = network__host(info.netmask.addr);
         out->gateway = network__host(info.gw.addr);
@@ -459,10 +464,6 @@ static void network__info_locked(int id, netif__info_t *out) {
     if (entry->has_dns) out->dns = network__host(entry->dns[0].ip.u_addr.ip4.addr);
     else if (out->up && esp_netif_get_dns_info(entry->netif, ESP_NETIF_DNS_MAIN, &dns) == ESP_OK)
         out->dns = network__host(dns.ip.u_addr.ip4.addr);
-    esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_STOPPED;
-    out->dhcp_client = (esp_netif_get_flags(entry->netif) & ESP_NETIF_DHCP_CLIENT) &&
-                       esp_netif_dhcpc_get_status(entry->netif, &status) == ESP_OK &&
-                       status == ESP_NETIF_DHCP_STARTED;
     out->dhcp_server = network__serves(entry);
     out->nat = s_nat == id;
     out->uplink = out->up && esp_netif_get_default_netif() == entry->netif;

@@ -8,6 +8,7 @@
 
 #include "core_sdk/cellular.h"
 #include "core_sdk/dialog.h"
+#include "core_sdk/display.h"
 #include "core_sdk/net.h"
 #include "core_sdk/netif.h"
 #include "core_sdk/result.h"
@@ -363,25 +364,80 @@ static void network_app__show_error(const char *title, bruce_result_t result) {
 }
 
 static bruce_result_t network_app__fixed_gui(const netif__info_t *info) {
-    char address[24], gateway[BRUCE_NET_IPV4_TEXT_MAX], dns[BRUCE_NET_IPV4_TEXT_MAX];
-    if (info->ip != 0) network_app__format_address(info, address, sizeof(address));
-    else snprintf(address, sizeof(address), "192.168.1.50/24");
-    if (info->gateway != 0) net__format_ipv4(info->gateway, gateway, sizeof(gateway));
-    else gateway[0] = '\0';
-    if (info->dns != 0) net__format_ipv4(info->dns, dns, sizeof(dns));
-    else dns[0] = '\0';
-    char entered[3][24];
-    if (dialog__text_input(
-            "Address", "IP/prefix, e.g. 192.168.1.50/24", address, false, entered[0], sizeof(entered[0])
-        ) != BRUCE_OK ||
-        dialog__text_input("Gateway", "Empty: none", gateway, false, entered[1], sizeof(entered[1])) !=
-            BRUCE_OK ||
-        dialog__text_input("DNS server", "Empty: none", dns, false, entered[2], sizeof(entered[2])) !=
-            BRUCE_OK)
-        return BRUCE_ERR_CANCELLED;
-    netif__ipv4_t fixed;
-    bruce_result_t result = network_app__parse_fixed(entered[0], entered[1], entered[2], &fixed);
-    return result == BRUCE_OK ? netif__set_ipv4(info->id, &fixed) : result;
+    enum { ADDRESS, MASK, GATEWAY, DNS, FIELD_COUNT };
+    const char *const labels[] = {"IP address", "Subnet mask", "Gateway", "DNS server"};
+    char values[FIELD_COUNT][BRUCE_NET_IPV4_TEXT_MAX] = {0};
+    const uint32_t current[] = {
+        info->ip != 0 ? info->ip : 0xc0a80132u,
+        info->netmask != 0 ? info->netmask : 0xffffff00u,
+        info->gateway,
+        info->dns,
+    };
+    /* An AP advertises DNS from the uplink when internet sharing is enabled. */
+    size_t fields = info->kind == BRUCE_NETIF_WIFI_AP ? DNS : FIELD_COUNT;
+    for (size_t i = 0; i < fields; ++i) {
+        if (current[i] != 0) net__format_ipv4(current[i], values[i], sizeof(values[i]));
+    }
+
+    size_t selected = 0;
+    for (;;) {
+        bruce_dialog_choice_t choices[FIELD_COUNT + 2];
+        char rows[FIELD_COUNT][32];
+        bool narrow = display__screen_width() < 200;
+        for (size_t i = 0; i < fields; ++i) {
+            const char *value = values[i][0] != '\0' ? values[i] : "None";
+            if (narrow) {
+                /* Keep the field name visible and let the selected row scroll. */
+                snprintf(rows[i], sizeof(rows[i]), "%s  %.*s", labels[i], BRUCE_NET_IPV4_TEXT_MAX - 1, value);
+                choices[i] = (bruce_dialog_choice_t){.label = rows[i]};
+            } else {
+                choices[i] = (bruce_dialog_choice_t){.label = labels[i], .right_text = value};
+            }
+        }
+        choices[fields] = (bruce_dialog_choice_t){.label = "Save"};
+        choices[fields + 1] = (bruce_dialog_choice_t){.label = "Cancel"};
+        bruce_result_t result = dialog__choice_ex(
+            "Fixed address", info->name, choices, fields + 2, &selected, BRUCE_DIALOG_WINDOW
+        );
+        if (result != BRUCE_OK) return result;
+        if (selected == fields + 1) return BRUCE_ERR_CANCELLED;
+
+        if (selected < fields) {
+            char edited[BRUCE_NET_IPV4_TEXT_MAX];
+            result = dialog__text_input(
+                "Fixed address", labels[selected], values[selected], false, edited, sizeof(edited)
+            );
+            if (result == BRUCE_ERR_CANCELLED) continue;
+            if (result != BRUCE_OK) return result;
+            snprintf(values[selected], sizeof(values[selected]), "%s", edited);
+            continue;
+        }
+
+        netif__ipv4_t fixed = {0};
+        uint32_t *const addresses[] = {&fixed.ip, &fixed.netmask, &fixed.gateway, &fixed.dns};
+        size_t field = 0;
+        for (; field < fields; ++field) {
+            if (values[field][0] == '\0' && field >= GATEWAY) continue;
+            if (net__parse_ipv4(values[field], addresses[field]) != BRUCE_OK) break;
+            if (field == ADDRESS && fixed.ip == 0) break;
+            if (field == MASK && (fixed.netmask == 0 ||
+                                  fixed.netmask != network_app__netmask(network_app__prefix(fixed.netmask)))) break;
+        }
+        if (field < fields) {
+            dialog__message(BRUCE_DIALOG_ERROR, labels[field],
+                            field == MASK ? "Enter a subnet mask such as 255.255.255.0" : "Enter a valid IPv4 address");
+            selected = field;
+            continue;
+        }
+
+        netif__info_t live;
+        if (netif__get(info->id, &live) != BRUCE_OK || live.kind != info->kind ||
+            strcmp(live.name, info->name) != 0 || memcmp(live.mac, info->mac, sizeof(live.mac)) != 0)
+            return BRUCE_ERR_NOT_FOUND;
+        result = netif__set_ipv4(info->id, &fixed);
+        if (result == BRUCE_OK || result == BRUCE_ERR_NOT_FOUND) return result;
+        network_app__show_error("Fixed address", result);
+    }
 }
 
 static bruce_result_t network_app__address_gui(const netif__info_t *info) {
