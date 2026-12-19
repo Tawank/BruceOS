@@ -543,18 +543,28 @@ static int nc_app__udp_listener(uint16_t port, const nc_app__options_t *opts) {
  * can only be inferred from either an application-level reply or an ICMP
  * port-unreachable, and this SDK exposes neither raw ICMP nor a generic
  * "did anything answer" probe. */
-static int nc_app__scan(const char *host, uint16_t low, uint16_t high, const nc_app__options_t *opts) {
+static int nc_app__scan(
+    const char *host, uint16_t low, uint16_t high, bool common, const nc_app__options_t *opts
+) {
+    static const uint16_t common_ports[] = {21, 22, 23, 25, 53, 80, 110, 139, 143, 443, 445, 3389, 8080, 8443};
     if (!net__is_online()) {
         stdio__printf("nc: not connected to the internet\n");
         return BRUCE_ERR_INVALID_STATE;
     }
-    stdio__printf("Scanning %s %u-%u (tcp)...\n", host, (unsigned int)low, (unsigned int)high);
+    uint32_t count = common ? sizeof(common_ports) / sizeof(common_ports[0]) : (uint32_t)high - low + 1;
+    uint8_t *open_ports = calloc((count + 7) / 8, sizeof(*open_ports));
+    if (open_ports == NULL) return BRUCE_ERR_NO_MEMORY;
+
+    if (common) stdio__printf("Scanning %s for %u common TCP ports...\n", host, (unsigned int)count);
+    else stdio__printf("Scanning %s %u-%u (tcp)...\n", host, (unsigned int)low, (unsigned int)high);
     unsigned int open_count = 0;
-    for (uint32_t port = low; port <= high; ++port) {
+    for (uint32_t index = 0; index < count; ++index) {
+        uint16_t port = common ? common_ports[index] : (uint16_t)(low + index);
         bruce_tcp_id_t socket = BRUCE_TCP_ID_INVALID;
-        bruce_result_t result = tcp__connect(host, (uint16_t)port, opts->timeout_ms, &socket);
+        bruce_result_t result = tcp__connect(host, port, opts->timeout_ms, &socket);
         if (result == BRUCE_OK) {
             stdio__printf("%u/tcp open\n", (unsigned int)port);
+            open_ports[index / 8] |= (uint8_t)(1u << (index % 8));
             ++open_count;
             (void)tcp__close(socket);
         } else if (opts->verbose) {
@@ -569,12 +579,27 @@ static int nc_app__scan(const char *host, uint16_t low, uint16_t high, const nc_
         if (poll_result == BRUCE_ERR_NOT_FOUND ||
             (input_size > 0 && (input[0] == (char)NC_APP_EXIT_BYTE || input[0] == (char)NC_APP_EXIT_BYTE_ALT))) {
             stdio__printf("Scan cancelled.\n");
+            free(open_ports);
             return BRUCE_OK;
         }
         /* -i: pace between ports, e.g. to be a less obtrusive scan. */
-        if (runtime__delay(opts->interval_ms > 0 ? opts->interval_ms : 1) != BRUCE_OK) return BRUCE_ERR_CANCELLED;
+        if (runtime__delay(opts->interval_ms > 0 ? opts->interval_ms : 1) != BRUCE_OK) {
+            free(open_ports);
+            return BRUCE_ERR_CANCELLED;
+        }
     }
-    stdio__printf("Scan complete: %u open port(s) found.\n", open_count);
+    stdio__printf("Scan complete: %u open port%s found.\n", open_count, open_count == 1 ? "" : "s");
+    if (open_count != 0) {
+        const char *separator = "Open ports: ";
+        for (uint32_t index = 0; index < count; ++index) {
+            if ((open_ports[index / 8] & (1u << (index % 8))) == 0) continue;
+            uint16_t port = common ? common_ports[index] : (uint16_t)(low + index);
+            stdio__printf("%s%u", separator, (unsigned int)port);
+            separator = ", ";
+        }
+        stdio__printf("\n");
+    }
+    free(open_ports);
     return BRUCE_OK;
 }
 
@@ -592,6 +617,39 @@ static bruce_result_t nc_app__choose_host(const char *title, const char *prompt,
         if (selected == 0) return dialog__text_input(title, prompt, NULL, false, host, capacity);
         result = network_devices__pick(host, capacity);
         if (result != BRUCE_ERR_CANCELLED) return result;
+    }
+}
+
+static bruce_result_t nc_app__scan_ports_gui(char *range, size_t capacity) {
+    const bruce_dialog_choice_t choices[] = {
+        {.label = "Common",   .value = "common",    .right_text = "22, 80, 443..."},
+        {.label = "Reserved", .value = "1-1024",    .right_text = "1-1024"},
+        {.label = "Extended", .value = "1-49151",   .right_text = "1-49151"},
+        {.label = "All",      .value = "1-65535",   .right_text = "1-65535"},
+        {.label = "Custom"},
+        {.label = "Back"},
+    };
+    size_t selected = 0;
+    for (;;) {
+        bruce_result_t result = dialog__choice_ex(
+            "Scan ports", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected, BRUCE_DIALOG_WINDOW
+        );
+        if (result != BRUCE_OK) return result;
+        if (selected == 5) return BRUCE_ERR_CANCELLED;
+        if (choices[selected].value != NULL) {
+            snprintf(range, capacity, "%s", choices[selected].value);
+            return BRUCE_OK;
+        }
+        result = dialog__text_input("Custom ports", "Port or range", "1-1024", false, range, capacity);
+        if (result == BRUCE_ERR_CANCELLED) continue;
+        if (result != BRUCE_OK) return result;
+        uint16_t low, high;
+        if (nc_app__parse_port_range(range, &low, &high)) {
+            if (low == high) snprintf(range, capacity, "%u", (unsigned int)low);
+            else snprintf(range, capacity, "%u-%u", (unsigned int)low, (unsigned int)high);
+            return BRUCE_OK;
+        }
+        (void)dialog__message(BRUCE_DIALOG_ERROR, "Custom ports", "Enter a port or a range from 1 to 65535");
     }
 }
 
@@ -621,11 +679,9 @@ static int nc_app__gui(void) {
             return BRUCE_ERR_INVALID_ARGUMENT;
         }
         char range[16] = "";
-        bruce_result_t range_result =
-            dialog__text_input("nc scan", "Port or low-high range", "1-1024", false, range, sizeof(range));
+        bruce_result_t range_result = nc_app__scan_ports_gui(range, sizeof(range));
         if (range_result == BRUCE_ERR_CANCELLED) return BRUCE_OK;
         if (range_result != BRUCE_OK) return range_result;
-        if (range[0] == '\0') snprintf(range, sizeof(range), "1-1024");
         snprintf(command, sizeof(command), "GUI=1 terminal nc -z -v %s %s", host, range);
         return app_runner__run_command(command, BRUCE_LAUNCH_FOREGROUND);
     }
@@ -666,7 +722,7 @@ int nc_app_main(int argc, char **argv) {
         root,
         "netcat-style TCP/UDP client, listener, and port scanner. Connect with `nc <host> <port>`, "
         "listen with `nc -l <port>` (handles one connection then exits, unless -k), scan with "
-        "`nc -z <host> <port|low-high>`. During an interactive session, stdin is sent to the peer and "
+        "`nc -z <host> <port|low-high|common>`. During an interactive session, stdin is sent to the peer and "
         "received data is printed -- press Ctrl+] or Ctrl+D to close. Without -q, closing local stdin "
         "does not end the session: nc keeps draining the peer until it closes the connection or you "
         "press Ctrl+]/Ctrl+D."
@@ -684,7 +740,7 @@ int nc_app_main(int argc, char **argv) {
     ap_set_opt_help(
         root, "z",
         "Zero-I/O mode: scan for open TCP ports instead of connecting; the port argument may be a "
-        "single port or a low-high range"
+        "single port, a low-high range, or common"
     );
     ap_add_flag(root, "v");
     ap_set_opt_help(root, "v", "Verbose: also report closed ports while scanning, and extra connection detail");
@@ -846,11 +902,12 @@ int nc_app_main(int argc, char **argv) {
             }
         } else if (scan) {
             uint16_t low = 0, high = 0;
+            bool common = second != NULL && strcmp(second, "common") == 0;
             if (first == NULL || second == NULL) {
-                stdio__printf("nc: usage: nc -z <host> <port|low-high>\n");
+                stdio__printf("nc: usage: nc -z <host> <port|low-high|common>\n");
                 ap_print_help(root);
                 result = BRUCE_ERR_INVALID_ARGUMENT;
-            } else if (!nc_app__parse_port_range(second, &low, &high)) {
+            } else if (!common && !nc_app__parse_port_range(second, &low, &high)) {
                 stdio__printf("nc: invalid port or port range\n");
                 result = BRUCE_ERR_INVALID_ARGUMENT;
             } else {
@@ -859,10 +916,10 @@ int nc_app_main(int argc, char **argv) {
                 opts.timeout_ms =
                     timeout_seconds > 0 ? (uint32_t)timeout_seconds * 1000u : NC_APP_DEFAULT_SCAN_TIMEOUT_MS;
                 result = length < 0 || (size_t)length >= sizeof(host) ? BRUCE_ERR_INVALID_ARGUMENT
-                                                                       : nc_app__scan(host, low, high, &opts);
+                                                                       : nc_app__scan(host, low, high, common, &opts);
             }
         } else if (first == NULL || second == NULL) {
-            stdio__printf("nc: usage: nc <host> <port>  or  nc -l <port>  or  nc -z <host> <port|low-high>\n");
+            stdio__printf("nc: usage: nc <host> <port>  or  nc -l <port>  or  nc -z <host> <port|low-high|common>\n");
             ap_print_help(root);
             result = BRUCE_ERR_INVALID_ARGUMENT;
         } else {
