@@ -2405,6 +2405,8 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(netif__set_ipv4),
     ESP_ELFSYM_EXPORT(netif__set_dhcp_server),
     ESP_ELFSYM_EXPORT(netif__set_nat),
+    ESP_ELFSYM_EXPORT(netif__bridge_enabled),
+    ESP_ELFSYM_EXPORT(netif__set_bridge),
     ESP_ELFSYM_EXPORT(netif__set_forwarding),
     ESP_ELFSYM_EXPORT(netif__leases),
     ESP_ELFSYM_EXPORT(wifi__setup_ap),

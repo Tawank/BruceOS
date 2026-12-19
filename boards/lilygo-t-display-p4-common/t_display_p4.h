@@ -5,7 +5,7 @@
  * Wiring from LilyGO's lilygo_device_driver (src/device/t_display_p4/v1/
  * config.h) and the V1.0 schematics; bring-up order from its driver.cpp.
  * Not yet in the HAL: PCF8563 RTC, AW86224 haptics,
- * SGM38121 camera supply, IP101 Ethernet and the keyboard expansion. */
+ * SGM38121 camera supply and the keyboard expansion. */
 
 #pragma once
 
@@ -60,6 +60,14 @@ static const xl9555_config_t xl9535_config = {
     .inputs = (1u << 4) | (1u << 7) | (1u << 10) | (1u << 11) | (1u << 15),
 };
 HAL_DEVICE(xl9535, .driver = &xl9555_driver, .bus = &i2c0, .address = 0x20, .config = &xl9535_config);
+
+HAL_DEVICE(
+    ethernet_ip101, .address = 1,
+    HAL_PINS({"reset", HAL_PIN_LOW(xl9535, 5)}, {"ref-clk", HAL_SOC_PIN(50)},
+             {"mdc", HAL_SOC_PIN(31)}, {"mdio", HAL_SOC_PIN(52)}, {"tx-en", HAL_SOC_PIN(49)},
+             {"txd0", HAL_SOC_PIN(34)}, {"txd1", HAL_SOC_PIN(35)}, {"crs-dv", HAL_SOC_PIN(28)},
+             {"rxd0", HAL_SOC_PIN(29)}, {"rxd1", HAL_SOC_PIN(30)})
+);
 
 HAL_DEVICE(battery, .driver = &bq27220_driver, .bus = &i2c0, .address = 0x55);
 
@@ -118,4 +126,4 @@ HAL_DEVICE(usb_host);
 
 #define T_DISPLAY_P4_DEVICES                                                                      \
     &dphy_power, &io_power, &spi2_quiet, &i2c0, &i2c1, &xl9535, &battery, &speaker, &spi2, &sd_power, &sd, &lora, \
-        &coprocessor, &gps, &buttons, &usb_host, &imu
+        &coprocessor, &gps, &buttons, &usb_host, &imu, &ethernet_ip101

@@ -30,6 +30,19 @@ Host mode and a laptop.
    `netif__set_nat(ap0, true)`: a phone on the access point browses and gets
    the uplink's DNS server, not 192.168.4.1.
 
+## T-Display-P4 Ethernet bridge
+
+1. Connect the onboard Ethernet port to a DHCP router and a supported USB
+   Ethernet adapter to a client. Turn off Share internet on both ports.
+2. Turn on Ethernet bridge under Network > Connections. Renew the client's
+   DHCP lease and verify it gets an address and gateway from the router.
+   Verify that hostname lookups and transfers work in both directions.
+3. Unplug and reconnect an Ethernet cable. Verify forwarding resumes. Remove
+   the USB adapter itself and verify bridge mode turns off and the onboard
+   port resumes its previous IPv4 configuration.
+4. With the adapter reattached, turn on Share internet on one Ethernet port.
+   Verify that enabling the bridge reports that sharing must be turned off.
+
 ## Forwarding stays off
 
 1. With NAT and forwarding off, a device on the access point that sets Bruce as

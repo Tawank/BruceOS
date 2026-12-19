@@ -136,6 +136,20 @@ bruce_result_t netif__set_dhcp_server(int id, bool enable);
  */
 bruce_result_t netif__set_nat(int id, bool enable);
 
+/** Whether the onboard and USB Ethernet interfaces are bridged. */
+bool netif__bridge_enabled(void);
+
+/**
+ * @brief Connects onboard and USB Ethernet at layer 2, or restores their IPv4 settings.
+ *
+ * Both ports must be free of NAT and DHCP servers. While bridged they forward
+ * Ethernet frames without hosting Bruce's IPv4 address or running DHCP.
+ * The bridge stops if the USB adapter is removed.
+ *
+ * @permission network
+ */
+bruce_result_t netif__set_bridge(bool enable);
+
 /**
  * @brief Routes packets between interfaces without NAT, for subnets that know Bruce as their router.
  *

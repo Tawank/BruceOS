@@ -165,6 +165,8 @@ idf_component_register(SRCS
                     "core/memory/memory_rtc.c"
                     "core/net/net.c"
                     "core/network/network.c"
+                    "core/network/ethernet.c"
+                    "core/network/ethernet_bridge.c"
                     "core/notification/notification.c"
                     "core/nrf24/nrf24.c"
                     "core/partition_manager/partition_manager.c"
@@ -404,6 +406,7 @@ idf_component_register(SRCS
                     ncurses
                     cjson
                     bt
+                    esp_eth
                     esp_event
                     espcoredump
                     driver

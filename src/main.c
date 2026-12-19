@@ -14,6 +14,7 @@
 #include "core/disk/disk.h"
 #include "core/display/display.h"
 #include "core/event_loop/event_loop.h"
+#include "core/network/ethernet.h"
 #include "core/process/process.h"
 #include "core/stdio/stdio.h"
 #include "core/storage/storage.h"
@@ -293,6 +294,7 @@ void app_main(void) {
     led__init();
 
     app_runner__register_defaults();
+    ethernet__start();
     cellular__start();
     usb__init();
 

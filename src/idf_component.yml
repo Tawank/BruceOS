@@ -37,6 +37,11 @@ dependencies:
   # ILI9341 isn't built into esp_lcd's core (unlike ST7789); needed by
   # src/hal/drivers/display/lcd.c's ili9341_driver (e.g. m5stack-cores3).
   espressif/esp_lcd_ili9341: ^2.0.2
+  # Onboard IP101 PHY on the LilyGO T-Display-P4.
+  espressif/ip101:
+    version: ^1.1.0
+    rules:
+      - if: target in [esp32p4]
   # USB device modes (core/usb/usb_device.c): USB Drive, MTP, keyboard/mouse.
   # Vendored with an MTP patch for LittleFS, see components/esp_tinyusb/BRUCEOS.md.
   espressif/esp_tinyusb:

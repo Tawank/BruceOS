@@ -12,6 +12,8 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
+#include "ethernet.h"
+#include "ethernet_bridge.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "lwip/def.h"
@@ -44,6 +46,15 @@ static int s_nat = -1;    /* The inside interface, or -1. */
 static bool s_forwarding;
 static volatile bool s_forward_allowed; /* Read by lwIP for every forwarded packet. */
 static esp_netif_t *s_route;            /* Last one logged. */
+
+typedef struct {
+    esp_netif_t *netif;
+    esp_netif_ip_info_t address;
+    bool dhcp;
+} network__bridge_port_t;
+
+static network__bridge_port_t s_bridge_ports[2];
+static bool s_bridge_usb_ready;
 
 static portMUX_TYPE s_leases_mux = portMUX_INITIALIZER_UNLOCKED;
 static netif__lease_t s_leases[BRUCE_NETIF_LEASES_MAX];
@@ -130,10 +141,15 @@ static bool network__serves(const network__entry_t *entry) {
            esp_netif_dhcps_get_status(entry->netif, &status) == ESP_OK && status == ESP_NETIF_DHCP_STARTED;
 }
 
+static bool network__bridged_locked(const network__entry_t *entry) {
+    return entry->netif == s_bridge_ports[0].netif || entry->netif == s_bridge_ports[1].netif;
+}
+
 /* What can carry the default route: online, with a gateway, serving nobody. */
 static bool network__can_route_locked(const network__entry_t *entry) {
     esp_netif_ip_info_t info;
-    if (entry->kind == BRUCE_NETIF_WIFI_AP || network__serves(entry) || !network__online_locked(entry))
+    if (entry->kind == BRUCE_NETIF_WIFI_AP || network__bridged_locked(entry) || network__serves(entry) ||
+        !network__online_locked(entry))
         return false;
     return entry->kind == BRUCE_NETIF_CELLULAR ||
            (esp_netif_get_ip_info(entry->netif, &info) == ESP_OK && info.gw.addr != 0 &&
@@ -203,7 +219,10 @@ static void network__offer_dns_locked(esp_netif_dns_info_t *dns) {
 static esp_netif_t *network__route_locked(bool refresh_dns) {
     int id = network__pick_locked();
     esp_netif_t *route = id >= 0 ? s_entries[id].netif : NULL;
-    if (route == NULL) return NULL;
+    if (route == NULL) {
+        if (s_bridge_ports[0].netif != NULL) ethernet_bridge__clear_default();
+        return NULL;
+    }
     bool changed = esp_netif_get_default_netif() != route;
     if (changed) (void)esp_netif_set_default_netif(route);
     if (changed || refresh_dns || route != s_route) {
@@ -340,11 +359,38 @@ static bruce_result_t network__nat_locked(int id, bool enable) {
     return BRUCE_OK;
 }
 
+static esp_err_t network__restore_bridge_port(const network__bridge_port_t *port) {
+    if (port->dhcp) return esp_netif_dhcpc_start(port->netif);
+    return esp_netif_set_ip_info(port->netif, &port->address);
+}
+
+static bruce_result_t network__stop_bridge_locked(void) {
+    if (s_bridge_ports[0].netif == NULL) return BRUCE_OK;
+    if (ethernet_bridge__set(NULL, NULL) != ESP_OK) return BRUCE_ERR_IO;
+    (void)ethernet__set_promiscuous(false);
+    bruce_result_t result = BRUCE_OK;
+    for (size_t i = 0; i < 2; ++i) {
+        if (network__restore_bridge_port(&s_bridge_ports[i]) != ESP_OK) result = BRUCE_ERR_IO;
+        s_bridge_ports[i] = (network__bridge_port_t){0};
+    }
+    (void)network__route_locked(true);
+    return result;
+}
+
+void network__bridge_usb_ready(bool ready) {
+    if (s_network_mutex == NULL) return;
+    network__lock();
+    s_bridge_usb_ready = ready;
+    if (!ready) (void)network__stop_bridge_locked();
+    network__unlock();
+}
+
 void network__unregister(esp_netif_t *netif) {
     if (s_network_mutex == NULL) return;
     network__lock();
     int id = network__find_locked(netif);
     if (id >= 0) {
+        if (network__bridged_locked(&s_entries[id])) (void)network__stop_bridge_locked();
         (void)network__nat_locked(id, false);
         if (s_entries[id].dhcps != NULL)
             (void)esp_netif_tcpip_exec(network__dhcps_stop_in_lwip, &s_entries[id]);
@@ -357,14 +403,16 @@ void network__unregister(esp_netif_t *netif) {
     network__unlock();
 }
 
-esp_netif_t *network__usb_ethernet_online(void) {
-    if (s_network_mutex == NULL) return NULL;
-    esp_netif_t *found = NULL;
+bool network__ethernet_online(bool uplink_only) {
+    if (s_network_mutex == NULL) return false;
+    bool found = false;
     network__lock();
-    for (int i = 0; found == NULL && i < BRUCE_NETIF_MAX; ++i) {
-        if (s_entries[i].kind == BRUCE_NETIF_USB_ETHERNET && s_entries[i].netif != NULL &&
-            network__online_locked(&s_entries[i]))
-            found = s_entries[i].netif;
+    esp_netif_t *uplink = uplink_only ? esp_netif_get_default_netif() : NULL;
+    for (int i = 0; !found && i < BRUCE_NETIF_MAX; ++i) {
+        const network__entry_t *entry = &s_entries[i];
+        found = entry->netif != NULL &&
+                (entry->kind == BRUCE_NETIF_USB_ETHERNET || entry->kind == BRUCE_NETIF_ETHERNET) &&
+                (!uplink_only || entry->netif == uplink) && network__can_route_locked(entry);
     }
     network__unlock();
     return found;
@@ -439,9 +487,9 @@ static bruce_result_t network__begin(int id, network__entry_t **out) {
     if (result != BRUCE_OK) return result;
     network__lock();
     *out = network__entry_locked(id);
-    if (*out != NULL) return BRUCE_OK;
+    if (*out != NULL && !network__bridged_locked(*out)) return BRUCE_OK;
     network__unlock();
-    return BRUCE_ERR_NOT_FOUND;
+    return *out == NULL ? BRUCE_ERR_NOT_FOUND : BRUCE_ERR_BUSY;
 }
 
 /* Permission and the registry's lock, for calls on no one interface. */
@@ -449,6 +497,66 @@ static bruce_result_t network__begin_any(void) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_NETWORK);
     if (result == BRUCE_OK) result = network__init();
     if (result == BRUCE_OK) network__lock();
+    return result;
+}
+
+bool netif__bridge_enabled(void) {
+    if (s_network_mutex == NULL) return false;
+    network__lock();
+    bool enabled = s_bridge_ports[0].netif != NULL;
+    network__unlock();
+    return enabled;
+}
+
+static bruce_result_t network__start_bridge_locked(void) {
+    if (s_bridge_ports[0].netif != NULL) return BRUCE_OK;
+    if (!ethernet__bridge_available() || !s_bridge_usb_ready) return BRUCE_ERR_UNSUPPORTED;
+
+    network__bridge_port_t ports[2] = {0};
+    for (int i = 0; i < BRUCE_NETIF_MAX; ++i) {
+        network__entry_t *entry = &s_entries[i];
+        if (entry->netif == NULL) continue;
+        if (entry->kind != BRUCE_NETIF_ETHERNET && entry->kind != BRUCE_NETIF_USB_ETHERNET) continue;
+        if (s_nat == i || network__serves(entry)) return BRUCE_ERR_BUSY;
+        size_t index = entry->kind == BRUCE_NETIF_ETHERNET ? 0 : 1;
+        esp_netif_dhcp_status_t status;
+        if (esp_netif_get_ip_info(entry->netif, &ports[index].address) != ESP_OK ||
+            esp_netif_dhcpc_get_status(entry->netif, &status) != ESP_OK) return BRUCE_ERR_IO;
+        ports[index].netif = entry->netif;
+        ports[index].dhcp = status != ESP_NETIF_DHCP_STOPPED;
+    }
+    if (ports[0].netif == NULL || ports[1].netif == NULL) return BRUCE_ERR_NOT_FOUND;
+    if (!ethernet__set_promiscuous(true)) return BRUCE_ERR_IO;
+
+    const esp_netif_ip_info_t empty = {0};
+    size_t prepared = 0;
+    while (prepared < 2) {
+        const network__bridge_port_t *port = &ports[prepared];
+        if (port->dhcp) {
+            esp_err_t error = esp_netif_dhcpc_stop(port->netif);
+            if (error != ESP_OK && error != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) break;
+        }
+        ++prepared;
+        if (esp_netif_set_ip_info(port->netif, &empty) != ESP_OK) goto failed;
+    }
+    if (prepared != 2 || ethernet_bridge__set(ports[0].netif, ports[1].netif) != ESP_OK) goto failed;
+
+    memcpy(s_bridge_ports, ports, sizeof(ports));
+    (void)network__route_locked(true);
+    return BRUCE_OK;
+
+failed:
+    (void)ethernet__set_promiscuous(false);
+    while (prepared > 0) (void)network__restore_bridge_port(&ports[--prepared]);
+    (void)network__route_locked(true);
+    return BRUCE_ERR_IO;
+}
+
+bruce_result_t netif__set_bridge(bool enable) {
+    bruce_result_t result = network__begin_any();
+    if (result != BRUCE_OK) return result;
+    result = enable ? network__start_bridge_locked() : network__stop_bridge_locked();
+    network__unlock();
     return result;
 }
 

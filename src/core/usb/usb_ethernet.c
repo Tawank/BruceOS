@@ -7,6 +7,8 @@
 #include <string.h>
 
 #include "core/clock/clock.h"
+#include "core/network/ethernet.h"
+#include "core/network/ethernet_bridge.h"
 #include "core/network/network.h"
 #include "core/usb/usb_host_internal.h"
 #include "core_sdk/notification.h"
@@ -108,6 +110,7 @@ static struct {
     usb_ethernet__layout_t layout;
     bool control_claimed;
     bool data_claimed;
+    bool promiscuous;
     /* Transfers go on being submitted: cleared first when closing. */
     bool running; /* Writes and lwIP reads take s_tx_lock. */
     usb_transfer_t *notify;
@@ -341,7 +344,7 @@ static void usb_ethernet__deliver(const uint8_t *data, int length) {
     void *frame = malloc(length);
     if (frame == NULL) return;
     memcpy(frame, data, length);
-    (void)esp_netif_receive(s_eth.netif, frame, length, NULL);
+    (void)ethernet_bridge__receive(s_eth.netif, frame, length);
 }
 
 /* An NTB16: its header, then a chain of datagram pointer tables (NDPs),
@@ -549,6 +552,7 @@ void usb_ethernet__close(void) {
     s_eth.running = false;
     portEXIT_CRITICAL(&s_tx_lock);
     if (s_eth.netif != NULL) {
+        network__bridge_usb_ready(false);
         /* Runs on lwIP's thread and waits for it: no transmit is under way after. */
         (void)esp_netif_action_stop(s_eth.netif, NULL, 0, NULL);
         s_eth.netif = NULL;
@@ -644,13 +648,23 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
         }
     }
     if (failed == NULL) {
-        uint16_t filter = USB_ETHERNET__FILTER | (own_mac ? 0 : USB_ETHERNET__FILTER_PROMISCUOUS);
+        bool try_promiscuous = !own_mac || ethernet__bridge_available();
+        uint16_t filter = USB_ETHERNET__FILTER | (try_promiscuous ? USB_ETHERNET__FILTER_PROMISCUOUS : 0);
         bool accepted = usb_host__control(device,
                                           USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_CLASS |
                                               USB_BM_REQUEST_TYPE_RECIP_INTERFACE,
                                           USB_ETHERNET__SET_PACKET_FILTER, filter, layout->control_interface,
                                           NULL, 0, NULL);
-        if (!accepted && !own_mac) failed = "packet filter";
+        s_eth.promiscuous = accepted && try_promiscuous;
+        if (!accepted && !own_mac) {
+            failed = "packet filter";
+        } else if (!accepted && try_promiscuous) {
+            (void)usb_host__control(device,
+                                    USB_BM_REQUEST_TYPE_DIR_OUT | USB_BM_REQUEST_TYPE_TYPE_CLASS |
+                                        USB_BM_REQUEST_TYPE_RECIP_INTERFACE,
+                                    USB_ETHERNET__SET_PACKET_FILTER, USB_ETHERNET__FILTER,
+                                    layout->control_interface, NULL, 0, NULL);
+        }
     }
     if (failed == NULL && layout->notify_size >= 8) {
         /* A link notification can occupy a whole packet. Request one so
@@ -684,6 +698,7 @@ bool usb_ethernet__open(usb_host_client_handle_t client, usb_device_handle_t dev
     s_eth.running = true;
     portEXIT_CRITICAL(&s_tx_lock);
     esp_netif_action_start(s_eth.netif, NULL, 0, NULL);
+    network__bridge_usb_ready(s_eth.promiscuous);
     s_eth.opened = xTaskGetTickCount();
     ESP_LOGI(TAG, "adapter %02x:%02x:%02x:%02x:%02x:%02x up", s_eth.mac[0], s_eth.mac[1], s_eth.mac[2], s_eth.mac[3],
              s_eth.mac[4], s_eth.mac[5]);

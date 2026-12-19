@@ -669,7 +669,8 @@ gets `+++` (a second of silence on each side, per the manual) and `ATH`.
 Every link registers its esp-netif with `core/network/network.c`
 (`network__register()`, `network__unregister()` before destroying it): the
 Wi-Fi station `wlan0` and access point `ap0`, USB Ethernet `usb0`, mobile
-data `ppp0`; an SPI Ethernet module would be `eth0`. The registry picks the
+data `ppp0`, and the LilyGO T-Display-P4's onboard IP101 Ethernet `eth0`.
+The registry picks the
 default route on every IP event: a pinned uplink while it is up, else wired,
 then Wi-Fi (connected, not just holding its address), then mobile data. An
 access point, an interface with a DHCP server, or an interface without an
@@ -686,9 +687,11 @@ them and does the common cases: prefer one for the internet, fixed address or
 DHCP, and "Share internet", which gives an interface a fixed address
 (192.168.<50 + id>.1/24 unless it has one), a DHCP server and NAT. An automatically
 assigned address also serves as the DHCP clients' default gateway. That and
-the SDK are enough for a router or tethering app: Wi-Fi to
-Ethernet (station uplink, `usb0` with a fixed address, DHCP server and NAT),
-Ethernet or mobile data to Wi-Fi (the access point as the inside). An
+the SDK support Wi-Fi to Ethernet, Ethernet or mobile data to the Wi-Fi access
+point, and Ethernet to Ethernet on a T-Display-P4 using its onboard port and
+a USB Ethernet adapter. For a directly connected LAN client, set the LAN
+interface's static IPv4 address and use that same address as its gateway
+before enabling sharing if the interface has yet to obtain an address. An
 esp-netif DHCP server exists only on interfaces created for it (the access
 point); elsewhere Core runs lwIP's `dhcpserver` on the interface itself, on
 lwIP's thread. NAT (`CONFIG_LWIP_IPV4_NAPT`) works on one inside interface at
@@ -699,8 +702,17 @@ NAT or `netif__set_forwarding()` is on, so a device on Bruce's access point
 can't reach the station's network by default. Changes outlive the app that
 made them, until changed back or the interface is gone.
 
+On the T-Display-P4, **Network → Connections → Ethernet bridge** (or
+`network bridge on`) forwards Ethernet frames between `eth0` and `usb0`.
+The USB Ethernet adapter must accept the promiscuous packet filter. Stop
+internet sharing on both ports before bridging them. While bridged, the
+ports have no Bruce IPv4 address, and downstream devices obtain leases from
+the upstream router. Turning the bridge off or removing the USB adapter
+restores the ports' prior IPv4 settings. The bridge has no spanning tree,
+so connect it between separate Ethernet segments.
+
 Apps that only need the internet don't touch Wi-Fi: `net__is_online()` is
-true while USB Ethernet, Wi-Fi or mobile data is up, and `net__connect_start()` /
+true while an Ethernet uplink, Wi-Fi or mobile data is up, and `net__connect_start()` /
 `net__connect_poll()` first wait up to 15 seconds for mobile data that is
 turned on and still connecting (e.g. just after boot), and only then, or
 when it is off, join a saved Wi-Fi network (Wi-Fi's own connect, without the

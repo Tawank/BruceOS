@@ -26,5 +26,10 @@ void network__unregister(esp_netif_t *netif);
  * it, or NULL when none is. Cheap when nothing changed. */
 esp_netif_t *network__update_route(void);
 
-/* The USB Ethernet interface while it is up and has an IPv4 address. */
-esp_netif_t *network__usb_ethernet_online(void);
+/* Whether an Ethernet interface can carry internet traffic. With uplink_only,
+ * it must also be the active default route. */
+bool network__ethernet_online(bool uplink_only);
+
+/* USB host reports its adapter's promiscuous filter support and clears it
+ * before stopping the USB Ethernet netif. */
+void network__bridge_usb_ready(bool ready);

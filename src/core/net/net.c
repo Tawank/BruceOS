@@ -13,12 +13,11 @@ static volatile int64_t s_connect_started_us;
 static volatile bool s_wifi_started;
 
 bool net__is_online(void) {
-    return network__usb_ethernet_online() != NULL || wifi__is_connected_internal() || cellular__data_online();
+    return network__ethernet_online(false) || wifi__is_connected_internal() || cellular__data_online();
 }
 
 bool net__is_using_ethernet(void) {
-    esp_netif_t *ethernet = network__usb_ethernet_online();
-    return ethernet != NULL && esp_netif_get_default_netif() == ethernet;
+    return network__ethernet_online(true);
 }
 
 static bool net__mobile_waiting(void) {

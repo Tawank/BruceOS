@@ -308,12 +308,14 @@ typedef struct {
     netif__info_t shown[BRUCE_NETIF_MAX];
     int count;
     int choice;
+    bool bridge;
 } network_app__snapshot_t;
 
 static void network_app__snapshot(network_app__snapshot_t *snapshot) {
     memset(snapshot, 0, sizeof(*snapshot));
     snapshot->count = netif__list(snapshot->shown, BRUCE_NETIF_MAX);
     snapshot->choice = netif__uplink_choice();
+    snapshot->bridge = netif__bridge_enabled();
 }
 
 /* Field by field: the structs' padding is not cleared. */
@@ -329,7 +331,7 @@ static bruce_result_t network_app__changed_poll(void *context, bool *out_complet
     network_app__snapshot_t *now = malloc(sizeof(*now));
     if (now == NULL) return BRUCE_OK;
     network_app__snapshot(now);
-    bool changed = now->count != shown->count || now->choice != shown->choice;
+    bool changed = now->count != shown->count || now->choice != shown->choice || now->bridge != shown->bridge;
     for (int i = 0; !changed && i < now->count; ++i)
         changed = !network_app__same(&now->shown[i], &shown->shown[i]);
     *out_complete = changed;
@@ -426,7 +428,8 @@ static int network_app__interface_gui(int id) {
         if (netif__get(id, info) != BRUCE_OK) break; /* Gone: Wi-Fi turned off, adapter unplugged. */
         const char *title = network_app__kind_label(info->kind);
         bool ap = info->kind == BRUCE_NETIF_WIFI_AP, cellular = info->kind == BRUCE_NETIF_CELLULAR;
-        snprintf(screen->state, sizeof(screen->state), "%s", network_app__state(info));
+        bool bridged = screen->snapshot.bridge && network_app__wired(info->kind);
+        snprintf(screen->state, sizeof(screen->state), "%s", bridged ? "Bridged" : network_app__state(info));
         network_app__format_address(info, screen->address, sizeof(screen->address));
         network_app__format_ip(info->gateway, screen->gateway, sizeof(screen->gateway));
         network_app__format_ip(info->dns, screen->dns, sizeof(screen->dns));
@@ -436,7 +439,8 @@ static int network_app__interface_gui(int id) {
             sizeof(screen->message),
             "%s, %s",
             info->name,
-            cellular                   ? "from the network"
+            bridged                    ? "bridge port"
+            : cellular                 ? "from the network"
             : ap || !info->dhcp_client ? "fixed address"
                                        : "DHCP"
         );
@@ -463,12 +467,12 @@ static int network_app__interface_gui(int id) {
         if (!ap) NETWORK_APP__ROW(NETWORK_APP__ROW_INFO, .label = "DNS", .right_text = screen->dns);
         if (!cellular) NETWORK_APP__ROW(NETWORK_APP__ROW_INFO, .label = "MAC", .right_text = screen->mac);
         int choice = screen->snapshot.choice;
-        if (choice == id) {
+        if (choice == id && !bridged) {
             NETWORK_APP__ROW(NETWORK_APP__ROW_AUTO, .label = "Stop preferring it for internet");
-        } else if (!ap && !info->nat && !info->dhcp_server) {
+        } else if (!bridged && !ap && !info->nat && !info->dhcp_server) {
             NETWORK_APP__ROW(NETWORK_APP__ROW_UPLINK, .label = "Prefer it for internet");
         }
-        if (!cellular) {
+        if (!cellular && !bridged) {
             snprintf(screen->address_label, sizeof(screen->address_label), "Set address");
             NETWORK_APP__ROW(NETWORK_APP__ROW_ADDRESS, .label = screen->address_label);
             if (!info->uplink || info->nat) {
@@ -584,8 +588,14 @@ typedef struct {
     network_app__snapshot_t snapshot;
     char right[BRUCE_NETIF_MAX][24];
     char uplink_label[40], message[48];
-    bruce_dialog_choice_t choices[BRUCE_NETIF_MAX + 3];
+    bruce_dialog_choice_t choices[BRUCE_NETIF_MAX + 4];
 } network_app__list_screen_t;
+
+static const char *network_app__bridge_error(bruce_result_t error) {
+    if (error == BRUCE_ERR_BUSY) return "Turn off Share internet on both Ethernet ports";
+    if (error == BRUCE_ERR_UNSUPPORTED) return "Connect a USB adapter that supports promiscuous mode";
+    return network_app__error(error);
+}
 
 /* Every interface, and which one carries the internet. */
 static int network_app__list_gui(void) {
@@ -598,9 +608,14 @@ static int network_app__list_gui(void) {
         const netif__info_t *list = screen->snapshot.shown;
         int count = screen->snapshot.count;
         const netif__info_t *uplink = NULL;
+        bool onboard = false, usb = false;
         for (int i = 0; i < count; ++i) {
             if (list[i].uplink) uplink = &list[i];
-            if (list[i].ip != 0) net__format_ipv4(list[i].ip, screen->right[i], sizeof(screen->right[i]));
+            onboard |= list[i].kind == BRUCE_NETIF_ETHERNET;
+            usb |= list[i].kind == BRUCE_NETIF_USB_ETHERNET;
+            if (screen->snapshot.bridge && network_app__wired(list[i].kind))
+                snprintf(screen->right[i], sizeof(screen->right[i]), "Bridged");
+            else if (list[i].ip != 0) net__format_ipv4(list[i].ip, screen->right[i], sizeof(screen->right[i]));
             else snprintf(screen->right[i], sizeof(screen->right[i]), "%s", network_app__state(&list[i]));
             screen->choices[i] = (bruce_dialog_choice_t){
                 .label = network_app__kind_label(list[i].kind),
@@ -633,6 +648,11 @@ static int network_app__list_gui(void) {
         size_t total = (size_t)count;
         screen->choices[total++] =
             (bruce_dialog_choice_t){.label = screen->uplink_label, .icon_name = "router-network"};
+        size_t bridge_row = total;
+        if (onboard && usb)
+            screen->choices[total++] = (bruce_dialog_choice_t){
+                .label = "Ethernet bridge", .right_text = screen->snapshot.bridge ? "On" : "Off",
+            };
         screen->choices[total++] = (bruce_dialog_choice_t){.label = "Back"};
 
         bool changed = false;
@@ -646,7 +666,12 @@ static int network_app__list_gui(void) {
         }
         if (changed) continue;
         if (selected == total - 1) break;
-        if (selected == total - 2) network_app__show_error("Internet over", network_app__uplink_gui());
+        if (selected == (size_t)count) network_app__show_error("Internet over", network_app__uplink_gui());
+        else if (selected == bridge_row) {
+            result = netif__set_bridge(!screen->snapshot.bridge);
+            if (result != BRUCE_OK)
+                dialog__message(BRUCE_DIALOG_ERROR, "Ethernet bridge", network_app__bridge_error(result));
+        }
         else (void)network_app__interface_gui(list[selected].id);
     }
     free(screen);
@@ -696,8 +721,9 @@ static void network_app__usage(void) {
         "       network uplink [<connection>|auto]\n"
         "       network ip <connection> dhcp | <ip>[/prefix] [gateway] [dns]\n"
         "       network share <connection> on|off\n"
+        "       network bridge on|off\n"
         "       network mobile [data on|off | apn [name]]\n"
-        "A connection is a name from the list (wlan0, ap0, usb0, ppp0)\n"
+        "A connection is a name from the list (wlan0, ap0, eth0, usb0, ppp0)\n"
         "or wifi, ap, ethernet, cellular. In the GUI, network info <connection>\n"
         "opens its screen, and network info or network list the connections.\n"
     );
@@ -708,6 +734,13 @@ static int network_app__cli(int argc, char **argv) {
     if (strcmp(command, "list") == 0 || (strcmp(command, "info") == 0 && argc == 2))
         return network_app__list_cli();
     if (strcmp(command, "mobile") == 0) return network_app__mobile_cli(argc - 2, argv + 2);
+    if (strcmp(command, "bridge") == 0 && argc == 3) {
+        bool enable = strcasecmp(argv[2], "on") == 0;
+        if (!enable && strcasecmp(argv[2], "off") != 0) return BRUCE_ERR_INVALID_ARGUMENT;
+        bruce_result_t result = netif__set_bridge(enable);
+        if (result != BRUCE_OK) stdio__printf("%s\n", network_app__bridge_error(result));
+        return result;
+    }
     if (strcmp(command, "uplink") == 0 && argc == 2) return network_app__list_cli();
     if (strcmp(command, "uplink") == 0 && argc == 3 && strcasecmp(argv[2], "auto") == 0)
         return netif__set_uplink(-1);
