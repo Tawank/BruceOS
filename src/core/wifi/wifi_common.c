@@ -27,6 +27,7 @@
 #define WIFI__CONNECTED_BIT BIT0
 #define WIFI__AP_BIT BIT1
 #define WIFI__SCAN_DONE_BIT BIT2
+#define WIFI__CONNECT_CANCELLED_BIT BIT3
 #define WIFI__DEFAULT_CONNECT_TIMEOUT_MS 10000
 #define WIFI__SCAN_TIMEOUT_MS 10000
 /* Caps how many networks a shared scan round keeps in s_scan_cache -- every
@@ -40,13 +41,19 @@
 static const char *const TAG = "bruce_wifi";
 static StaticSemaphore_t s_wifi_mutex_storage;
 static SemaphoreHandle_t s_wifi_mutex;
+static portMUX_TYPE s_wifi_init_mux = portMUX_INITIALIZER_UNLOCKED;
+static StaticEventGroup_t s_wifi_events_storage;
 static EventGroupHandle_t s_wifi_events;
 static esp_netif_t *s_sta_netif;
 static esp_netif_t *s_ap_netif;
 static bool s_initialized;
 static bool s_started;
-static bool s_ap_running;
-static char s_active_ssid[CONFIG__WIFI_SSID_MAX_LEN + 1];
+static bool s_stopping;
+static wifi_mode_t s_mode;
+static bool s_station_connecting;
+static uint32_t s_station_epoch;
+static char s_station_ssid[CONFIG__WIFI_SSID_MAX_LEN + 1];
+static char s_ap_ssid[CONFIG__WIFI_SSID_MAX_LEN + 1];
 static char s_ip_buffer[16];
 static char s_mac_buffer[18];
 
@@ -55,6 +62,7 @@ static char s_mac_buffer[18];
  * how many haven't resolved it yet; s_scan_cache is that round's results,
  * fetched from the driver once and shared out (guarded by s_wifi_mutex). */
 static int s_scan_refcount;
+static uint32_t s_scan_generation;
 static bool s_scan_cache_ready;
 static int s_scan_cache_result;
 static wifi__network_t s_scan_cache[WIFI__SCAN_CACHE_MAX];
@@ -86,29 +94,47 @@ static void wifi__copy(char *destination, size_t destination_size, const char *s
     destination[destination_size - 1] = '\0';
 }
 
+static bool wifi__mode_has_station(wifi_mode_t mode) {
+    return mode == WIFI_MODE_STA || mode == WIFI_MODE_APSTA;
+}
+
+static bool wifi__mode_has_ap(wifi_mode_t mode) {
+    return mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA;
+}
+
+static void wifi__set_ap_running(bool running) {
+    if (running) {
+        xEventGroupSetBits(s_wifi_events, WIFI__AP_BIT);
+        (void)status_icon__push_named(WIFI__AP_STATUS_ICON_KEY, "access-point");
+    } else {
+        xEventGroupClearBits(s_wifi_events, WIFI__AP_BIT);
+        (void)status_icon__remove(WIFI__AP_STATUS_ICON_KEY);
+    }
+}
+
 static void wifi__event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data) {
     (void)arg;
-    (void)event_data;
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
     if (!s_initialized || s_wifi_events == NULL) {
         xSemaphoreGive(s_wifi_mutex);
         return;
     }
+    bool refresh_route = false;
+    bool got_ip = false;
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi__set_connected(false);
-    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
+        refresh_route = true;
+    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP && wifi__mode_has_station(s_mode) &&
+               event_data != NULL && ((const ip_event_got_ip_t *)event_data)->esp_netif == s_sta_netif) {
         wifi__set_connected(true);
-        clock__notify_network_connected();
-    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_START) {
-        xEventGroupSetBits(s_wifi_events, WIFI__AP_BIT);
-        (void)status_icon__push_named(WIFI__AP_STATUS_ICON_KEY, "access-point");
-    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_STOP) {
-        xEventGroupClearBits(s_wifi_events, WIFI__AP_BIT);
-        (void)status_icon__remove(WIFI__AP_STATUS_ICON_KEY);
-    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_SCAN_DONE) {
+        refresh_route = true;
+        got_ip = true;
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_SCAN_DONE && s_scan_refcount > 0) {
         xEventGroupSetBits(s_wifi_events, WIFI__SCAN_DONE_BIT);
     }
     xSemaphoreGive(s_wifi_mutex);
+    if (refresh_route) (void)network__update_route();
+    if (got_ip) clock__notify_network_connected();
 }
 
 /* wifi__hold_awake() holders: while any, the radio doesn't sleep between
@@ -117,7 +143,7 @@ static void wifi__event_handler(void *arg, esp_event_base_t event_base, int32_t 
 static int s_awake_holders;
 
 static void wifi__apply_power_save_locked(void) {
-    if (!s_started) return;
+    if (!s_initialized || !s_started) return;
     esp_err_t err = esp_wifi_set_ps(s_awake_holders > 0 ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
     /* Refused while Bluetooth shares the radio: it needs modem sleep. */
     if (err != ESP_OK) ESP_LOGW(TAG, "could not set Wi-Fi power save: %s", esp_err_to_name(err));
@@ -135,27 +161,49 @@ bruce_result_t wifi__hold_awake(bool awake) {
     return BRUCE_OK;
 }
 
-static bool wifi__start_locked(wifi_mode_t mode) {
+static bool wifi__select_mode_locked(wifi_mode_t mode) {
+    if (mode == s_mode) return true;
     esp_err_t err = esp_wifi_set_mode(mode);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "could not select Wi-Fi mode: %s", esp_err_to_name(err));
         return false;
     }
-    if (!s_started) {
-        err = esp_wifi_start();
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "could not start Wi-Fi: %s", esp_err_to_name(err));
-            return false;
-        }
-        s_started = true;
-        wifi__apply_power_save_locked();
-    }
+    s_mode = mode;
     return true;
 }
 
+static bool wifi__start_locked(void) {
+    if (s_started) return true;
+    esp_err_t err = esp_wifi_start();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "could not start Wi-Fi: %s", esp_err_to_name(err));
+        return false;
+    }
+    s_started = true;
+    wifi__apply_power_save_locked();
+    return true;
+}
+
+static void wifi__destroy_netifs(void) {
+    if (s_sta_netif != NULL) {
+        network__unregister(s_sta_netif);
+        esp_netif_destroy_default_wifi(s_sta_netif);
+    }
+    if (s_ap_netif != NULL) {
+        network__unregister(s_ap_netif);
+        esp_netif_destroy_default_wifi(s_ap_netif);
+    }
+}
+
 bruce_result_t wifi__init(void) {
-    if (s_wifi_mutex == NULL) { s_wifi_mutex = xSemaphoreCreateMutexStatic(&s_wifi_mutex_storage); }
+    portENTER_CRITICAL(&s_wifi_init_mux);
+    if (s_wifi_mutex == NULL) s_wifi_mutex = xSemaphoreCreateMutexStatic(&s_wifi_mutex_storage);
+    portEXIT_CRITICAL(&s_wifi_init_mux);
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    if (s_stopping) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_BUSY;
+    }
     if (s_initialized) {
         xSemaphoreGive(s_wifi_mutex);
         return BRUCE_OK;
@@ -165,11 +213,8 @@ bruce_result_t wifi__init(void) {
         xSemaphoreGive(s_wifi_mutex);
         return BRUCE_ERR_IO;
     }
-    s_wifi_events = xEventGroupCreate();
-    if (s_wifi_events == NULL) {
-        xSemaphoreGive(s_wifi_mutex);
-        return BRUCE_ERR_NO_MEMORY;
-    }
+    /* Keep this alive across radio shutdowns so waiting calls can be woken safely. */
+    if (s_wifi_events == NULL) s_wifi_events = xEventGroupCreateStatic(&s_wifi_events_storage);
 
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -199,96 +244,142 @@ bruce_result_t wifi__init(void) {
     s_ap_netif = esp_netif_create_default_wifi_ap();
     if (s_ap_netif == NULL) {
         ESP_LOGE(TAG, "could not create access-point netif");
-        xSemaphoreGive(s_wifi_mutex);
-        return BRUCE_ERR_NO_MEMORY;
+        network_result = BRUCE_ERR_NO_MEMORY;
+        goto fail_netifs;
     }
     (void)network__register(s_ap_netif, BRUCE_NETIF_WIFI_AP, "ap0", NULL);
-    /* On an ESP without Wi-Fi, esp_wifi_* reach the coprocessor's
-     * (hal/drivers/coprocessor/hosted.h); held until wifi__disconnect(). */
+    /* Wi-Fi uses the coprocessor on boards without a local radio. Keep it
+     * powered until both roles stop. */
     const hal_device_t *coprocessor = hal_device_find("coprocessor");
     if (coprocessor != NULL && hal_device_get(coprocessor) != BRUCE_OK) {
-        xSemaphoreGive(s_wifi_mutex);
-        return BRUCE_ERR_IO;
+        network_result = BRUCE_ERR_IO;
+        goto fail_netifs;
     }
     wifi_init_config_t init_config = WIFI_INIT_CONFIG_DEFAULT();
     err = esp_wifi_init(&init_config);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "could not initialize Wi-Fi: %s", esp_err_to_name(err));
         hal_device_put(coprocessor);
-        xSemaphoreGive(s_wifi_mutex);
-        return BRUCE_ERR_IO;
+        network_result = BRUCE_ERR_IO;
+        goto fail_netifs;
     }
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_wifi_get_mode(&s_mode);
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi__event_handler, NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi__event_handler, NULL);
     s_initialized = true;
     xSemaphoreGive(s_wifi_mutex);
     return BRUCE_OK;
+
+fail_netifs:
+    wifi__destroy_netifs();
+    s_sta_netif = NULL;
+    s_ap_netif = NULL;
+    xSemaphoreGive(s_wifi_mutex);
+    return network_result;
 }
 
-bruce_result_t wifi__disconnect(void) {
+static void wifi__cancel_station_locked(void) {
+    s_station_epoch++;
+    s_station_ssid[0] = '\0';
+    wifi__set_connected(false);
+    s_scan_generation++;
+    s_scan_refcount = 0;
+    s_scan_cache_ready = false;
+    xEventGroupSetBits(s_wifi_events, WIFI__CONNECT_CANCELLED_BIT | WIFI__SCAN_DONE_BIT);
+}
+
+static bruce_result_t wifi__stop(wifi_mode_t role) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_WIFI);
-    if (result != BRUCE_OK) return result;
-    if (s_wifi_mutex == NULL) {
-        (void)status_icon__remove(WIFI__STATUS_ICON_KEY);
-        return BRUCE_OK;
-    }
+    if (result != BRUCE_OK || s_wifi_mutex == NULL) return result;
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    if (!s_initialized) {
+    if (s_stopping || !s_initialized ||
+        (role == WIFI_MODE_STA && !wifi__mode_has_station(s_mode)) ||
+        (role == WIFI_MODE_AP && !wifi__mode_has_ap(s_mode))) {
+        /* A station request may be between initialization and driver startup. */
+        if (role != WIFI_MODE_AP && s_wifi_events != NULL) wifi__cancel_station_locked();
         xSemaphoreGive(s_wifi_mutex);
-        (void)status_icon__remove(WIFI__STATUS_ICON_KEY);
         return BRUCE_OK;
     }
 
-    wifi__set_connected(false);
-    xEventGroupClearBits(s_wifi_events, WIFI__AP_BIT);
+    if (s_mode == WIFI_MODE_APSTA && role != WIFI_MODE_NULL) {
+        wifi_mode_t remaining = role == WIFI_MODE_STA ? WIFI_MODE_AP : WIFI_MODE_STA;
+        if (!wifi__select_mode_locked(remaining)) {
+            xSemaphoreGive(s_wifi_mutex);
+            return BRUCE_ERR_IO;
+        }
+        if (role == WIFI_MODE_STA) {
+            wifi__cancel_station_locked();
+        } else {
+            s_ap_ssid[0] = '\0';
+            wifi__set_ap_running(false);
+            network__wifi_ap_stopped(s_ap_netif);
+        }
+        xSemaphoreGive(s_wifi_mutex);
+        (void)network__update_route();
+        return BRUCE_OK;
+    }
+
+    s_stopping = true;
+    s_initialized = false;
+    wifi__cancel_station_locked();
+    wifi__set_ap_running(false);
+    s_ap_ssid[0] = '\0';
+    /* Event handler removal may wait for a callback that needs this mutex. */
+    xSemaphoreGive(s_wifi_mutex);
+
     (void)esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi__event_handler);
     (void)esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi__event_handler);
-
-    esp_err_t stop_err = ESP_OK;
-    if (s_started) {
-        (void)esp_wifi_disconnect();
-        stop_err = esp_wifi_stop();
-        s_started = false;
-    }
+    esp_err_t stop_err = s_started ? esp_wifi_stop() : ESP_OK;
     esp_err_t deinit_err = esp_wifi_deinit();
     hal_device_put(hal_device_find("coprocessor"));
-    if (s_sta_netif != NULL) {
-        network__unregister(s_sta_netif);
-        esp_netif_destroy_default_wifi(s_sta_netif);
-        s_sta_netif = NULL;
-    }
-    if (s_ap_netif != NULL) {
-        network__unregister(s_ap_netif);
-        esp_netif_destroy_default_wifi(s_ap_netif);
-        s_ap_netif = NULL;
-    }
-    vEventGroupDelete(s_wifi_events);
-    s_wifi_events = NULL;
-    s_initialized = false;
-    s_ap_running = false;
-    s_active_ssid[0] = '\0';
-    (void)status_icon__remove(WIFI__AP_STATUS_ICON_KEY); /* No AP_STOP event once the driver is gone. */
+    wifi__destroy_netifs();
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    s_sta_netif = NULL;
+    s_ap_netif = NULL;
+    s_started = false;
+    s_mode = WIFI_MODE_NULL;
+    s_stopping = false;
     xSemaphoreGive(s_wifi_mutex);
     return stop_err == ESP_OK && deinit_err == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
 }
+
+bruce_result_t wifi__disconnect(void) { return wifi__stop(WIFI_MODE_NULL); }
+
+bruce_result_t wifi__disconnect_station(void) { return wifi__stop(WIFI_MODE_STA); }
+
+bruce_result_t wifi__stop_ap(void) { return wifi__stop(WIFI_MODE_AP); }
 
 /* One attempt at connecting to `ssid`/`password`, already validated and
  * Wi-Fi already initialized by wifi__connect() below, which also owns the
  * "connecting" status icon across every attempt (not pushed/removed here)
  * so retrying doesn't flicker it off and back on. */
-static bruce_result_t wifi__connect_attempt(const char *ssid, const char *password, uint32_t timeout_ms) {
+static bruce_result_t wifi__connect_attempt(const char *ssid, const char *password, uint32_t timeout_ms, uint32_t epoch) {
     wifi_config_t station = {0};
     wifi__copy((char *)station.sta.ssid, sizeof(station.sta.ssid), ssid);
     wifi__copy((char *)station.sta.password, sizeof(station.sta.password), password);
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    if (!wifi__start_locked(WIFI_MODE_STA) || esp_wifi_set_config(WIFI_IF_STA, &station) != ESP_OK) {
+    if (!s_initialized || epoch != s_station_epoch) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_CANCELLED;
+    }
+    wifi_mode_t previous = s_mode;
+    wifi_mode_t mode = wifi__mode_has_ap(previous) ? WIFI_MODE_APSTA : WIFI_MODE_STA;
+    if (!wifi__select_mode_locked(mode)) {
         xSemaphoreGive(s_wifi_mutex);
         return BRUCE_ERR_IO;
     }
-    s_ap_running = false;
+    /* Leave any previous association before changing credentials. */
+    if (s_started && wifi__mode_has_station(previous)) (void)esp_wifi_disconnect();
+    if (esp_wifi_set_config(WIFI_IF_STA, &station) != ESP_OK || !wifi__start_locked()) {
+        (void)wifi__select_mode_locked(previous);
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_IO;
+    }
+    wifi__copy(s_station_ssid, sizeof(s_station_ssid), ssid);
     /* wifi__set_connected(false) removes the status icon outright (it also
      * runs on a real WIFI_EVENT_STA_DISCONNECTED, where there should be
      * nothing shown until a new attempt starts) -- re-pushed immediately
@@ -305,14 +396,12 @@ static bruce_result_t wifi__connect_attempt(const char *ssid, const char *passwo
     }
 
     if (timeout_ms == 0) { timeout_ms = WIFI__DEFAULT_CONNECT_TIMEOUT_MS; }
-    EventBits_t bits =
-        xEventGroupWaitBits(s_wifi_events, WIFI__CONNECTED_BIT, pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms));
-    if ((bits & WIFI__CONNECTED_BIT) == 0) return BRUCE_ERR_TIMEOUT;
-
-    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    wifi__copy(s_active_ssid, sizeof(s_active_ssid), ssid);
-    xSemaphoreGive(s_wifi_mutex);
-    return BRUCE_OK;
+    EventBits_t bits = xEventGroupWaitBits(
+        s_wifi_events, WIFI__CONNECTED_BIT | WIFI__CONNECT_CANCELLED_BIT, pdFALSE, pdFALSE,
+        pdMS_TO_TICKS(timeout_ms)
+    );
+    if (bits & WIFI__CONNECT_CANCELLED_BIT) return BRUCE_ERR_CANCELLED;
+    return (bits & WIFI__CONNECTED_BIT) ? BRUCE_OK : BRUCE_ERR_TIMEOUT;
 }
 
 /* A timeout is common enough on the first attempt alone (a slow handshake,
@@ -327,45 +416,60 @@ static bruce_result_t wifi__connect_attempt(const char *ssid, const char *passwo
 /* The unchecked variants below do the work for both the public wifi__*
  * calls, which check the caller's `wifi` permission first, and Core's own
  * background connect task, which has no process to check. */
-static bruce_result_t wifi__connect_unchecked(const char *ssid, const char *password, uint32_t timeout_ms) {
+static bruce_result_t wifi__connect_unchecked(
+    const char *ssid, const char *password, uint32_t timeout_ms, const uint32_t *expected_epoch
+) {
     if (ssid == NULL || ssid[0] == '\0' ||
         strnlen(ssid, CONFIG__WIFI_SSID_MAX_LEN + 1) > CONFIG__WIFI_SSID_MAX_LEN || password == NULL ||
         strnlen(password, CONFIG__WIFI_PASSWORD_MAX_LEN + 1) > CONFIG__WIFI_PASSWORD_MAX_LEN) {
         return BRUCE_ERR_INVALID_ARGUMENT;
     }
-    /* Pushed before wifi__init() (which can itself take a couple of seconds
-     * on a cold start -- NVS/driver/netif bring-up) rather than after, so
-     * the user sees a response the instant Wi-Fi is turned on instead of a
-     * blank status bar until init happens to finish. Removed below if
-     * init itself fails, since there's nothing to cancel at that point. */
-    (void)status_icon__push_named(WIFI__STATUS_ICON_KEY, "wifi-cancel");
     bruce_result_t result = wifi__init();
-    if (result != BRUCE_OK) {
-        (void)status_icon__remove(WIFI__STATUS_ICON_KEY);
-        return result;
-    }
+    if (result != BRUCE_OK) return result;
 
-    bruce_result_t attempt_result = BRUCE_ERR_TIMEOUT;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    if (!s_initialized || (expected_epoch != NULL && *expected_epoch != s_station_epoch)) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_CANCELLED;
+    }
+    if (s_station_connecting) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_BUSY;
+    }
+    s_station_connecting = true;
+    uint32_t epoch = s_station_epoch;
+    xEventGroupClearBits(s_wifi_events, WIFI__CONNECT_CANCELLED_BIT);
+    xSemaphoreGive(s_wifi_mutex);
+
     for (uint32_t attempt = 0; attempt < WIFI__CONNECT_MAX_ATTEMPTS; ++attempt) {
-        attempt_result = wifi__connect_attempt(ssid, password, timeout_ms);
-        if (attempt_result == BRUCE_OK) return BRUCE_OK;
-        if (attempt_result != BRUCE_ERR_TIMEOUT) break;
+        result = wifi__connect_attempt(ssid, password, timeout_ms, epoch);
+        if (result != BRUCE_ERR_TIMEOUT || attempt + 1 == WIFI__CONNECT_MAX_ATTEMPTS) break;
         ESP_LOGW(TAG, "wifi: connect to %s timed out, retrying once", ssid);
     }
-    (void)status_icon__remove(WIFI__STATUS_ICON_KEY);
-    return attempt_result;
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    s_station_connecting = false;
+    if (epoch != s_station_epoch) result = BRUCE_ERR_CANCELLED;
+    if (result != BRUCE_OK && !wifi__is_connected_internal()) (void)status_icon__remove(WIFI__STATUS_ICON_KEY);
+    xSemaphoreGive(s_wifi_mutex);
+    return result;
 }
 
 bruce_result_t wifi__connect(const char *ssid, const char *password, uint32_t timeout_ms) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_WIFI);
-    return result == BRUCE_OK ? wifi__connect_unchecked(ssid, password, timeout_ms) : result;
+    return result == BRUCE_OK ? wifi__connect_unchecked(ssid, password, timeout_ms, NULL) : result;
 }
 
-static bruce_result_t wifi__scan_start_unchecked(void) {
+static bruce_result_t wifi__scan_start_unchecked(const uint32_t *expected_epoch) {
     bruce_result_t result = wifi__init();
     if (result != BRUCE_OK) return result;
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    if (!wifi__start_locked(WIFI_MODE_STA)) {
+    if (!s_initialized || (expected_epoch != NULL && *expected_epoch != s_station_epoch)) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_CANCELLED;
+    }
+    wifi_mode_t mode = wifi__mode_has_ap(s_mode) ? WIFI_MODE_APSTA : WIFI_MODE_STA;
+    if (!wifi__select_mode_locked(mode) || !wifi__start_locked()) {
         xSemaphoreGive(s_wifi_mutex);
         return BRUCE_ERR_IO;
     }
@@ -374,6 +478,7 @@ static bruce_result_t wifi__scan_start_unchecked(void) {
          * so multiple waiters can safely observe the same completion. */
         xEventGroupClearBits(s_wifi_events, WIFI__SCAN_DONE_BIT);
         s_scan_cache_ready = false;
+        s_scan_generation++;
         /* Non-blocking: esp_wifi scans on its own task and posts
          * WIFI_EVENT_SCAN_DONE, so we don't sit here holding s_wifi_mutex
          * for the whole scan (that used to stall every other wifi__*
@@ -430,23 +535,32 @@ static void wifi__scan_fill_cache_locked(void) {
 
 bruce_result_t wifi__scan_start(void) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_WIFI);
-    return result == BRUCE_OK ? wifi__scan_start_unchecked() : result;
+    return result == BRUCE_OK ? wifi__scan_start_unchecked(NULL) : result;
 }
 
 static int wifi__scan_poll_unchecked(wifi__network_t *networks, size_t capacity, uint32_t timeout_ms) {
     if (capacity != 0 && networks == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
-    if (s_wifi_events == NULL) return BRUCE_ERR_IO;
+    if (s_wifi_mutex == NULL) return BRUCE_ERR_TIMEOUT;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    uint32_t generation = s_scan_generation;
+    EventGroupHandle_t events = s_wifi_events;
+    xSemaphoreGive(s_wifi_mutex);
+    if (events == NULL) return BRUCE_ERR_TIMEOUT;
 
     /* pdFALSE clear-on-exit: FreeRTOS doesn't reliably wake multiple tasks
      * blocked on the same auto-clearing bit, so this stays level-triggered
      * until wifi__scan_start() clears it for the next round. A timeout here
      * leaves the round untouched -- call again to keep waiting. */
     EventBits_t scan_bits = xEventGroupWaitBits(
-        s_wifi_events, WIFI__SCAN_DONE_BIT, pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms)
+        events, WIFI__SCAN_DONE_BIT, pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms)
     );
-    if ((scan_bits & WIFI__SCAN_DONE_BIT) == 0) { return BRUCE_ERR_TIMEOUT; }
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    if (generation != s_scan_generation || (scan_bits & WIFI__SCAN_DONE_BIT) == 0 || s_scan_refcount == 0) {
+        bruce_result_t result = generation != s_scan_generation ? BRUCE_ERR_CANCELLED : BRUCE_ERR_TIMEOUT;
+        xSemaphoreGive(s_wifi_mutex);
+        return result;
+    }
     if (!s_scan_cache_ready) { wifi__scan_fill_cache_locked(); }
 
     int scan_result = s_scan_cache_result;
@@ -474,18 +588,19 @@ int wifi__scan_poll(wifi__network_t *networks, size_t capacity, uint32_t timeout
 }
 
 bruce_result_t wifi__scan_cancel(void) {
-    if (s_wifi_events == NULL) return BRUCE_OK;
+    if (s_wifi_mutex == NULL) return BRUCE_OK;
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    if (s_scan_refcount > 0) s_scan_refcount--;
-    bool last_waiter = s_scan_refcount == 0;
-    if (last_waiter) s_scan_cache_ready = false;
+    bruce_result_t result = BRUCE_OK;
+    if (s_scan_refcount > 0 && --s_scan_refcount == 0) {
+        if (!s_scan_cache_ready && esp_wifi_scan_stop() != ESP_OK) result = BRUCE_ERR_IO;
+        s_scan_cache_ready = false;
+    }
     xSemaphoreGive(s_wifi_mutex);
-    if (!last_waiter) return BRUCE_OK; /* someone else is still waiting on this round */
-    return esp_wifi_scan_stop() == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO; /* best-effort */
+    return result;
 }
 
-static int wifi__scan_unchecked(wifi__network_t *networks, size_t capacity) {
-    bruce_result_t result = wifi__scan_start_unchecked();
+static int wifi__scan_unchecked(wifi__network_t *networks, size_t capacity, const uint32_t *expected_epoch) {
+    bruce_result_t result = wifi__scan_start_unchecked(expected_epoch);
     if (result != BRUCE_OK) return (int)result;
     int scan_result = wifi__scan_poll_unchecked(networks, capacity, WIFI__SCAN_TIMEOUT_MS);
     if (scan_result == BRUCE_ERR_TIMEOUT) { (void)wifi__scan_cancel(); }
@@ -494,11 +609,16 @@ static int wifi__scan_unchecked(wifi__network_t *networks, size_t capacity) {
 
 int wifi__scan(wifi__network_t *networks, size_t capacity) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_WIFI);
-    return result == BRUCE_OK ? wifi__scan_unchecked(networks, capacity) : (int)result;
+    return result == BRUCE_OK ? wifi__scan_unchecked(networks, capacity, NULL) : (int)result;
 }
 
 static bruce_result_t wifi__connect_known_unchecked(void) {
     if (wifi__is_connected_internal()) return BRUCE_OK;
+    bruce_result_t init = wifi__init();
+    if (init != BRUCE_OK) return init;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    uint32_t epoch = s_station_epoch;
+    xSemaphoreGive(s_wifi_mutex);
     /* Shown from the very start of "wifi on" (this is what it calls first),
      * not just once wifi__connect() itself is about to block on a specific
      * candidate below -- otherwise it wouldn't appear until after the scan
@@ -507,7 +627,7 @@ static bruce_result_t wifi__connect_known_unchecked(void) {
      * replaced by the real connected icon (same key) if something does. */
     (void)status_icon__push_named(WIFI__STATUS_ICON_KEY, "wifi-cancel");
     wifi__network_t networks[16];
-    int count = wifi__scan_unchecked(networks, 16);
+    int count = wifi__scan_unchecked(networks, 16, &epoch);
     if (count < 0) {
         (void)status_icon__remove(WIFI__STATUS_ICON_KEY);
         return (bruce_result_t)count;
@@ -530,9 +650,10 @@ static bruce_result_t wifi__connect_known_unchecked(void) {
         if (credential != NULL) {
             attempted = true;
             last_attempt_result = wifi__connect_unchecked(
-                credential->ssid, credential->password, WIFI__DEFAULT_CONNECT_TIMEOUT_MS
+                credential->ssid, credential->password, WIFI__DEFAULT_CONNECT_TIMEOUT_MS, &epoch
             );
-            if (last_attempt_result == BRUCE_OK) return BRUCE_OK;
+            if (last_attempt_result == BRUCE_OK || last_attempt_result == BRUCE_ERR_CANCELLED ||
+                last_attempt_result == BRUCE_ERR_BUSY) return last_attempt_result;
         }
     }
     (void)status_icon__remove(WIFI__STATUS_ICON_KEY);
@@ -638,10 +759,19 @@ bruce_result_t wifi__setup_ap(void) {
     ap.ap.authmode = WIFI_AUTH_WPA2_PSK;
 
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    bool started = wifi__start_locked(WIFI_MODE_AP) && esp_wifi_set_config(WIFI_IF_AP, &ap) == ESP_OK;
+    if (!s_initialized) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_CANCELLED;
+    }
+    wifi_mode_t previous = s_mode;
+    wifi_mode_t mode = s_started && wifi__mode_has_station(previous) ? WIFI_MODE_APSTA : WIFI_MODE_AP;
+    bool started = wifi__select_mode_locked(mode) && esp_wifi_set_config(WIFI_IF_AP, &ap) == ESP_OK &&
+                   wifi__start_locked();
     if (started) {
-        s_ap_running = true;
-        wifi__copy(s_active_ssid, sizeof(s_active_ssid), ssid);
+        wifi__copy(s_ap_ssid, sizeof(s_ap_ssid), ssid);
+        wifi__set_ap_running(true);
+    } else {
+        (void)wifi__select_mode_locked(previous);
     }
     xSemaphoreGive(s_wifi_mutex);
     return started ? BRUCE_OK : BRUCE_ERR_IO;
@@ -661,34 +791,48 @@ bool wifi__is_ap_running(void) {
     return s_wifi_events != NULL && (xEventGroupGetBits(s_wifi_events) & WIFI__AP_BIT) != 0;
 }
 
-const char *wifi__get_ssid(void) {
-    if (permission__check(BRUCE_PERMISSION_WIFI) != BRUCE_OK) return NULL;
-    if (wifi__init() != BRUCE_OK) return NULL;
+static const char *wifi__ssid(bool ap_only) {
+    if (permission__check(BRUCE_PERMISSION_WIFI) != BRUCE_OK || s_wifi_mutex == NULL) return NULL;
     xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
-    bool present = s_active_ssid[0] != '\0';
+    EventBits_t bits = s_wifi_events != NULL ? xEventGroupGetBits(s_wifi_events) : 0;
+    const char *ssid = NULL;
+    if (!ap_only && (bits & WIFI__CONNECTED_BIT)) ssid = s_station_ssid;
+    else if (bits & WIFI__AP_BIT) ssid = s_ap_ssid;
     xSemaphoreGive(s_wifi_mutex);
-    return present ? s_active_ssid : NULL;
+    return ssid;
 }
 
-const char *wifi__get_ip(void) {
-    if (permission__check(BRUCE_PERMISSION_WIFI) != BRUCE_OK) return NULL;
-    if (wifi__init() != BRUCE_OK) return NULL;
+const char *wifi__get_ssid(void) { return wifi__ssid(false); }
+
+const char *wifi__get_ap_ssid(void) { return wifi__ssid(true); }
+
+static const char *wifi__ip(bool ap_only) {
+    if (permission__check(BRUCE_PERMISSION_WIFI) != BRUCE_OK || s_wifi_mutex == NULL) return NULL;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    EventBits_t bits = s_wifi_events != NULL ? xEventGroupGetBits(s_wifi_events) : 0;
     esp_netif_t *netif = NULL;
-    if (wifi__is_connected()) {
-        netif = s_sta_netif;
-    } else if (wifi__is_ap_running()) {
-        netif = s_ap_netif;
-    }
+    if (!ap_only && (bits & WIFI__CONNECTED_BIT)) netif = s_sta_netif;
+    else if (bits & WIFI__AP_BIT) netif = s_ap_netif;
     esp_netif_ip_info_t info;
-    if (netif == NULL || esp_netif_get_ip_info(netif, &info) != ESP_OK) { return NULL; }
-    return inet_ntoa_r(info.ip, s_ip_buffer, sizeof(s_ip_buffer)) != NULL ? s_ip_buffer : NULL;
+    const char *ip = NULL;
+    if (netif != NULL && esp_netif_get_ip_info(netif, &info) == ESP_OK)
+        ip = inet_ntoa_r(info.ip, s_ip_buffer, sizeof(s_ip_buffer));
+    xSemaphoreGive(s_wifi_mutex);
+    return ip;
 }
+
+const char *wifi__get_ip(void) { return wifi__ip(false); }
+
+const char *wifi__get_ap_ip(void) { return wifi__ip(true); }
 
 const char *wifi__get_mac(void) {
     if (permission__check(BRUCE_PERMISSION_WIFI) != BRUCE_OK) return NULL;
     uint8_t address[6];
     if (wifi__init() != BRUCE_OK) return NULL;
-    if (esp_wifi_get_mac(WIFI_IF_STA, address) != ESP_OK) return NULL;
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    bool available = s_initialized && esp_wifi_get_mac(WIFI_IF_STA, address) == ESP_OK;
+    xSemaphoreGive(s_wifi_mutex);
+    if (!available) return NULL;
     snprintf(
         s_mac_buffer,
         sizeof(s_mac_buffer),

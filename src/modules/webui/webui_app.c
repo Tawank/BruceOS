@@ -78,7 +78,7 @@ static int webui_app__status(bool gui) {
     if (result != BRUCE_OK) return result;
     char message[160];
     if (status.running) {
-        const char *ip = wifi__get_ip();
+        const char *ip = s_network_mode == WEBUI_APP_NETWORK_AP ? wifi__get_ap_ip() : wifi__get_ip();
         snprintf(
             message,
             sizeof(message),
@@ -133,7 +133,7 @@ static int webui_app__start(webui_app_network_mode_t mode, bool gui) {
     }
     (void)status_icon__push_named(WEBUI_STATUS_ICON_KEY, "web");
     if (gui) {
-        const char *ip = wifi__get_ip();
+        const char *ip = mode == WEBUI_APP_NETWORK_AP ? wifi__get_ap_ip() : wifi__get_ip();
         char notice[BRUCE_NOTIFICATION_TEXT_MAX];
         snprintf(notice, sizeof(notice), "http://%s", ip != NULL ? ip : "unknown");
         webui_app__notify("web", "WebUI started", notice, 6000);

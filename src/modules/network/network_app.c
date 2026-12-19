@@ -455,10 +455,9 @@ static int network_app__interface_gui(int id) {
         choices[count++] = (bruce_dialog_choice_t){__VA_ARGS__};                                             \
     } while (0)
         NETWORK_APP__ROW(NETWORK_APP__ROW_INFO, .label = "Status", .right_text = screen->state);
-        /* Core keeps one SSID: the joined network's, or the access point's while it runs. */
-        bool shows_ssid =
-            (info->kind == BRUCE_NETIF_WIFI_STATION && wifi__is_connected()) || (ap && wifi__is_ap_running());
-        const char *ssid = shows_ssid ? wifi__get_ssid() : NULL;
+        const char *ssid = ap ? wifi__get_ap_ssid()
+                              : info->kind == BRUCE_NETIF_WIFI_STATION && wifi__is_connected()
+                                    ? wifi__get_ssid() : NULL;
         if (ssid != NULL) {
             snprintf(screen->ssid, sizeof(screen->ssid), "%s", ssid);
             NETWORK_APP__ROW(NETWORK_APP__ROW_INFO, .label = "SSID", .right_text = screen->ssid);

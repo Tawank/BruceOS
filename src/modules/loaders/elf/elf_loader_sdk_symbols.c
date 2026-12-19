@@ -2387,6 +2387,8 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
 
     /* Wi-Fi and HTTP client */
     ESP_ELFSYM_EXPORT(wifi__disconnect),
+    ESP_ELFSYM_EXPORT(wifi__disconnect_station),
+    ESP_ELFSYM_EXPORT(wifi__stop_ap),
     ESP_ELFSYM_EXPORT(wifi__connect),
     ESP_ELFSYM_EXPORT(wifi__connect_known),
     ESP_ELFSYM_EXPORT(wifi__connect_known_start),
@@ -2422,6 +2424,8 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(wifi__is_ap_running),
     ESP_ELFSYM_EXPORT(wifi__get_ssid),
     ESP_ELFSYM_EXPORT(wifi__get_ip),
+    ESP_ELFSYM_EXPORT(wifi__get_ap_ssid),
+    ESP_ELFSYM_EXPORT(wifi__get_ap_ip),
     ESP_ELFSYM_EXPORT(wifi__get_mac),
     ESP_ELFSYM_EXPORT(http__request),
     ESP_ELFSYM_EXPORT(http__response_free),

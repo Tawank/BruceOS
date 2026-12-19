@@ -372,8 +372,8 @@ static int wifi_app_ap_info(void) {
         stdio__printf("Wi-Fi AP is not running\n");
         return -1;
     }
-    const char *ssid = wifi__get_ssid();
-    const char *ip = wifi__get_ip();
+    const char *ssid = wifi__get_ap_ssid();
+    const char *ip = wifi__get_ap_ip();
     stdio__printf("SSID: %s\nIP: %s\n", ssid != NULL ? ssid : "unknown", ip != NULL ? ip : "unknown");
     return 0;
 }
@@ -384,21 +384,17 @@ static int wifi_app_status(void) {
         const char *ip = wifi__get_ip();
         const char *mac = wifi__get_mac();
         stdio__printf(
-            "Wi-Fi: connected\nSSID: %s\nIP: %s\nMAC: %s\n",
+            "Wi-Fi station: connected\nSSID: %s\nIP: %s\nMAC: %s\n",
             ssid != NULL ? ssid : "unknown",
             ip != NULL ? ip : "unknown",
             mac != NULL ? mac : "unknown"
         );
-    } else if (wifi__is_ap_running()) {
-        const char *ssid = wifi__get_ssid();
-        const char *ip = wifi__get_ip();
-        stdio__printf(
-            "Wi-Fi AP: running\nSSID: %s\nIP: %s\n",
-            ssid != NULL ? ssid : "unknown",
-            ip != NULL ? ip : "unknown"
-        );
     } else {
-        stdio__printf("Wi-Fi: disconnected\n");
+        stdio__printf("Wi-Fi station: disconnected\n");
+    }
+    if (wifi__is_ap_running()) {
+        stdio__printf("Wi-Fi AP: running\n");
+        (void)wifi_app_ap_info();
     }
     return 0;
 }
@@ -450,19 +446,22 @@ static int wifi_app_on(void) {
     return -1;
 }
 
-/* wifi__disconnect() tears the whole driver down, station and AP alike (see
- * core/wifi/wifi_common.c), so this is also how the AP is stopped. */
-static int wifi_app_off(const char *notice) {
-    bruce_result_t disconnect_result = wifi__disconnect();
-    if (disconnect_result == BRUCE_OK) wifi_app__notify("wifi-cancel", notice, NULL, 3000);
-    else wifi_app__notify("wifi-cancel", "Wi-Fi disconnect failed", NULL, 3000);
-    return disconnect_result == BRUCE_OK ? 0 : -1;
+static int wifi_app_off(bool whole_radio) {
+    bruce_result_t result = whole_radio ? wifi__disconnect() : wifi__disconnect_station();
+    wifi_app__notify("wifi-cancel", result == BRUCE_OK ? "Wi-Fi disconnected" : "Wi-Fi disconnect failed",
+                     NULL, 3000);
+    return result == BRUCE_OK ? 0 : -1;
+}
+
+static int wifi_app_ap_stop(void) {
+    bruce_result_t result = wifi__stop_ap();
+    wifi_app__notify("access-point", result == BRUCE_OK ? "Wi-Fi AP stopped" : "Wi-Fi AP stop failed", NULL, 3000);
+    return result == BRUCE_OK ? 0 : -1;
 }
 
 static int wifi_app_toggle(void) {
     if (__atomic_exchange_n(&s_wifi_app_toggle_in_progress, true, __ATOMIC_ACQ_REL)) return 0;
-    int result =
-        (wifi__is_connected() || wifi__is_ap_running()) ? wifi_app_off("Wi-Fi disconnected") : wifi_app_on();
+    int result = wifi__is_connected() ? wifi_app_off(false) : wifi_app_on();
     __atomic_store_n(&s_wifi_app_toggle_in_progress, false, __ATOMIC_RELEASE);
     return result;
 }
@@ -476,16 +475,20 @@ int wifi_app_main(int argc, char **argv) {
     ArgParser *on = ap_new_cmd(root, "on");
     ArgParser *off = ap_new_cmd(root, "off disconnect");
     ArgParser *toggle = ap_new_cmd(root, "toggle");
+    ArgParser *off_all = ap_new_cmd(root, "off-all");
     ArgParser *add = ap_new_cmd(root, "add");
     ArgParser *ap = ap_new_cmd(root, "ap");
     ArgParser *scan = ap_new_cmd(root, "scan");
     ArgParser *connect = ap_new_cmd(root, "connect");
     ArgParser *status = ap_new_cmd(root, "status");
     ArgParser *ap_start = ap != NULL ? ap_new_cmd(ap, "start") : NULL;
+    ArgParser *ap_stop = ap != NULL ? ap_new_cmd(ap, "stop") : NULL;
     ArgParser *ap_toggle = ap != NULL ? ap_new_cmd(ap, "toggle") : NULL;
     ArgParser *ap_info = ap != NULL ? ap_new_cmd(ap, "info") : NULL;
 
-    ArgParser *commands[] = {on, off, toggle, add, ap, scan, connect, status, ap_start, ap_toggle, ap_info};
+    ArgParser *commands[] = {
+        on, off, off_all, toggle, add, ap, scan, connect, status, ap_start, ap_stop, ap_toggle, ap_info,
+    };
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
         if (commands[i] == NULL) {
             ap_free(root);
@@ -495,19 +498,21 @@ int wifi_app_main(int argc, char **argv) {
     }
 
     ap_set_helptext(on, "Connect using saved credentials, or choose a nearby network in GUI mode.");
-    ap_set_helptext(off, "Disconnect Wi-Fi.");
-    ap_set_helptext(toggle, "Toggle Wi-Fi state.");
+    ap_set_helptext(off, "Disconnect the Wi-Fi station.");
+    ap_set_helptext(off_all, "Stop the Wi-Fi station and access point.");
+    ap_set_helptext(toggle, "Toggle the Wi-Fi station.");
     ap_set_helptext(add, "Save a Wi-Fi credential.");
     ap_add_required_arg(add, "ssid", "Network name");
     ap_add_required_arg(add, "password", "Network password");
     ap_unknown_options_as_args(add);
     ap_set_helptext(ap, "Manage access-point mode.");
     ap_set_helptext(ap_start, "Start the configured access point.");
+    ap_set_helptext(ap_stop, "Stop the access point.");
     ap_set_helptext(ap_toggle, "Toggle the configured access point.");
     ap_set_helptext(ap_info, "Show access-point status and addresses.");
     ap_set_helptext(scan, "List nearby Wi-Fi networks (interactive picker in GUI mode).");
     ap_set_helptext(connect, "Connect saved credentials or provide a network and password.");
-    ap_set_helptext(status, "Show Wi-Fi station or access-point status.");
+    ap_set_helptext(status, "Show Wi-Fi station and access-point status.");
     ap_add_optional_arg(connect, "ssid", "Network name");
     ap_add_optional_arg(connect, "password", "Network password");
     ap_unknown_options_as_args(connect);
@@ -522,7 +527,7 @@ int wifi_app_main(int argc, char **argv) {
     ArgParser *command = ap_get_cmd_parser(root);
     if (command == NULL) result = wifi_app_default();
     else if (command == on) result = wifi_app_on();
-    else if (command == off) result = wifi_app_off("Wi-Fi disconnected");
+    else if (command == off || command == off_all) result = wifi_app_off(command == off_all);
     else if (command == toggle) result = wifi_app_toggle();
     else if (command == add) result = wifi_app_add(add);
     else if (command == scan) result = runtime__is_gui_requested() ? wifi_app__gui() : wifi_app_scan();
@@ -531,9 +536,10 @@ int wifi_app_main(int argc, char **argv) {
     else if (command == ap) {
         ArgParser *ap_command = ap_get_cmd_parser(ap);
         if (ap_command == ap_start) result = wifi_app_ap_start();
+        else if (ap_command == ap_stop) result = wifi_app_ap_stop();
         else if (ap_command == ap_info) result = wifi_app_ap_info();
         else if (ap_command == ap_toggle) {
-            result = wifi__is_ap_running() ? wifi_app_off("Wi-Fi AP stopped") : wifi_app_ap_start();
+            result = wifi__is_ap_running() ? wifi_app_ap_stop() : wifi_app_ap_start();
         } else {
             ap_print_help(ap);
             result = -1;

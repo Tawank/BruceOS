@@ -720,6 +720,14 @@ uses one active Wi-Fi or Ethernet interface at a time and searches the
 local subnet, limited to Bruce's own /24 on larger subnets. It can miss
 sleeping or isolated devices, and cached entries can outlive a peer.
 
+The Wi-Fi station and access point can run concurrently in AP+STA mode.
+Start or stop each from the Wi-Fi menu or with `wifi on`, `wifi off`,
+`wifi ap start`, and `wifi ap stop`. `wifi off-all` shuts down both.
+The station determines the shared radio channel when it connects. Enable
+internet sharing on `ap0` in Network → Connections to route clients through
+the active uplink. The generic Wi-Fi address and SSID getters prefer a connected
+station, and AP-specific getters expose the hotspot's own address and SSID.
+
 Apps that only need the internet don't touch Wi-Fi: `net__is_online()` is
 true while an Ethernet uplink, Wi-Fi or mobile data is up, and `net__connect_start()` /
 `net__connect_poll()` first wait up to 15 seconds for mobile data that is

@@ -20,15 +20,21 @@ typedef struct {
 } wifi__network_t;
 
 /**
- * @brief Disconnects from the current Wi-Fi network, if any.
+ * @brief Stops the station, access point, and Wi-Fi radio.
  */
 bruce_result_t wifi__disconnect(void);
 
+/** @brief Stops the station and keeps the configured access point running, if active. */
+bruce_result_t wifi__disconnect_station(void);
+
+/** @brief Stops the access point and keeps the station running, if active. */
+bruce_result_t wifi__stop_ap(void);
+
 /**
- * @brief Connects to a Wi-Fi network by SSID/password.
+ * @brief Connects to a Wi-Fi network by SSID/password while preserving any running AP.
  *
  * @param ssid Network SSID to connect to.
- * @param password Network password, or NULL/"" for an open network.
+ * @param password Network password, or "" for an open network.
  * @param timeout_ms Connection timeout in milliseconds.
  */
 bruce_result_t wifi__connect(const char *ssid, const char *password, uint32_t timeout_ms);
@@ -55,7 +61,7 @@ bruce_result_t wifi__connect_known_start(void);
  */
 bruce_result_t wifi__connect_known_poll(void);
 
-/** @brief Starts the configured Wi-Fi access point. */
+/** @brief Starts the configured access point while preserving the station connection. */
 bruce_result_t wifi__setup_ap(void);
 
 /**
@@ -132,7 +138,7 @@ bool wifi__is_connected(void);
 bool wifi__is_ap_running(void);
 
 /**
- * @brief Currently connected SSID.
+ * @brief Station SSID when connected, otherwise the running access point SSID.
  *
  * Returns a pointer into Core-owned storage, or NULL when not currently
  * available; callers must not free it and should copy it before making
@@ -141,13 +147,19 @@ bool wifi__is_ap_running(void);
 const char *wifi__get_ssid(void);
 
 /**
- * @brief Currently assigned IP address.
+ * @brief Station IPv4 address when connected, otherwise the running access point address.
  *
  * Returns a pointer into Core-owned storage, or NULL when not currently
  * available; callers must not free it and should copy it before making
  * another wifi__* call.
  */
 const char *wifi__get_ip(void);
+
+/** @brief Running access point SSID, or NULL. Same storage rules as wifi__get_ssid(). */
+const char *wifi__get_ap_ssid(void);
+
+/** @brief Running access point IPv4 address, or NULL. Same storage rules as wifi__get_ip(). */
+const char *wifi__get_ap_ip(void);
 
 /**
  * @brief Wi-Fi station MAC address.

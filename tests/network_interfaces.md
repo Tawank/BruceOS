@@ -24,6 +24,21 @@ Host mode and a laptop.
 3. `netif__set_nat(false)`: the laptop loses the internet. `netif__set_ipv4(NULL)`
    stops the server and `usb0` takes DHCP again.
 
+## Concurrent Wi-Fi station and access point
+
+1. Join a router with `wifi on`, then run `wifi ap start`. Verify
+   `wifi status` shows both roles with their own SSIDs and IPv4 addresses.
+2. Connect a phone to the Bruce hotspot. Verify the phone obtains a lease
+   and can reach the hotspot address while Bruce can reach the router.
+3. Enable Share internet for `ap0` and verify the phone can browse using the
+   Wi-Fi station uplink. Use a hotspot subnet that differs from the router's.
+4. Toggle the station off in the launcher and verify the phone stays on the
+   hotspot. Toggle the station back on and verify both roles come up.
+5. Stop the AP from the launcher and verify the station stays connected.
+6. Start the AP first, then scan and connect to a router on a different channel.
+   Verify the hotspot follows the router's channel and accepts or reconnects clients.
+7. With both roles up, run `wifi off-all` and verify both interfaces stop.
+
 ## Ethernet or mobile data to Wi-Fi
 
 1. Ethernet up, access point started. `netif__set_dhcp_server(ap0, true)` and

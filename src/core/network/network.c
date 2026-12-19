@@ -393,6 +393,16 @@ void network__bridge_usb_ready(bool ready) {
     network__unlock();
 }
 
+void network__wifi_ap_stopped(esp_netif_t *netif) {
+    network__lock();
+    int id = network__find_locked(netif);
+    if (id >= 0) {
+        (void)network__nat_locked(id, false);
+        network__forget_leases(id);
+    }
+    network__unlock();
+}
+
 void network__unregister(esp_netif_t *netif) {
     if (s_network_mutex == NULL) return;
     network__lock();

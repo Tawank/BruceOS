@@ -20,6 +20,8 @@ bruce_result_t network__init(void);
 int network__register(esp_netif_t *netif, bruce_netif_kind_t kind, const char *name, bool (*online)(void));
 
 /* Before destroying a registered netif: stops its DHCP server and NAT. */
+/* Drop sharing and leases when Wi-Fi stops its AP but keeps the netif. */
+void network__wifi_ap_stopped(esp_netif_t *netif);
 void network__unregister(esp_netif_t *netif);
 
 /* Points the default route at the best interface that is online and returns

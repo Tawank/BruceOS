@@ -98,6 +98,34 @@ JSValue native_wifiDisconnect(JSContext *ctx, JSValue *this_val, int argc, JSVal
     return JS_NewInt32(ctx, (int)wifi__disconnect());
 }
 
+JSValue native_wifiDisconnectStation(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    return JS_NewInt32(ctx, (int)wifi__disconnect_station());
+}
+
+JSValue native_wifiStartAp(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    return JS_NewInt32(ctx, (int)wifi__setup_ap());
+}
+
+JSValue native_wifiStopAp(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    return JS_NewInt32(ctx, (int)wifi__stop_ap());
+}
+
+JSValue native_wifiApRunning(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    return JS_NewBool(wifi__is_ap_running());
+}
+
 JSValue native_httpFetch(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
     (void)this_val;
 
