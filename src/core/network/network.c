@@ -19,6 +19,7 @@
 #include "freertos/semphr.h"
 #include "lwip/def.h"
 #include "lwip/etharp.h"
+#include "mdns.h"
 
 static const char *const TAG = "network";
 
@@ -61,6 +62,11 @@ static bool s_bridge_usb_ready;
 static portMUX_TYPE s_leases_mux = portMUX_INITIALIZER_UNLOCKED;
 static netif__lease_t s_leases[BRUCE_NETIF_LEASES_MAX];
 static int s_lease_count;
+
+/* Only one short-lived mDNS session at a time. Unregister a removed link
+ * before its driver destroys the esp-netif. */
+static bool s_classifying;
+static esp_netif_t *s_classify_netif;
 
 static void network__lock(void) { xSemaphoreTake(s_network_mutex, portMAX_DELAY); }
 static void network__unlock(void) { xSemaphoreGive(s_network_mutex); }
@@ -392,6 +398,10 @@ void network__unregister(esp_netif_t *netif) {
     network__lock();
     int id = network__find_locked(netif);
     if (id >= 0) {
+        if (s_classify_netif == netif) {
+            (void)mdns_unregister_netif(netif);
+            s_classify_netif = NULL;
+        }
         if (network__bridged_locked(&s_entries[id])) (void)network__stop_bridge_locked();
         (void)network__nat_locked(id, false);
         if (s_entries[id].dhcps != NULL)
@@ -811,4 +821,102 @@ int netif__discover_poll(netif__discovery_t *scan, netif__neighbor_t *out, bool 
     if (err != ESP_OK) return err == ESP_ERR_INVALID_STATE ? BRUCE_ERR_INVALID_STATE : BRUCE_ERR_IO;
     *complete = scan->pending > scan->last;
     return poll.count;
+}
+
+
+static const struct {
+    const char *service;
+    netif__device_type_t type;
+} network__device_services[] = {
+    {"_ipp", BRUCE_NETIF_DEVICE_PRINTER},
+    {"_ipps", BRUCE_NETIF_DEVICE_PRINTER},
+    {"_pdl-datastream", BRUCE_NETIF_DEVICE_PRINTER},
+    {"_uscan", BRUCE_NETIF_DEVICE_SCANNER},
+    {"_uscans", BRUCE_NETIF_DEVICE_SCANNER},
+    {"_googlecast", BRUCE_NETIF_DEVICE_MEDIA_PLAYER},
+    {"_airplay", BRUCE_NETIF_DEVICE_MEDIA_PLAYER},
+    {"_smb", BRUCE_NETIF_DEVICE_FILE_SERVER},
+};
+
+static void network__classify_results(
+    const mdns_result_t *results, esp_netif_t *link, netif__device_type_t type,
+    const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types
+) {
+    for (const mdns_result_t *record = results; record != NULL; record = record->next) {
+        if (record->esp_netif != link) continue;
+        for (const mdns_ip_addr_t *address = record->addr; address != NULL; address = address->next) {
+            if (address->addr.type != ESP_IPADDR_TYPE_V4) continue;
+            uint32_t ip = network__host(address->addr.u_addr.ip4.addr);
+            for (size_t i = 0; i < count; ++i) {
+                if (neighbors[i].ip == ip && types[i] == BRUCE_NETIF_DEVICE_UNKNOWN) types[i] = type;
+            }
+        }
+    }
+}
+
+bruce_result_t netif__classify_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types
+) {
+    if (count == 0) return BRUCE_OK;
+    if (neighbors == NULL || types == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; ++i) types[i] = BRUCE_NETIF_DEVICE_UNKNOWN;
+
+    network__entry_t *entry;
+    bruce_result_t result = network__begin(id, &entry);
+    if (result != BRUCE_OK) return result;
+    esp_netif_ip_info_t info;
+    if (s_classifying) result = BRUCE_ERR_BUSY;
+    else if (!network__discoverable(entry->kind) || !network__has_address(entry->netif, &info))
+        result = BRUCE_ERR_INVALID_STATE;
+    if (result != BRUCE_OK) {
+        network__unlock();
+        return result;
+    }
+    s_classifying = true;
+    esp_netif_t *link = entry->netif;
+    esp_err_t err = mdns_init();
+    bool initialized = err == ESP_OK;
+    if (initialized) err = mdns_register_netif(link);
+    if (err == ESP_OK) {
+        s_classify_netif = link;
+        err = mdns_netif_action(link, MDNS_EVENT_ENABLE_IP4);
+    }
+    network__unlock();
+
+    if (err == ESP_OK) {
+        enum { QUERY_MS = 850, WAIT_MS = 1500 };
+        mdns_search_once_t *queries[sizeof(network__device_services) / sizeof(network__device_services[0])];
+        size_t service_count = sizeof(queries) / sizeof(queries[0]);
+        int64_t deadline = esp_timer_get_time() + WAIT_MS * 1000;
+        for (size_t i = 0; i < service_count; ++i) {
+            queries[i] = mdns_query_async_new(
+                NULL, network__device_services[i].service, "_tcp", MDNS_TYPE_PTR, QUERY_MS, 24, NULL
+            );
+        }
+        for (size_t i = 0; i < service_count; ++i) {
+            if (queries[i] == NULL) continue;
+            int64_t remaining_us = deadline - esp_timer_get_time();
+            uint32_t remaining_ms = remaining_us > 0 ? (uint32_t)(remaining_us / 1000) : 0;
+            mdns_result_t *records = NULL;
+            if (!mdns_query_async_get_results(queries[i], remaining_ms, &records, NULL)) continue;
+            network__lock();
+            if (s_classify_netif == link)
+                network__classify_results(records, link, network__device_services[i].type, neighbors, count, types);
+            network__unlock();
+            mdns_query_results_free(records);
+            (void)mdns_query_async_delete(queries[i]);
+        }
+    }
+
+    network__lock();
+    if (s_classify_netif != NULL) {
+        (void)mdns_unregister_netif(s_classify_netif);
+        s_classify_netif = NULL;
+    }
+    network__unlock();
+    if (initialized) mdns_free();
+    network__lock();
+    s_classifying = false;
+    network__unlock();
+    return err == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
 }

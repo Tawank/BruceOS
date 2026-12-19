@@ -1,6 +1,7 @@
 dependencies:
   idf: '>=5.2'
   espressif/cjson: ^1.7.19~2
+  espressif/mdns: 1.16.1
   espressif/elf_loader:
     override_path: ../components/elf_loader
   # MP3 decode for audio__file_play() (core/audio/audio.c) -- pulls in

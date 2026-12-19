@@ -207,3 +207,22 @@ bruce_result_t netif__discover_start(int id, netif__discovery_t *scan);
  * @permission network
  */
 int netif__discover_poll(netif__discovery_t *scan, netif__neighbor_t *out, bool *complete);
+
+
+typedef enum {
+    BRUCE_NETIF_DEVICE_UNKNOWN = 0,
+    BRUCE_NETIF_DEVICE_PRINTER,
+    BRUCE_NETIF_DEVICE_SCANNER,
+    BRUCE_NETIF_DEVICE_MEDIA_PLAYER,
+    BRUCE_NETIF_DEVICE_FILE_SERVER,
+} netif__device_type_t;
+
+/**
+ * @brief Looks up recognizable DNS-SD services on the selected interface.
+ * Blocks briefly. Writes one type per neighbor, initialized to UNKNOWN even
+ * when lookup is unavailable. Types describe advertised services.
+ * @permission network
+ */
+bruce_result_t netif__classify_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types
+);
