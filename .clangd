@@ -2,6 +2,8 @@
 # ELF app subprojects override this in their own .clangd files.
 CompileFlags:
     CompilationDatabase: build
+    # Espressif's standalone clangd package may omit its builtin headers.
+    BuiltinHeaders: QueryDriver
     Remove: [-f*, -m*]
 
 ---

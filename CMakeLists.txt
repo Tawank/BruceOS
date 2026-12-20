@@ -46,7 +46,14 @@ endif()
 # build/ as Debug, which makes mbedTLS add -O0 and overflows the app partition.
 set(CMAKE_BUILD_TYPE "" CACHE STRING "Unused: sdkconfig sets the optimization" FORCE)
 
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+if("$ENV{IDF_PATH}" STREQUAL "" OR NOT EXISTS "$ENV{IDF_PATH}/tools/cmake/project.cmake")
+    message(FATAL_ERROR
+        "ESP-IDF is not active (IDF_PATH='$ENV{IDF_PATH}'). "
+        "Source the export.sh from your ESP-IDF installation before running CMake. "
+        "For VS Code CMake Tools, start VS Code from the activated shell."
+    )
+endif()
+include("$ENV{IDF_PATH}/tools/cmake/project.cmake")
 
 # ESP32-P4 chips before v3.0 (CONFIG_ESP32P4_SELECTS_REV_LESS_V3, e.g. the
 # T-Display-P4 V1.0) need older Espressif audio libraries than the rest, as

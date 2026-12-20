@@ -2,3 +2,4 @@
 # fall back to the firmware-wide build/compile_commands.json at the repo root.
 CompileFlags:
   CompilationDatabase: build/
+  BuiltinHeaders: QueryDriver
