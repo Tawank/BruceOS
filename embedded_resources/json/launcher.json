@@ -18,6 +18,7 @@
     },
     "Cellular@signal-cellular-3": {
       "Mobile data@cellphone": "network mobile",
+      "Signal Monitor@signal-cellular-4": "signalmon",
       "Connection info@ip-network": "network info cellular"
     },
     "Connections@ip-network": "network",

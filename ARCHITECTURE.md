@@ -616,6 +616,11 @@ ends unanswered shows a missed-call notification. The last 16 ended calls
 since boot are kept with increasing sequence numbers for
 `cellular__get_call_log()`. USSD replies in UCS2 are decoded to UTF-8.
 
+Network → Cellular → Signal Monitor opens the standalone `signalmon` app,
+which shows registration, carrier and signal bars.
+The screen updates from the modem task’s periodic status readings. The terminal
+command `signalmon` prints the current reading.
+
 Text messages use the modem's text mode with `AT+CSDH=1`, so `AT+CMGR`
 reports each message's coding. A new message stays on the SIM
 (`AT+CNMI=2,1` announces it with `+CMTI`); Core reads it for a notification

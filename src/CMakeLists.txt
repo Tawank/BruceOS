@@ -399,6 +399,7 @@ idf_component_register(SRCS
                     "modules/remote/remote_listen.c"
                     "modules/gps/gps_app.c"
                     "modules/serialmon/serialmon_app.c"
+                    "modules/signalmon/signalmon_app.c"
                     "modules/bparted/bparted_app.c"
                     "modules/bparted/bparted_cli.c"
                     "modules/bparted/bparted_gui.c"

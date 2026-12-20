@@ -48,6 +48,7 @@
 #include "modules/notification_service/notification_service.h"
 #include "modules/gps/gps_app.h"
 #include "modules/serialmon/serialmon_app.h"
+#include "modules/signalmon/signalmon_app.h"
 #include "modules/nrf24/nrf24_app.h"
 #include "modules/rf/rf_app.h"
 #include "modules/remote/remote_app.h"
@@ -166,6 +167,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"rf",                   "Scan with sub-GHz radio modules",                           "Radio",   rf_app_main,                  0,     false},
     {"remote",               "Send a .sub or .ir file's signals as a remote's buttons",   "Radio",   remote_app_main,              0,     false},
     {"serialmon",            "Serial monitor for a USB serial adapter in Host mode",      "Radio",   serialmon_app_main,           0,     false},
+    {"signalmon",            "Show cellular signal and registration status",              "Radio",   signalmon_app_main,           6144,  false},
 
     /* Runtime - ELF, JS, and Wasm application loaders. */
     {"elf",                  "Run ELF applications",                                      "Runtime", elf_loader__app_main,         0,     false},
