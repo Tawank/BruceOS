@@ -1,3 +1,14 @@
+set(BRUCE_NETWORK_SOURCES
+    "modules/network/network_app.c"
+    "modules/network/network_address.c"
+    "modules/network/network_cli.c"
+    "modules/network/network_common.c"
+    "modules/network/network_connections.c"
+    "modules/network/network_devices.c"
+    "modules/network/network_mobile.c"
+    "modules/network/network_vlan.c"
+)
+
 set(BRUCE_SELFTEST_SOURCES
     "modules/selftest/args_test.c"
     "modules/selftest/app_config_test.c"
@@ -394,8 +405,7 @@ idf_component_register(SRCS
                     "modules/bparted/bparted_common.c"
                     "modules/wifi/wifi_app.c"
                     "modules/speedtest/speedtest_app.c"
-                    "modules/network/network_app.c"
-                    "modules/network/network_devices.c"
+                    ${BRUCE_NETWORK_SOURCES}
                     "modules/webui/webui_app.c"
                     "modules/webui/webui_http.c"
                     "modules/webui/webui_memory.c"
@@ -756,9 +766,7 @@ target_include_directories(bruce_sdk_builtin_speedtest_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}/modules/speedtest")
 bruce_use_lvgl(bruce_sdk_builtin_speedtest_check)
 
-add_library(bruce_sdk_builtin_network_check OBJECT
-            "modules/network/network_app.c"
-            "modules/network/network_devices.c")
+add_library(bruce_sdk_builtin_network_check OBJECT ${BRUCE_NETWORK_SOURCES})
 target_include_directories(bruce_sdk_builtin_network_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/network")
