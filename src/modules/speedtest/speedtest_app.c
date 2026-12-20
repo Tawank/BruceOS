@@ -14,6 +14,7 @@
 #include "core_sdk/result.h"
 #include "core_sdk/runtime.h"
 #include "core_sdk/stdio.h"
+#include "core_sdk/wifi.h"
 
 /* Cloudflare's speed test endpoints. Plain HTTP, so the ESP's TLS work
  * doesn't limit the result. */
@@ -54,6 +55,7 @@ typedef struct {
     const char *failure;
     bool running;
     bool restart;
+    bool wifi_awake;
     const char *test_link; /* The uplink when the test began. */
     /* One request at a time. */
     bruce_http_job_id_t job;
@@ -141,10 +143,8 @@ static void speed__fail(speed_t *speed, const char *failure) {
 
 /* ---- Phases ------------------------------------------------------------------ */
 
-static const char *speed__online_link(void) {
-    netif__info_t uplink;
-    if (netif__get(netif__uplink(), &uplink) != BRUCE_OK) return "Internet";
-    switch (uplink.kind) {
+static const char *speed__link_label(const netif__info_t *uplink) {
+    switch (uplink->kind) {
         case BRUCE_NETIF_WIFI_STATION: return "Wi-Fi";
         case BRUCE_NETIF_USB_ETHERNET:
         case BRUCE_NETIF_ETHERNET: return "Ethernet";
@@ -153,8 +153,20 @@ static const char *speed__online_link(void) {
     }
 }
 
+static void speed__release_wifi(speed_t *speed) {
+    if (!speed->wifi_awake) return;
+    (void)wifi__hold_awake(false);
+    speed->wifi_awake = false;
+}
+
 static void speed__start_latency(speed_t *speed) {
-    speed->test_link = speed__online_link();
+    netif__info_t uplink;
+    speed->test_link = "Internet";
+    if (netif__get(netif__uplink(), &uplink) == BRUCE_OK) {
+        speed->test_link = speed__link_label(&uplink);
+        if (uplink.kind == BRUCE_NETIF_WIFI_STATION)
+            speed->wifi_awake = wifi__hold_awake(true) == BRUCE_OK;
+    }
     speed->phase = PHASE_LATENCY;
     speed->pings = 0;
     speed->latency_ms = 0;
@@ -197,6 +209,7 @@ static void speed__start_upload(speed_t *speed) {
 
 static void speed__start(speed_t *speed) {
     speed__stop_job(speed);
+    speed__release_wifi(speed);
     speed->test_link = NULL;
     speed->down_mbps = 0;
     speed->up_mbps = 0;
@@ -403,7 +416,10 @@ static void speed__update(speed_t *speed) {
     char text[48];
     const char *link = speed->test_link;
     if (link == NULL || (speed->phase == PHASE_FAILED && !net__is_online())) {
-        link = net__is_online() ? speed__online_link() : "Not connected";
+        netif__info_t uplink;
+        if (!net__is_online()) link = "Not connected";
+        else if (netif__get(netif__uplink(), &uplink) == BRUCE_OK) link = speed__link_label(&uplink);
+        else link = "Internet";
     }
     snprintf(text, sizeof(text), "Speed test - %s", link);
     speed__set_text(speed->link, text);
@@ -474,6 +490,7 @@ int speedtest_app_main(int argc, char **argv) {
         /* Drawing costs time the download needs, so only now and then while testing. */
         uint64_t now = runtime__now();
         bool testing = speed__testing(speed);
+        if (!testing) speed__release_wifi(speed);
         if (!testing || now - speed->drawn_at >= SPEED_REDRAW_MS) {
             speed->drawn_at = now;
             speed__update(speed);
@@ -487,6 +504,7 @@ int speedtest_app_main(int argc, char **argv) {
         else if (result != BRUCE_ERR_TIMEOUT) break;
     }
     speed__stop_job(speed);
+    speed__release_wifi(speed);
     lvgl__end();
     memory__free(speed->up_body);
     memory__free(speed);

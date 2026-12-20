@@ -42,6 +42,7 @@
 #define HTTP_ASYNC__ORIGIN_MAX 128
 #define HTTP_ASYNC__HEADER_NAME_MAX 48
 #define HTTP_ASYNC__MIN_BUFFER 4096
+#define HTTP_ASYNC__BODY_RUN_MS 500
 /* Apps sleep a 10 ms tick between reads, so this caps a stream at about
  * 3 MB/s (8 KB held it to 0.8 MB/s). */
 #define HTTP_ASYNC__STREAM_WINDOW 32768
@@ -87,6 +88,7 @@ typedef struct {
     char header_names[BRUCE_HTTP_ASYNC_MAX_HEADERS][HTTP_ASYNC__HEADER_NAME_MAX];
     size_t header_count;
     http_async__job_t *job;
+    TickType_t body_run_started;
     char location[HTTP_ASYNC__URL_MAX];
     char redirect_url[HTTP_ASYNC__URL_MAX];
 } http_async__worker_t;
@@ -275,6 +277,12 @@ static esp_err_t http_async__event(esp_http_client_event_t *evt) {
             if (fits && !job->stream) (void)http_async__reserve(job, length);
         }
     } else if (evt->event_id == HTTP_EVENT_ON_DATA) {
+        /* Buffered socket reads can keep this worker runnable throughout a
+         * transfer. Block periodically so the CPU's idle task can run. */
+        if (xTaskGetTickCount() - worker->body_run_started >= pdMS_TO_TICKS(HTTP_ASYNC__BODY_RUN_MS)) {
+            vTaskDelay(2); /* Leave at least one full tick for idle. */
+            worker->body_run_started = xTaskGetTickCount();
+        }
         int status = esp_http_client_get_status_code(evt->client);
         bool redirect = http__is_redirect_status(status) && worker->location[0] != '\0';
         if (redirect || job->result != BRUCE_OK || http_async__is_cancelled(job)) return ESP_OK;
@@ -366,6 +374,7 @@ http_async__perform(http_async__worker_t *worker, const char *url, const char *m
         job->result = BRUCE_OK;
         worker->location[0] = '\0';
 
+        worker->body_run_started = xTaskGetTickCount();
         esp_err_t err = esp_http_client_perform(worker->client);
         if (err == ESP_OK) {
             http_async__set_status(job, esp_http_client_get_status_code(worker->client));
