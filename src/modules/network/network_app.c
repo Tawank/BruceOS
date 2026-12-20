@@ -374,6 +374,15 @@ static void network_app__show_error(const char *title, bruce_result_t result) {
 static bruce_result_t network_app__fixed_gui(const netif__info_t *info) {
     enum { ADDRESS, MASK, GATEWAY, DNS, FIELD_COUNT };
     const char *const labels[] = {"IP address", "Subnet mask", "Gateway", "DNS server"};
+    static const bruce_dialog_choice_t presets[] = {
+        {.label = "192.168.4.1/24",  .value = "192.168.4.1" },
+        {.label = "192.168.0.1/24",  .value = "192.168.0.1" },
+        {.label = "192.168.1.1/24",  .value = "192.168.1.1" },
+        {.label = "192.168.77.1/24", .value = "192.168.77.1"},
+        {.label = "192.168.50.1/24", .value = "192.168.50.1"},
+        {.label = "10.42.0.1/24",    .value = "10.42.0.1"   },
+        {.label = "Back"},
+    };
     char values[FIELD_COUNT][BRUCE_NET_IPV4_TEXT_MAX] = {0};
     const uint32_t current[] = {
         info->ip != 0 ? info->ip : 0xc0a80132u,
@@ -382,14 +391,16 @@ static bruce_result_t network_app__fixed_gui(const netif__info_t *info) {
         info->dns,
     };
     /* An AP advertises DNS from the uplink when internet sharing is enabled. */
-    size_t fields = info->kind == BRUCE_NETIF_WIFI_AP ? DNS : FIELD_COUNT;
+    bool ap = info->kind == BRUCE_NETIF_WIFI_AP;
+    bool show_presets = ap || network_app__wired(info->kind);
+    size_t fields = ap ? DNS : FIELD_COUNT;
     for (size_t i = 0; i < fields; ++i) {
         if (current[i] != 0) net__format_ipv4(current[i], values[i], sizeof(values[i]));
     }
 
     size_t selected = 0;
     for (;;) {
-        bruce_dialog_choice_t choices[FIELD_COUNT + 2];
+        bruce_dialog_choice_t choices[FIELD_COUNT + 3];
         char rows[FIELD_COUNT][32];
         bool narrow = display__screen_width() < 200;
         for (size_t i = 0; i < fields; ++i) {
@@ -402,13 +413,34 @@ static bruce_result_t network_app__fixed_gui(const netif__info_t *info) {
                 choices[i] = (bruce_dialog_choice_t){.label = labels[i], .right_text = value};
             }
         }
-        choices[fields] = (bruce_dialog_choice_t){.label = "Save"};
-        choices[fields + 1] = (bruce_dialog_choice_t){.label = "Cancel"};
+        size_t save = fields;
+        if (show_presets) choices[save++] = (bruce_dialog_choice_t){.label = "Subnet presets"};
+        choices[save] = (bruce_dialog_choice_t){.label = "Save"};
+        choices[save + 1] = (bruce_dialog_choice_t){.label = "Cancel"};
         bruce_result_t result = dialog__choice_ex(
-            "Fixed address", info->name, choices, fields + 2, &selected, BRUCE_DIALOG_WINDOW
+            "Fixed address", info->name, choices, save + 2, &selected, BRUCE_DIALOG_WINDOW
         );
         if (result != BRUCE_OK) return result;
-        if (selected == fields + 1) return BRUCE_ERR_CANCELLED;
+        if (selected == save + 1) return BRUCE_ERR_CANCELLED;
+
+        if (show_presets && selected == fields) {
+            size_t preset = 0;
+            result = dialog__choice_ex(
+                "Subnet presets", info->name, presets, sizeof(presets) / sizeof(presets[0]),
+                &preset, BRUCE_DIALOG_WINDOW
+            );
+            if (result == BRUCE_ERR_CANCELLED) continue;
+            if (result != BRUCE_OK) return result;
+            const char *address = presets[preset].value;
+            if (address != NULL) {
+                if (ap || strcmp(values[GATEWAY], values[ADDRESS]) == 0)
+                    strlcpy(values[GATEWAY], address, sizeof(values[GATEWAY]));
+                strlcpy(values[ADDRESS], address, sizeof(values[ADDRESS]));
+                strlcpy(values[MASK], "255.255.255.0", sizeof(values[MASK]));
+                selected = ADDRESS;
+            }
+            continue;
+        }
 
         if (selected < fields) {
             char edited[BRUCE_NET_IPV4_TEXT_MAX];

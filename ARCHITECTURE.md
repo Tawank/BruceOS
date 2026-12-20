@@ -702,6 +702,12 @@ NAT or `netif__set_forwarding()` is on, so a device on Bruce's access point
 can't reach the station's network by default. Changes outlive the app that
 made them, until changed back or the interface is gone.
 
+In **Network → Connections**, the **Fixed address** editor offers **Subnet
+presets** for wired interfaces and the Wi-Fi access point. A preset fills in a
+local IPv4 address and /24 mask. The access point and interfaces using their
+own address as gateway get the new address as gateway. Settings take effect
+when the user selects **Save**.
+
 **Network → Ethernet → Connection info** shows negotiated link speed and
 duplex on the onboard IP101 when the link is up. SDK apps can read the same
 settings with `netif__ethernet_link()` even before the interface has an IP.
