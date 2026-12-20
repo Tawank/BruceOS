@@ -50,6 +50,24 @@ typedef struct {
     uint32_t ip, netmask, gateway, dns; /**< Zero when none. */
 } netif__info_t;
 
+#define BRUCE_NETIF_VLAN_ID_COUNT 4096
+
+typedef struct {
+    uint32_t untagged;
+    uint32_t tagged[BRUCE_NETIF_VLAN_ID_COUNT]; /**< Indexed by outer VLAN ID. */
+} netif__vlan_counters_t;
+
+/**
+ * Read onboard Ethernet receive counters accumulated since boot, modulo 2^32.
+ * Counts complete 802.1Q and 802.1ad outer tags and frames without those tags.
+ * A snapshot can span multiple frame arrivals. Returns unsupported if the
+ * onboard Ethernet driver is unavailable.
+ */
+bruce_result_t netif__ethernet_vlan_counters(netif__vlan_counters_t *out);
+
+/** Read the same counters for a registered Ethernet interface ID from netif__list(). */
+bruce_result_t netif__vlan_counters(int id, netif__vlan_counters_t *out);
+
 /** A fixed address. A zero gateway keeps the interface from becoming the uplink. */
 typedef struct {
     uint32_t ip, netmask, gateway;

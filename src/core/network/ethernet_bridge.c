@@ -8,6 +8,7 @@
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/tcpip.h"
+#include "sdkconfig.h"
 
 typedef struct {
     struct netif *first;
@@ -16,6 +17,48 @@ typedef struct {
 
 static ethernet_bridge__ports_t s_ports; /* TCP/IP thread only. */
 static atomic_bool s_enabled;
+
+typedef struct {
+    _Atomic uint32_t untagged;
+    _Atomic uint32_t tagged[BRUCE_NETIF_VLAN_ID_COUNT];
+} ethernet_bridge__vlan_counts_t;
+
+static ethernet_bridge__vlan_counts_t *ethernet_bridge__vlan_port(bruce_netif_kind_t kind) {
+#if CONFIG_IDF_TARGET_ESP32P4 && CONFIG_ETH_USE_ESP32_EMAC
+    static ethernet_bridge__vlan_counts_t onboard;
+    if (kind == BRUCE_NETIF_ETHERNET) return &onboard;
+#endif
+#if CONFIG_SOC_USB_OTG_SUPPORTED
+    static ethernet_bridge__vlan_counts_t usb;
+    if (kind == BRUCE_NETIF_USB_ETHERNET) return &usb;
+#endif
+    (void)kind;
+    return NULL;
+}
+
+static void ethernet_bridge__count_vlan(bruce_netif_kind_t kind, const uint8_t *frame, size_t length) {
+    if (length < 14) return;
+    ethernet_bridge__vlan_counts_t *port = ethernet_bridge__vlan_port(kind);
+    if (port == NULL) return;
+
+    uint16_t ethertype = ((uint16_t)frame[12] << 8) | frame[13];
+    if (ethertype == 0x8100 || ethertype == 0x88a8) {
+        if (length < 18) return;
+        uint16_t vid = ((uint16_t)(frame[14] & 0x0f) << 8) | frame[15];
+        atomic_fetch_add_explicit(&port->tagged[vid], 1, memory_order_relaxed);
+    } else {
+        atomic_fetch_add_explicit(&port->untagged, 1, memory_order_relaxed);
+    }
+}
+
+bruce_result_t ethernet_bridge__vlan_counters(bruce_netif_kind_t kind, netif__vlan_counters_t *out) {
+    const ethernet_bridge__vlan_counts_t *port = ethernet_bridge__vlan_port(kind);
+    if (port == NULL) return BRUCE_ERR_UNSUPPORTED;
+    out->untagged = atomic_load_explicit(&port->untagged, memory_order_relaxed);
+    for (size_t vid = 0; vid < BRUCE_NETIF_VLAN_ID_COUNT; ++vid)
+        out->tagged[vid] = atomic_load_explicit(&port->tagged[vid], memory_order_relaxed);
+    return BRUCE_OK;
+}
 
 static esp_err_t ethernet_bridge__clear_default_on_tcpip(void *context) {
     (void)context;
@@ -54,8 +97,9 @@ static err_t ethernet_bridge__forward(struct pbuf *packet, struct netif *source)
     return ERR_OK;
 }
 
-esp_err_t ethernet_bridge__receive(esp_netif_t *source, void *frame, size_t length) {
+esp_err_t ethernet_bridge__receive(esp_netif_t *source, bruce_netif_kind_t kind, void *frame, size_t length) {
     if (frame == NULL) return ESP_ERR_INVALID_ARG;
+    ethernet_bridge__count_vlan(kind, frame, length);
     if (!atomic_load(&s_enabled)) return esp_netif_receive(source, frame, length, NULL);
 
     /* IEEE bridge-local control traffic stays on its own link. */

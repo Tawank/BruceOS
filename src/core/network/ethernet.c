@@ -1,5 +1,6 @@
 #include "ethernet.h"
 
+#include "core_sdk/netif.h"
 #include "sdkconfig.h"
 
 #if CONFIG_IDF_TARGET_ESP32P4 && CONFIG_ETH_USE_ESP32_EMAC
@@ -19,6 +20,11 @@
 static const char *const TAG = "ethernet";
 static esp_eth_handle_t s_driver;
 static esp_netif_t *s_netif;
+bruce_result_t netif__ethernet_vlan_counters(netif__vlan_counters_t *out) {
+    if (out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (s_driver == NULL) return BRUCE_ERR_UNSUPPORTED;
+    return ethernet_bridge__vlan_counters(BRUCE_NETIF_ETHERNET, out);
+}
 
 bool ethernet__link_info(esp_netif_t *netif, unsigned *speed_mbps, bool *full_duplex) {
     if (s_driver == NULL || netif != s_netif || !esp_netif_is_netif_up(netif)) return false;
@@ -45,7 +51,7 @@ bool ethernet__set_promiscuous(bool enabled) {
 static esp_err_t ethernet__receive(esp_eth_handle_t driver, uint8_t *frame, uint32_t length, void *netif, void *info) {
     (void)driver;
     (void)info;
-    return ethernet_bridge__receive(netif, frame, length);
+    return ethernet_bridge__receive(netif, BRUCE_NETIF_ETHERNET, frame, length);
 }
 
 static void ethernet__link_event(void *arg, esp_event_base_t base, int32_t event_id, void *data) {
@@ -142,6 +148,10 @@ failed:
 }
 
 #else
+
+bruce_result_t netif__ethernet_vlan_counters(netif__vlan_counters_t *out) {
+    return out == NULL ? BRUCE_ERR_INVALID_ARGUMENT : BRUCE_ERR_UNSUPPORTED;
+}
 
 void ethernet__start(void) {}
 bool ethernet__link_info(esp_netif_t *netif, unsigned *speed_mbps, bool *full_duplex) {

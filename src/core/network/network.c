@@ -520,6 +520,16 @@ bool netif__ethernet_link(int id, unsigned *speed_mbps, bool *full_duplex) {
     return available;
 }
 
+bruce_result_t netif__vlan_counters(int id, netif__vlan_counters_t *out) {
+    if (out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (s_network_mutex == NULL) return BRUCE_ERR_NOT_FOUND;
+    network__lock();
+    const network__entry_t *entry = network__entry_locked(id);
+    bruce_result_t result = entry != NULL ? ethernet_bridge__vlan_counters(entry->kind, out) : BRUCE_ERR_NOT_FOUND;
+    network__unlock();
+    return result;
+}
+
 int netif__uplink(void) {
     if (s_network_mutex == NULL) return -1;
     network__lock();

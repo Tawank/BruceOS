@@ -344,7 +344,7 @@ static void usb_ethernet__deliver(const uint8_t *data, int length) {
     void *frame = malloc(length);
     if (frame == NULL) return;
     memcpy(frame, data, length);
-    (void)ethernet_bridge__receive(s_eth.netif, frame, length);
+    (void)ethernet_bridge__receive(s_eth.netif, BRUCE_NETIF_USB_ETHERNET, frame, length);
 }
 
 /* An NTB16: its header, then a chain of datagram pointer tables (NDPs),

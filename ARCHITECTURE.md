@@ -712,6 +712,14 @@ when the user selects **Save**.
 duplex on the onboard IP101 when the link is up. SDK apps can read the same
 settings with `netif__ethernet_link()` even before the interface has an IP.
 
+**Network → Ethernet → VLAN Monitor** shows separate receive counters for
+onboard and USB Ethernet. It reports untagged frames and outer VLAN IDs for
+802.1Q and 802.1ad frames seen by each driver since boot. It uses each port's
+existing receive filter and forwarding configuration. A USB adapter must
+pass tags through to the driver to have them counted. The terminal command
+`network vlan [eth0|usb0]` and SDK function `netif__vlan_counters()` read the
+same counters.
+
 On the T-Display-P4, **Network → Connections → Ethernet bridge** (or
 `network bridge on`) forwards Ethernet frames between `eth0` and `usb0`.
 The USB Ethernet adapter must accept the promiscuous packet filter. Stop

@@ -13,7 +13,8 @@
       }
     },
     "Ethernet@ethernet": {
-      "Connection info@ip-network": "network info ethernet"
+      "Connection info@ip-network": "network info ethernet",
+      "VLAN Monitor@view-list": "network vlan"
     },
     "Cellular@signal-cellular-3": {
       "Mobile data@cellphone": "network mobile",
