@@ -649,11 +649,13 @@ static int ssh_app__gui(void) {
     const bruce_dialog_choice_t choices[] = {
         {.label = "Enter hostname or IP"},
         {.label = "Choose local device"},
+        {.label = "Back"},
     };
     size_t selected = 0;
-    bruce_result_t result = dialog__choice_ex("SSH", "Remote host", choices, 2, &selected, BRUCE_DIALOG_WINDOW);
+    bruce_result_t result = dialog__choice_ex("SSH", "Remote host", choices, 3, &selected, BRUCE_DIALOG_WINDOW);
     if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
     char host[SSH_APP_HOST_MAX], username[SSH_APP_USERNAME_MAX], port_text[8];
+    if (selected == 2) return BRUCE_OK;
     result = selected == 0 ? dialog__text_input("SSH", "Remote host", NULL, false, host, sizeof(host))
                            : network_devices__pick(host, sizeof(host));
     if (result == BRUCE_OK) result = dialog__text_input("SSH", "Username", NULL, false, username, sizeof(username));
