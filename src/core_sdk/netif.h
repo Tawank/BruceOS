@@ -80,6 +80,9 @@ int netif__list(netif__info_t *out, size_t capacity);
  */
 bruce_result_t netif__get(int id, netif__info_t *out);
 
+/** Returns negotiated Ethernet link settings when available. Both outputs are required. */
+bool netif__ethernet_link(int id, unsigned *speed_mbps, bool *full_duplex);
+
 /** @brief The uplink's id, or -1 when Bruce is offline. Not permission-gated. */
 int netif__uplink(void);
 

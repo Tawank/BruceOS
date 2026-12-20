@@ -18,6 +18,23 @@
 
 static const char *const TAG = "ethernet";
 static esp_eth_handle_t s_driver;
+static esp_netif_t *s_netif;
+
+bool ethernet__link_info(esp_netif_t *netif, unsigned *speed_mbps, bool *full_duplex) {
+    if (s_driver == NULL || netif != s_netif || !esp_netif_is_netif_up(netif)) return false;
+
+    eth_speed_t speed;
+    eth_duplex_t duplex;
+    if (esp_eth_ioctl(s_driver, ETH_CMD_G_SPEED, &speed) != ESP_OK ||
+        esp_eth_ioctl(s_driver, ETH_CMD_G_DUPLEX_MODE, &duplex) != ESP_OK ||
+        !esp_netif_is_netif_up(netif)) return false;
+    if (speed != ETH_SPEED_10M && speed != ETH_SPEED_100M) return false;
+    if (duplex != ETH_DUPLEX_HALF && duplex != ETH_DUPLEX_FULL) return false;
+
+    *speed_mbps = speed == ETH_SPEED_100M ? 100 : 10;
+    *full_duplex = duplex == ETH_DUPLEX_FULL;
+    return true;
+}
 
 bool ethernet__bridge_available(void) { return s_driver != NULL; }
 
@@ -106,6 +123,7 @@ void ethernet__start(void) {
     if (error != ESP_OK) goto failed;
     error = esp_eth_start(driver);
     if (error == ESP_OK) {
+        s_netif = netif;
         s_driver = driver;
         return;
     }
@@ -126,6 +144,12 @@ failed:
 #else
 
 void ethernet__start(void) {}
+bool ethernet__link_info(esp_netif_t *netif, unsigned *speed_mbps, bool *full_duplex) {
+    (void)netif;
+    (void)speed_mbps;
+    (void)full_duplex;
+    return false;
+}
 bool ethernet__bridge_available(void) { return false; }
 bool ethernet__set_promiscuous(bool enabled) { (void)enabled; return false; }
 

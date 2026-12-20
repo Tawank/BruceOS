@@ -510,6 +510,16 @@ bruce_result_t netif__get(int id, netif__info_t *out) {
     return found ? BRUCE_OK : BRUCE_ERR_NOT_FOUND;
 }
 
+bool netif__ethernet_link(int id, unsigned *speed_mbps, bool *full_duplex) {
+    if (s_network_mutex == NULL || speed_mbps == NULL || full_duplex == NULL) return false;
+    network__lock();
+    const network__entry_t *entry = network__entry_locked(id);
+    bool available = entry != NULL && entry->kind == BRUCE_NETIF_ETHERNET &&
+                     ethernet__link_info(entry->netif, speed_mbps, full_duplex);
+    network__unlock();
+    return available;
+}
+
 int netif__uplink(void) {
     if (s_network_mutex == NULL) return -1;
     network__lock();

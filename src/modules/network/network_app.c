@@ -311,13 +311,19 @@ typedef struct {
     int count;
     int choice;
     bool bridge;
+    int link_id;
+    unsigned link_speed;
+    bool full_duplex;
 } network_app__snapshot_t;
 
-static void network_app__snapshot(network_app__snapshot_t *snapshot) {
+static void network_app__snapshot(network_app__snapshot_t *snapshot, int link_id) {
     memset(snapshot, 0, sizeof(*snapshot));
     snapshot->count = netif__list(snapshot->shown, BRUCE_NETIF_MAX);
     snapshot->choice = netif__uplink_choice();
     snapshot->bridge = netif__bridge_enabled();
+    snapshot->link_id = link_id;
+    if (link_id >= 0)
+        netif__ethernet_link(link_id, &snapshot->link_speed, &snapshot->full_duplex);
 }
 
 /* Field by field: the structs' padding is not cleared. */
@@ -332,8 +338,10 @@ static bruce_result_t network_app__changed_poll(void *context, bool *out_complet
     const network_app__snapshot_t *shown = context;
     network_app__snapshot_t *now = malloc(sizeof(*now));
     if (now == NULL) return BRUCE_OK;
-    network_app__snapshot(now);
-    bool changed = now->count != shown->count || now->choice != shown->choice || now->bridge != shown->bridge;
+    network_app__snapshot(now, shown->link_id);
+    bool changed = now->count != shown->count || now->choice != shown->choice ||
+                   now->bridge != shown->bridge || now->link_speed != shown->link_speed ||
+                   now->full_duplex != shown->full_duplex;
     for (int i = 0; !changed && i < now->count; ++i)
         changed = !network_app__same(&now->shown[i], &shown->shown[i]);
     *out_complete = changed;
@@ -467,7 +475,7 @@ typedef struct {
     network_app__snapshot_t snapshot;
     netif__info_t info;
     char state[16], address[24], gateway[BRUCE_NET_IPV4_TEXT_MAX], dns[BRUCE_NET_IPV4_TEXT_MAX], mac[18];
-    char ssid[33];
+    char ssid[33], link[32];
     char address_label[24], share_label[24], message[48];
     bruce_dialog_choice_t choices[12];
     network_app__row_t rows[12];
@@ -480,7 +488,7 @@ static int network_app__interface_gui(int id) {
     size_t selected = 0;
     int exit_result = BRUCE_OK;
     for (;;) {
-        network_app__snapshot(&screen->snapshot);
+        network_app__snapshot(&screen->snapshot, id);
         netif__info_t *info = &screen->info;
         if (netif__get(id, info) != BRUCE_OK) break; /* Gone: Wi-Fi turned off, adapter unplugged. */
         const char *title = network_app__kind_label(info->kind);
@@ -511,6 +519,13 @@ static int network_app__interface_gui(int id) {
         choices[count++] = (bruce_dialog_choice_t){__VA_ARGS__};                                             \
     } while (0)
         NETWORK_APP__ROW(NETWORK_APP__ROW_INFO, .label = "Status", .right_text = screen->state);
+        if (screen->snapshot.link_speed != 0) {
+            snprintf(
+                screen->link, sizeof(screen->link), "%u Mbps, %s duplex",
+                screen->snapshot.link_speed, screen->snapshot.full_duplex ? "full" : "half"
+            );
+            NETWORK_APP__ROW(NETWORK_APP__ROW_INFO, .label = "Link", .right_text = screen->link);
+        }
         const char *ssid = ap ? wifi__get_ap_ssid()
                               : info->kind == BRUCE_NETIF_WIFI_STATION && wifi__is_connected()
                                     ? wifi__get_ssid() : NULL;
@@ -660,7 +675,7 @@ static int network_app__list_gui(void) {
     size_t selected = 0;
     int exit_result = BRUCE_OK;
     for (;;) {
-        network_app__snapshot(&screen->snapshot);
+        network_app__snapshot(&screen->snapshot, -1);
         const netif__info_t *list = screen->snapshot.shown;
         int count = screen->snapshot.count;
         const netif__info_t *uplink = NULL;

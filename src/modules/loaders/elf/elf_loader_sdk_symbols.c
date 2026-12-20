@@ -2401,6 +2401,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     /* Network interfaces */
     ESP_ELFSYM_EXPORT(netif__list),
     ESP_ELFSYM_EXPORT(netif__get),
+    ESP_ELFSYM_EXPORT(netif__ethernet_link),
     ESP_ELFSYM_EXPORT(netif__uplink),
     ESP_ELFSYM_EXPORT(netif__uplink_choice),
     ESP_ELFSYM_EXPORT(netif__set_uplink),

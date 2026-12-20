@@ -702,6 +702,10 @@ NAT or `netif__set_forwarding()` is on, so a device on Bruce's access point
 can't reach the station's network by default. Changes outlive the app that
 made them, until changed back or the interface is gone.
 
+**Network → Ethernet → Connection info** shows negotiated link speed and
+duplex on the onboard IP101 when the link is up. SDK apps can read the same
+settings with `netif__ethernet_link()` even before the interface has an IP.
+
 On the T-Display-P4, **Network → Connections → Ethernet bridge** (or
 `network bridge on`) forwards Ethernet frames between `eth0` and `usb0`.
 The USB Ethernet adapter must accept the promiscuous packet filter. Stop
