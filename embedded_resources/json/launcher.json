@@ -1,23 +1,23 @@
 {
   "Network@lan": {
     "WiFi@wifi": {
-      "$WIFI_CONNECT_TEXT": "BG=1 wifi toggle",
-      "$WIFI_AP_CONNECT_TEXT": "BG=1 wifi ap toggle",
-      "Scan": "wifi scan",
-      "WiFi info": "network info wifi",
-      "Access point info": "network info ap",
-      "Wifi Atks": {
-        "Target Atks": "wifiatks target",
-        "Karma Attack": "wifiatks karma",
-        "Beacon SPAM": "wifiatks beacon"
+      "$WIFI_CONNECT_TEXT@wifi": "BG=1 wifi toggle",
+      "$WIFI_AP_CONNECT_TEXT@access-point": "BG=1 wifi ap toggle",
+      "Scan@magnify": "wifi scan",
+      "WiFi info@ip-network": "network info wifi",
+      "Access point info@router-network": "network info ap",
+      "Wifi Atks@wifi-strength-alert": {
+        "Target Atks@crosshairs": "wifiatks target",
+        "Karma Attack@wifi-strength-alert": "wifiatks karma",
+        "Beacon SPAM@antenna": "wifiatks beacon"
       }
     },
     "Ethernet@ethernet": {
-      "Connection info": "network info ethernet"
+      "Connection info@ip-network": "network info ethernet"
     },
     "Cellular@signal-cellular-3": {
-      "Mobile data": "network mobile",
-      "Connection info": "network info cellular"
+      "Mobile data@cellphone": "network mobile",
+      "Connection info@ip-network": "network info cellular"
     },
     "Connections@ip-network": "network",
     "Network devices@lan-connect": "network devices",
@@ -28,22 +28,22 @@
     "SSH@lock": "ssh"
   },
   "Bluetooth@bluetooth": {
-    "BLE scan": "bluetooth scan",
-    "BLE remote": "bluetooth remote",
+    "BLE scan@magnify": "bluetooth scan",
+    "BLE remote@remote-tv": "bluetooth remote",
     "HID Device@keyboard": "input_bridge bt",
-    "Media commands": "input_bridge bt --keys media"
+    "Media commands@playlist-music": "input_bridge bt --keys media"
   },
   "Infrared@infrared": {
-    "Learn remote": "ir learn_remote",
+    "Learn remote@record": "ir learn_remote",
     "Remotes@remote-tv": "remote ir",
-    "TV-B-Gone": "ir tvbgone",
-    "IR jammer": "ir jam",
-    "Transmit file": "ir tx_pick_file"
+    "TV-B-Gone@power": "ir tvbgone",
+    "IR jammer@infrared": "ir jam",
+    "Transmit file@send": "ir tx_pick_file"
   },
   "NRF24@radio-handheld": {
-    "Spectrum scan": "nrf24 scan",
-    "Radio status": "nrf24 status",
-    "Information": "nrf24 info"
+    "Spectrum scan@chart-line": "nrf24 scan",
+    "Radio status@square-activity": "nrf24 status",
+    "Information@file-document": "nrf24 info"
   },
   "RF@antenna": {
     "Scan@antenna": "rf scan",
@@ -61,24 +61,24 @@
     "Serial Monitor@lan-connect": "serialmon"
   },
   "Config@cog": {
-    "Display & UI": "config display",
-    "Launcher": "launcher config",
-    "LED Config": "config led",
-    "Audio Config": "config audio",
-    "System Config": {
-      "$INSTANT_BOOT_TEXT": "BG=1 config system instant-boot toggle",
-      "$WIFI_STARTUP_TEXT": "BG=1 config system wifi-startup toggle",
-      "Startup Apps": "config system startup",
-      "Clock": "config system clock",
-      "Advanced": {
-        "Factory reset": "config system reset_defaults confirm"
+    "Display & UI@brightness": "config display",
+    "Launcher@view-grid": "launcher config",
+    "LED Config@lightbulb": "config led",
+    "Audio Config@volume-high": "config audio",
+    "System Config@cog": {
+      "$INSTANT_BOOT_TEXT@fast-forward": "BG=1 config system instant-boot toggle",
+      "$WIFI_STARTUP_TEXT@wifi": "BG=1 config system wifi-startup toggle",
+      "Startup Apps@application-array": "config system startup",
+      "Clock@clock-outline": "config system clock",
+      "Advanced@file-cog": {
+        "Factory reset@rotate": "config system reset_defaults confirm"
       }
     },
-    "Power": "config power",
-    "Install App Store": "appstore install",
-    "App Settings": "appsettings",
-    "Partitions": "bparted",
-    "About": "config about"
+    "Power@power": "config power",
+    "Install App Store@plus": "appstore install",
+    "App Settings@file-cog": "appsettings",
+    "Partitions@sd": "bparted",
+    "About@file-document": "config about"
   },
   "Apps@apps": "apps"
 }
