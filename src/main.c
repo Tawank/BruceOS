@@ -160,7 +160,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"bluetooth_hid_host",   "Connect a Bluetooth keyboard or gamepad to Bruce",          "Radio",   bluetooth_hid_host_app_main,  0,     false},
     {"device_bus",           "Inspect device buses",                                      "Radio",   device_bus_app_main,          3072,  false},
     {"hal",                  "List the board's hardware devices and their state",          "Radio",   hal_app_main,                 3072,  false},
-    {"gps",                  "Show the GPS position",                                     "Radio",   gps_app_main,                 0,     false},
+    {"gps",                  "Show GPS status or record a GPX track",                      "Radio",   gps_app_main,                 6144,  true },
     {"input",                "Inspect input devices",                                     "Radio",   input_app_main,               3072,  false},
     {"ir",                   "Control infrared devices",                                  "Radio",   ir_app_main,                  0,     false},
     {"nrf24",                "Control NRF24 radios",                                      "Radio",   nrf24_app_main,               0,     false},

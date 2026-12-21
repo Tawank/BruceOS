@@ -57,6 +57,10 @@
   "Clock@clock-outline": "clock",
   "Task Manager@square-activity": "process list",
   "Others@chart-donut-variant": {
+    "GPS@crosshairs-gps": {
+      "GPS Tracker@crosshairs-gps": "gps tracker",
+      "Status@square-activity": "gps status"
+    },
     "Recorder@microphone": "recorder",
     "USB@usb": "config usb",
     "Input Bridge@keyboard": "input_bridge",

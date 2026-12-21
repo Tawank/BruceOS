@@ -398,6 +398,7 @@ idf_component_register(SRCS
                     "modules/remote/remote_file.c"
                     "modules/remote/remote_listen.c"
                     "modules/gps/gps_app.c"
+                    "modules/gps/gps_tracker_app.c"
                     "modules/serialmon/serialmon_app.c"
                     "modules/signalmon/signalmon_app.c"
                     "modules/bparted/bparted_app.c"
@@ -834,7 +835,7 @@ target_include_directories(bruce_sdk_builtin_remote_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/remote")
 
-add_library(bruce_sdk_builtin_gps_check OBJECT "modules/gps/gps_app.c")
+add_library(bruce_sdk_builtin_gps_check OBJECT "modules/gps/gps_app.c" "modules/gps/gps_tracker_app.c")
 target_include_directories(bruce_sdk_builtin_gps_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/gps")
