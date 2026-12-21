@@ -68,6 +68,43 @@ cJSON *external_modules__config_get(const char *id) {
     return copy;
 }
 
+/* Only externally owned signal pins are exclusive. Bus pins belong to HAL. */
+static size_t external_config__pins(const char *id, const cJSON *profile, int pins[2]) {
+    const char *roles[2];
+    if (strcmp(id, "gps") == 0 || strcmp(id, "uart") == 0 || strcmp(id, "ch9329") == 0) {
+        roles[0] = "rx";
+        roles[1] = "tx";
+    } else if (strcmp(id, "radio") == 0 || strcmp(id, "spi") == 0) {
+        roles[0] = "cs";
+        roles[1] = strcmp(id, "radio") == 0 ? "control" : NULL;
+    } else {
+        return 0;
+    }
+    size_t count = 0;
+    for (size_t i = 0; i < 2 && roles[i] != NULL; ++i) {
+        int pin;
+        if (external_modules__config_int(profile, roles[i], &pin) && pin >= 0) pins[count++] = pin;
+    }
+    return count;
+}
+
+static bool external_config__conflict(const cJSON *devices, const char *id, const cJSON *profile) {
+    int pins[2];
+    size_t count = external_config__pins(id, profile, pins);
+    const cJSON *other;
+    cJSON_ArrayForEach(other, devices) {
+        if (strcmp(id, other->string) == 0) continue;
+        int other_pins[2];
+        size_t other_count = external_config__pins(other->string, other, other_pins);
+        for (size_t i = 0; i < count; ++i) {
+            for (size_t j = 0; j < other_count; ++j) {
+                if (pins[i] == other_pins[j]) return true;
+            }
+        }
+    }
+    return false;
+}
+
 bruce_result_t external_modules__config_set(const char *id, cJSON *profile) {
     if (s_lock == NULL) {
         cJSON_Delete(profile);
@@ -77,7 +114,9 @@ bruce_result_t external_modules__config_set(const char *id, cJSON *profile) {
     cJSON *root = external_config__load();
     cJSON *devices = cJSON_GetObjectItemCaseSensitive(root, "devices");
     bruce_result_t result = BRUCE_ERR_IO;
-    if (devices != NULL) {
+    if (profile != NULL && external_config__conflict(devices, id, profile)) {
+        result = BRUCE_ERR_BUSY;
+    } else if (devices != NULL) {
         cJSON_DeleteItemFromObjectCaseSensitive(devices, id);
         if (profile == NULL || cJSON_AddItemToObject(devices, id, profile)) {
             profile = NULL;
@@ -90,9 +129,9 @@ bruce_result_t external_modules__config_set(const char *id, cJSON *profile) {
     return result;
 }
 
-cJSON *external_modules__config_gps(int rx, int tx, int baud) {
+cJSON *external_modules__config_uart(const char *type, int rx, int tx, int baud) {
     cJSON *profile = cJSON_CreateObject();
-    if (cJSON_AddStringToObject(profile, "type", "gps") && cJSON_AddNumberToObject(profile, "rx", rx) &&
+    if (cJSON_AddStringToObject(profile, "type", type) && cJSON_AddNumberToObject(profile, "rx", rx) &&
         cJSON_AddNumberToObject(profile, "tx", tx) && cJSON_AddNumberToObject(profile, "baud", baud)) return profile;
     cJSON_Delete(profile);
     return NULL;

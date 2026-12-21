@@ -510,6 +510,20 @@ The T-Embed CC1101 uses its board-defined radio routing. Radio detection
 checks the configured hardware after restart. A detected CC1101 appears in
 RF, and the NRF24 app uses the HAL device named `nrf24`.
 
+**UART** and **CH9329** reuse the board's exposed UART connector. The
+preset supplies the GPIO pair and UART controller. Custom settings let the
+user swap RX and TX and set the baud rate. CH9329 defaults to 9600 baud
+and its test queries chip information at address 0. The UART test checks
+that the configured controller can open.
+
+**SPI** uses the board's exposed SD SPI bus. The user selects a chip select
+from the board's wiring and sets clock and mode. Its test opens and closes
+the configured endpoint on the shared bus. After reboot, HAL consumers find
+these profiles as `uart`, `spi`, and `ch9329`. UART consumers use
+`hal_uart_open()`. The `spi` endpoint supplies a
+`spi_device_interface_config_t` in its HAL config for `hal_spi_open()`.
+Profiles that would claim the same exclusive GPIO cannot be saved together.
+
 External device profiles share `/config/external-modules.conf`, a versioned
 JSON object with the board ID and a `devices` map keyed by profile ID. Each
 entry has a `type` and its own settings. Profile edits preserve other entries.

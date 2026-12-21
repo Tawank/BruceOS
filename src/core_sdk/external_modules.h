@@ -60,3 +60,30 @@ typedef struct {
 
 /** Lists distinct pins exposed by the board's wiring presets. */
 size_t external_modules__pins(bruce_external_pin_info_t *out, size_t capacity);
+
+typedef enum {
+    BRUCE_EXTERNAL_UART,
+    BRUCE_EXTERNAL_SPI,
+    BRUCE_EXTERNAL_CH9329,
+} bruce_external_port_t;
+
+typedef struct {
+    int rx, tx, baud;             /**< UART and CH9329, from Bruce's perspective. */
+    int sck, mosi, miso, cs;       /**< SPI. Bus pins come from board wiring. */
+    int alternate_cs;            /**< Second board CS option, or -1. */
+    int clock_khz, mode;           /**< SPI clock and mode (0–3). */
+} bruce_external_port_wiring_t;
+
+/** Board connector defaults. Returns NULL when there is no suitable preset. */
+const char *external_modules__port_preset(bruce_external_port_t type, bruce_external_port_wiring_t *out);
+
+/** Returns wiring selected for the next boot. */
+bool external_modules__port_saved(bruce_external_port_t type, bruce_external_port_wiring_t *out);
+
+/** Saves wiring for the next boot. NULL disables the profile. Requires config permission. */
+bruce_result_t external_modules__port_save(bruce_external_port_t type, const bruce_external_port_wiring_t *wiring);
+
+/** Checks the active HAL registration. For CH9329, also queries chip information over UART.
+ * Requires config permission.
+ */
+bruce_result_t external_modules__port_status(bruce_external_port_t type);

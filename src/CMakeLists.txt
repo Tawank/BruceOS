@@ -139,6 +139,7 @@ idf_component_register(SRCS
                     "core/external_modules/external_config.c"
                     "core/external_modules/external_gps.c"
                     "core/external_modules/external_radio.c"
+                    "core/external_modules/external_ports.c"
                     "core/haptic/haptic.c"
                     "core/device/keyboard_light.c"
                     "core/led/led.c"

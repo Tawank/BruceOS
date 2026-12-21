@@ -32,4 +32,5 @@ void external_modules__init(void) {
     external_modules__config_init();
     external_modules__gps_init();
     external_modules__radio_init();
+    external_modules__ports_init();
 }

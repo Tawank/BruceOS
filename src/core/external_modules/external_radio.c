@@ -39,12 +39,6 @@ const char *external_modules__radio_preset(bruce_radio_wiring_t *out) {
     return hal__wiring_preset("spi-radio", 0)->label;
 }
 
-bool external_modules__radio_overlaps_gps(const bruce_gps_wiring_t *gps) {
-    bruce_radio_wiring_t pins;
-    return external_modules__radio_preset(&pins) != NULL &&
-           (gps->rx == pins.cs || gps->rx == pins.control || gps->tx == pins.cs || gps->tx == pins.control);
-}
-
 bool external_modules__radio_saved(bruce_external_radio_t *out_radio, bool *out_swap) {
     bruce_radio_wiring_t pins;
     if (out_radio == NULL || out_swap == NULL || !external_modules__radio_preset(&pins)) return false;
@@ -73,8 +67,6 @@ bruce_result_t external_modules__radio_save(bruce_external_radio_t radio, bool s
     if (!external_modules__radio_preset(&pins)) return BRUCE_ERR_UNSUPPORTED;
     if (radio == BRUCE_EXTERNAL_RADIO_DISABLED) return external_modules__config_set("radio", NULL);
     if (!external_modules__radio_valid(radio)) return BRUCE_ERR_INVALID_ARGUMENT;
-    bruce_gps_wiring_t gps;
-    if (external_modules__gps_saved(&gps) && external_modules__radio_overlaps_gps(&gps)) return BRUCE_ERR_BUSY;
     cJSON *profile = external_modules__config_radio(s_names[radio], swap ? pins.control : pins.cs,
                                                    swap ? pins.cs : pins.control);
     return profile != NULL ? external_modules__config_set("radio", profile) : BRUCE_ERR_NO_MEMORY;

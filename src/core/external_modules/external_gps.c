@@ -85,14 +85,8 @@ bruce_result_t external_modules__gps_save(const bruce_gps_wiring_t *wiring) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_CONFIG);
     if (permission != BRUCE_OK) return permission;
     if (external_modules__gps_preset(NULL) == NULL) return BRUCE_ERR_UNSUPPORTED;
-    if (wiring != NULL) {
-        if (!external_modules__gps_wiring_valid(wiring)) return BRUCE_ERR_INVALID_ARGUMENT;
-        bruce_external_radio_t radio;
-        bool swap;
-        if (external_modules__radio_saved(&radio, &swap) && external_modules__radio_overlaps_gps(wiring))
-            return BRUCE_ERR_BUSY;
-    }
-    cJSON *profile = wiring != NULL ? external_modules__config_gps(wiring->rx, wiring->tx, wiring->baud) : NULL;
+    if (wiring != NULL && !external_modules__gps_wiring_valid(wiring)) return BRUCE_ERR_INVALID_ARGUMENT;
+    cJSON *profile = wiring != NULL ? external_modules__config_uart("gps", wiring->rx, wiring->tx, wiring->baud) : NULL;
     if (wiring != NULL && profile == NULL) return BRUCE_ERR_NO_MEMORY;
     return external_modules__config_set("gps", profile);
 }
@@ -101,6 +95,9 @@ void external_modules__gps_init(void) {
     bruce_gps_wiring_t wiring;
     if (external_modules__gps_saved(&wiring)) {
         external_modules__describe_gps(&s_external, &wiring);
+        for (size_t i = 0; i < s_external.device.pin_count; ++i) {
+            if (hal__pin_owner(&s_external.pins[i].pin) != NULL) return;
+        }
         (void)hal__register_external(&s_external.device);
     }
 }
