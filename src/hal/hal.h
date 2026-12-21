@@ -170,6 +170,9 @@ bool hal_pin_equal(const hal_pin_t *first, const hal_pin_t *second);
 /* Returns the device that owns a declared pin, ignoring signal polarity. */
 const hal_device_t *hal__pin_owner(const hal_pin_t *pin);
 
+/* Returns the device that owns an address on a given I2C bus. */
+const hal_device_t *hal__i2c_address_owner(const hal_device_t *bus, uint16_t address);
+
 extern const hal_board_t hal_board;
 
 /* ---- Using devices --------------------------------------------------------- */
@@ -178,7 +181,8 @@ extern const hal_board_t hal_board;
 void hal__init(void);
 
 /* Registers and probes a configured device after hal__init(), during boot.
- * The descriptor and its state must live for the firmware's lifetime. */
+ * The descriptor and its state must live for the firmware's lifetime.
+ * Returns BRUCE_ERR_BUSY if a declared pin or I2C address is already claimed. */
 bruce_result_t hal__register_external(const hal_device_t *device);
 
 /* NULL when no built-in or configured device has this name. */

@@ -109,6 +109,17 @@ void hal__init(void) {
              (unsigned)s_order_count);
 }
 
+static bool hal__external_conflict(const hal_device_t *device) {
+    for (size_t i = 0; i < device->pin_count; ++i) {
+        if (hal__pin_owner(&device->pins[i].pin) != NULL) return true;
+    }
+    const hal_device_t *bus = device->bus;
+    if (bus != NULL && bus->driver != NULL && bus->driver->class_id == HAL_CLASS_I2C) {
+        return hal__i2c_address_owner(bus, device->address) != NULL;
+    }
+    return false;
+}
+
 bruce_result_t hal__register_external(const hal_device_t *device) {
     if (device == NULL || device->name == NULL || device->state == NULL ||
         device->state->state != HAL_STATE_PENDING) return BRUCE_ERR_INVALID_ARGUMENT;
@@ -121,6 +132,8 @@ bruce_result_t hal__register_external(const hal_device_t *device) {
         result = BRUCE_ERR_ALREADY_EXISTS;
     } else if (s_external_count == HAL__EXTERNAL_MAX) {
         result = BRUCE_ERR_RESOURCE_LIMIT;
+    } else if (hal__external_conflict(device)) {
+        result = BRUCE_ERR_BUSY;
     } else if (!hal__probe(device)) {
         result = BRUCE_ERR_BUSY;
     } else {
@@ -188,6 +201,15 @@ const hal_device_t *hal__pin_owner(const hal_pin_t *pin) {
         for (size_t j = 0; j < device->pin_count; ++j) {
             if (hal_pin_equal(pin, &device->pins[j].pin)) return device;
         }
+    }
+    return NULL;
+}
+
+const hal_device_t *hal__i2c_address_owner(const hal_device_t *bus, uint16_t address) {
+    if (bus == NULL) return NULL;
+    for (size_t i = 0; i < hal__device_count(); ++i) {
+        const hal_device_t *device = hal__device_at(i);
+        if (device->bus == bus && device->address == address) return device;
     }
     return NULL;
 }

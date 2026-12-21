@@ -16,6 +16,12 @@
 
 static StaticSemaphore_t s_lock_storage;
 static SemaphoreHandle_t s_lock;
+static int s_i2c_pins[] = {-1, -1};
+
+void external_modules__config_i2c_pins(int sda, int scl) {
+    s_i2c_pins[0] = sda;
+    s_i2c_pins[1] = scl;
+}
 
 static cJSON *external_config__load(void) {
     char *text;
@@ -68,7 +74,11 @@ cJSON *external_modules__config_get(const char *id) {
     return copy;
 }
 
-/* Only externally owned signal pins are exclusive. Bus pins belong to HAL. */
+static bool external_config__is_i2c(const char *id) {
+    return strcmp(id, "i2c") == 0 || strcmp(id, "xl9555") == 0 || strcmp(id, "aw9523") == 0;
+}
+
+/* A connector running I2C shares its pins with other I2C profiles only. */
 static size_t external_config__pins(const char *id, const cJSON *profile, int pins[2]) {
     const char *roles[2];
     if (strcmp(id, "gps") == 0 || strcmp(id, "uart") == 0 || strcmp(id, "ch9329") == 0) {
@@ -77,6 +87,11 @@ static size_t external_config__pins(const char *id, const cJSON *profile, int pi
     } else if (strcmp(id, "radio") == 0 || strcmp(id, "spi") == 0) {
         roles[0] = "cs";
         roles[1] = strcmp(id, "radio") == 0 ? "control" : NULL;
+    } else if (external_config__is_i2c(id)) {
+        if (s_i2c_pins[0] < 0 || s_i2c_pins[1] < 0) return 0;
+        pins[0] = s_i2c_pins[0];
+        pins[1] = s_i2c_pins[1];
+        return 2;
     } else {
         return 0;
     }
@@ -94,6 +109,13 @@ static bool external_config__conflict(const cJSON *devices, const char *id, cons
     const cJSON *other;
     cJSON_ArrayForEach(other, devices) {
         if (strcmp(id, other->string) == 0) continue;
+        if (external_config__is_i2c(id) && external_config__is_i2c(other->string)) {
+            int address, other_address;
+            if (external_modules__config_int(profile, "address", &address) &&
+                external_modules__config_int(other, "address", &other_address) && address == other_address)
+                return true;
+            continue;
+        }
         int other_pins[2];
         size_t other_count = external_config__pins(other->string, other, other_pins);
         for (size_t i = 0; i < count; ++i) {

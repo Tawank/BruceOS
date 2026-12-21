@@ -95,9 +95,6 @@ void external_modules__gps_init(void) {
     bruce_gps_wiring_t wiring;
     if (external_modules__gps_saved(&wiring)) {
         external_modules__describe_gps(&s_external, &wiring);
-        for (size_t i = 0; i < s_external.device.pin_count; ++i) {
-            if (hal__pin_owner(&s_external.pins[i].pin) != NULL) return;
-        }
         (void)hal__register_external(&s_external.device);
     }
 }

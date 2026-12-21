@@ -135,7 +135,12 @@ HAL_DEVICE(
 /* The encoder's push, and the back key. */
 HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(0)}, {"esc", HAL_SOC_PIN_LOW(6)}));
 
-HAL_BOARD(
-    "LilyGO T-Embed CC1101", &spi2_quiet, &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd,
+static const hal_wiring_preset_t wiring[] = {
+    {.type = "i2c", .label = "Grove I2C", .bus = &i2c0,
+     HAL_PINS({"sda", HAL_SOC_PIN(8)}, {"scl", HAL_SOC_PIN(18)})},
+};
+
+HAL_BOARD_WITH_WIRING(
+    "LilyGO T-Embed CC1101", wiring, &spi2_quiet, &power_hold, &i2c0, &battery, &charger, &spi2, &cc1101, &sd,
     &display, &backlight, &leds, &speaker, &mic, &nrf24, &ir, &encoder, &buttons
 );

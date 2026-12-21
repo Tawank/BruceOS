@@ -8,10 +8,13 @@ void external_modules__init(void);
 
 void external_modules__radio_init(void);
 void external_modules__ports_init(void);
+void external_modules__i2c_init(void);
+bool external_modules__board_owns_gpio(int gpio);
 
 void external_modules__gps_init(void);
 
 void external_modules__config_init(void);
+void external_modules__config_i2c_pins(int sda, int scl);
 cJSON *external_modules__config_get(const char *id); /* Caller owns the returned object. */
 /* Takes ownership of profile. NULL removes the entry. */
 bruce_result_t external_modules__config_set(const char *id, cJSON *profile);

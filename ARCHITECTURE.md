@@ -490,9 +490,10 @@ Tracker** (`gps tracker`) samples fresh fixes about once a second and saves
 a GPX track on exit. Tracks go in
 `/sdcard/BruceGPS`, with `/BruceGPS` as the internal-storage fallback.
 
-**Config → External Modules → GPS (UART)** (`extmod`) offers the Cardputer
-Grove and plain T-Embed header presets. Wiring directions use the host's
-perspective. Custom wiring can swap the supported header pins, omit Bruce TX,
+**Config → External Modules → GPS (UART)** (`extmod`) offers Cardputer and
+Cardputer ADV Grove, CoreS3 Port C, and plain T-Embed header presets. Wiring
+directions use the host's perspective. Custom wiring can swap the supported
+header pins, omit Bruce TX,
 or set a different baud. **Test wiring** checks for valid NMEA at that baud
 using a temporary UART session. A fix is optional. Saving writes a
 board-specific profile to internal storage. After restart, Core registers
@@ -523,6 +524,19 @@ these profiles as `uart`, `spi`, and `ch9329`. UART consumers use
 `hal_uart_open()`. The `spi` endpoint supplies a
 `spi_device_interface_config_t` in its HAL config for `hal_spi_open()`.
 Profiles that would claim the same exclusive GPIO cannot be saved together.
+
+**I2C device**, **XL9555 / PCA9555**, and **AW9523B** use a
+board-declared connector and a configurable 7-bit address. The plain
+T-Embed, original Cardputer, Core2 and CoreS3 start an I2C controller when
+an I2C profile is enabled. The T-Embed CC1101 shares its existing Grove bus,
+and the Cardputer ADV shares its internal I2C bus on Cap-Bus pins 8 (SDA)
+and 10 (SCL). The ADV's Grove UART can operate alongside Cap-Bus I2C.
+Core2 and CoreS3 expose external I2C on Port A. Addresses must be unique
+on each bus. On a connector shared with UART, users can select I2C or UART
+wiring by disabling the overlapping profiles.
+The generic I2C test checks for an address acknowledgment. Expander tests
+show all 16 pin levels. HAL clients can use the registered `xl9555` and
+`aw9523` devices as GPIO controllers. UART remains on native pins.
 
 External device profiles share `/config/external-modules.conf`, a versioned
 JSON object with the board ID and a `devices` map keyed by profile ID. Each

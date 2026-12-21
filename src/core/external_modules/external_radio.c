@@ -92,9 +92,6 @@ void external_modules__radio_init(void) {
     bruce_radio_wiring_t pins;
     const hal_device_t *bus = external_modules__radio_bus(&pins);
     if (bus == NULL) return;
-    const hal_pin_t cs = HAL_SOC_PIN(pins.cs);
-    const hal_pin_t control = HAL_SOC_PIN(pins.control);
-    if (hal__pin_owner(&cs) != NULL || hal__pin_owner(&control) != NULL) return;
     s_pins[0] = (hal_pin_map_t){.role = "cs", .pin = HAL_SOC_PIN_LOW(swap ? pins.control : pins.cs)};
     s_pins[1] = (hal_pin_map_t){.role = radio == BRUCE_EXTERNAL_CC1101 ? "gdo0" : "ce",
                                .pin = HAL_SOC_PIN(swap ? pins.cs : pins.control)};

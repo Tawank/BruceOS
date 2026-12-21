@@ -11,6 +11,7 @@
 #include "hal/drivers/sd/spi.h"
 #include "hal/hal.h"
 #include "hal/hal_spi.h"
+#include "hal/hal_uart.h"
 
 /* The display's own bus. A frame goes in one transfer. */
 HAL_SPI_MASTER(
@@ -40,3 +41,9 @@ HAL_DEVICE(battery, .driver = &adc_battery_driver, HAL_PINS({"sense", HAL_SOC_PI
 #define CARDPUTER_RADIO_WIRING                                                                     \
     {.type = "spi-radio", .label = "SD sniffer SPI", .bus = &spi3,                                \
      HAL_PINS({"cs", HAL_SOC_PIN_LOW(1)}, {"control", HAL_SOC_PIN(2)})}
+
+/* Both models expose G2 (yellow) and G1 (white) on the Grove connector. */
+static const hal_uart_config_t cardputer_grove_uart = {.port = UART_NUM_1, .baud = 9600};
+#define CARDPUTER_GROVE_UART_WIRING                                                                \
+    {.type = "gps", .label = "Grove UART", .config = &cardputer_grove_uart,                         \
+     HAL_PINS({"rx", HAL_SOC_PIN(1)}, {"tx", HAL_SOC_PIN(2)})}

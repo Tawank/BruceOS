@@ -4,7 +4,7 @@
 #include "hal/drivers/audio/i2s.h"
 #include "hal/drivers/audio/pdm_mic.h"
 #include "hal/drivers/keypad/matrix.h"
-#include "hal/hal_uart.h"
+#include "hal/hal_i2c.h"
 
 /* GPIO 1 and 2 must not be scanned as inputs too: they are the Grove port's,
  * and a module's signals there would look like keys. */
@@ -25,10 +25,13 @@ HAL_DEVICE(
 /* Clocked by the speaker's lrclk pin: only one of them runs at a time. */
 HAL_DEVICE(mic, .driver = &pdm_mic_driver, HAL_PINS({"clock", HAL_SOC_PIN(43)}, {"data", HAL_SOC_PIN(46)}));
 
-static const hal_uart_config_t grove_gps = {.port = UART_NUM_1, .baud = 9600};
+static const hal_i2c_master_config_t external_i2c = {
+    .port = 0, .sda = 2, .scl = 1, .pullup = true, .speed_hz = 100000,
+};
 static const hal_wiring_preset_t wiring[] = {
-    {.type = "gps", .label = "Grove UART", .config = &grove_gps,
-     HAL_PINS({"rx", HAL_SOC_PIN(1)}, {"tx", HAL_SOC_PIN(2)})},
+    {.type = "i2c", .label = "Grove I2C", .config = &external_i2c,
+     HAL_PINS({"sda", HAL_SOC_PIN(2)}, {"scl", HAL_SOC_PIN(1)})},
+    CARDPUTER_GROVE_UART_WIRING,
     CARDPUTER_RADIO_WIRING,
 };
 HAL_BOARD_WITH_WIRING("M5Stack Cardputer", wiring, CARDPUTER_DEVICES, &keyboard, &speaker, &mic);

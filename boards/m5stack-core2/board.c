@@ -54,6 +54,15 @@ static const ft5x06_config_t touch_config = {
 };
 HAL_DEVICE(touch, .driver = &ft5x06_driver, .bus = &i2c0, .address = 0x38, .config = &touch_config);
 
-HAL_BOARD(
-    "M5Stack Core2", &i2c0, &pmic, &display_power, &spi2, &sd, &display, &speaker, &mic, &battery, &touch
+/* Port A has its own I2C pins, separate from the onboard bus. */
+static const hal_i2c_master_config_t port_a_i2c = {
+    .port = 1, .sda = 32, .scl = 33, .pullup = true, .speed_hz = 100000,
+};
+static const hal_wiring_preset_t wiring[] = {
+    {.type = "i2c", .label = "Port A I2C", .config = &port_a_i2c,
+     HAL_PINS({"sda", HAL_SOC_PIN(32)}, {"scl", HAL_SOC_PIN(33)})},
+};
+
+HAL_BOARD_WITH_WIRING(
+    "M5Stack Core2", wiring, &i2c0, &pmic, &display_power, &spi2, &sd, &display, &speaker, &mic, &battery, &touch
 );

@@ -5,7 +5,7 @@
 #include "hal/drivers/keypad/tca8418.h"
 #include "hal/hal_i2c.h"
 
-/* Internal I2C for the keyboard and ES8311. */
+/* The keyboard and ES8311 share I2C with the Cap-Bus connector. */
 HAL_I2C_MASTER(i2c0, .port = 0, .sda = 8, .scl = 9, .pullup = true, .speed_hz = 400000);
 
 /* Seven rows and eight columns, polled over I2C. */
@@ -20,5 +20,10 @@ HAL_DEVICE(
     )
 );
 
-static const hal_wiring_preset_t wiring[] = {CARDPUTER_RADIO_WIRING};
+static const hal_wiring_preset_t wiring[] = {
+    CARDPUTER_GROVE_UART_WIRING,
+    CARDPUTER_RADIO_WIRING,
+    {.type = "i2c", .label = "Cap-Bus I2C", .bus = &i2c0,
+     HAL_PINS({"sda", HAL_SOC_PIN(8)}, {"scl", HAL_SOC_PIN(9)})},
+};
 HAL_BOARD_WITH_WIRING("M5Stack Cardputer ADV", wiring, CARDPUTER_DEVICES, &i2c0, &keyboard, &speaker);

@@ -12,6 +12,8 @@ typedef struct {
     uint16_t levels;
     /* Pins left as inputs: lines other chips drive, such as interrupts. */
     uint16_t inputs;
+    /* Allow clients to switch an input to an output on first write. */
+    bool dynamic_outputs;
 } xl9555_config_t;
 
 extern const hal_driver_t xl9555_driver;

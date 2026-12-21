@@ -11,6 +11,7 @@
 #include "hal/hal_i2c.h"
 #include "hal/hal_rail.h"
 #include "hal/hal_spi.h"
+#include "hal/hal_uart.h"
 
 /* The board's I2C bus: PMIC, touch and the rest. */
 HAL_I2C_MASTER(i2c0, .port = 0, .sda = 12, .scl = 11, .pullup = true, .speed_hz = 400000);
@@ -48,4 +49,16 @@ static const ft5x06_config_t touch_config = {
 };
 HAL_DEVICE(touch, .driver = &ft5x06_driver, .bus = &i2c0, .address = 0x38, .config = &touch_config);
 
-HAL_BOARD("M5Stack CoreS3", &i2c0, &expander, &backlight_power, &spi2, &sd, &display, &battery, &touch);
+/* Port A has its own I2C pins, separate from the onboard bus. */
+static const hal_i2c_master_config_t port_a_i2c = {
+    .port = 1, .sda = 2, .scl = 1, .pullup = true, .speed_hz = 100000,
+};
+static const hal_uart_config_t port_c_uart = {.port = UART_NUM_1, .baud = 9600};
+static const hal_wiring_preset_t wiring[] = {
+    {.type = "i2c", .label = "Port A I2C", .config = &port_a_i2c,
+     HAL_PINS({"sda", HAL_SOC_PIN(2)}, {"scl", HAL_SOC_PIN(1)})},
+    {.type = "gps", .label = "Port C UART", .config = &port_c_uart,
+     HAL_PINS({"rx", HAL_SOC_PIN(18)}, {"tx", HAL_SOC_PIN(17)})},
+};
+
+HAL_BOARD_WITH_WIRING("M5Stack CoreS3", wiring, &i2c0, &expander, &backlight_power, &spi2, &sd, &display, &battery, &touch);

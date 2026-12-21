@@ -87,3 +87,26 @@ bruce_result_t external_modules__port_save(bruce_external_port_t type, const bru
  * Requires config permission.
  */
 bruce_result_t external_modules__port_status(bruce_external_port_t type);
+
+typedef enum {
+    BRUCE_EXTERNAL_I2C,
+    BRUCE_EXTERNAL_XL9555,
+    BRUCE_EXTERNAL_AW9523,
+} bruce_external_i2c_t;
+
+typedef struct {
+    int sda, scl;
+    int address; /**< 7-bit address. */
+} bruce_external_i2c_wiring_t;
+
+/** Board connector and default address. */
+const char *external_modules__i2c_preset(bruce_external_i2c_t type, bruce_external_i2c_wiring_t *out);
+bool external_modules__i2c_saved(bruce_external_i2c_t type, bruce_external_i2c_wiring_t *out);
+
+/** Saves an address for next boot, or disables the profile if wiring is NULL. Requires config permission. */
+bruce_result_t external_modules__i2c_save(bruce_external_i2c_t type, const bruce_external_i2c_wiring_t *wiring);
+
+/** Checks the active device and reads expander levels when out_levels is supplied.
+ * Bit 0 represents P0.0, bit 8 represents P1.0. Requires config permission.
+ */
+bruce_result_t external_modules__i2c_status(bruce_external_i2c_t type, unsigned *out_levels);

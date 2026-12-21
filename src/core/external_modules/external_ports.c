@@ -111,15 +111,6 @@ bool external_modules__port_saved(bruce_external_port_t type, bruce_external_por
     return true;
 }
 
-static bool external_ports__pin_is_board_owned(int gpio) {
-    const hal_pin_t pin = HAL_SOC_PIN(gpio);
-    const hal_device_t *owner = hal__pin_owner(&pin);
-    for (size_t i = 0; i < hal_board.device_count; ++i) {
-        if (hal_board.devices[i] == owner) return true;
-    }
-    return false;
-}
-
 bruce_result_t external_modules__port_save(bruce_external_port_t type, const bruce_external_port_wiring_t *wiring) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_CONFIG);
     if (result != BRUCE_OK) return result;
@@ -128,8 +119,8 @@ bruce_result_t external_modules__port_save(bruce_external_port_t type, const bru
     if (wiring == NULL) return external_modules__config_set(port->name, NULL);
     if (!external_ports__valid(type, wiring)) return BRUCE_ERR_INVALID_ARGUMENT;
     if (type == BRUCE_EXTERNAL_SPI) {
-        if (external_ports__pin_is_board_owned(wiring->cs)) return BRUCE_ERR_BUSY;
-    } else if (external_ports__pin_is_board_owned(wiring->rx) || external_ports__pin_is_board_owned(wiring->tx)) {
+        if (external_modules__board_owns_gpio(wiring->cs)) return BRUCE_ERR_BUSY;
+    } else if (external_modules__board_owns_gpio(wiring->rx) || external_modules__board_owns_gpio(wiring->tx)) {
         return BRUCE_ERR_BUSY;
     }
 
@@ -177,11 +168,7 @@ void external_modules__ports_init(void) {
             port->device.config = &port->uart;
         }
 
-        bool busy = false;
-        for (size_t pin = 0; pin < port->device.pin_count; ++pin) {
-            if (hal__pin_owner(&port->pins[pin].pin) != NULL) busy = true;
-        }
-        if (!busy) (void)hal__register_external(&port->device);
+        (void)hal__register_external(&port->device);
     }
 }
 

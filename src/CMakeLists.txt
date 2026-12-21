@@ -140,6 +140,7 @@ idf_component_register(SRCS
                     "core/external_modules/external_gps.c"
                     "core/external_modules/external_radio.c"
                     "core/external_modules/external_ports.c"
+                    "core/external_modules/external_i2c.c"
                     "core/haptic/haptic.c"
                     "core/device/keyboard_light.c"
                     "core/led/led.c"
@@ -312,6 +313,9 @@ idf_component_register(SRCS
                     "modules/clock/clock_screens.c"
                     "modules/config/config_app.c"
                     "modules/extmod/extmod_app.c"
+                    "modules/extmod/extmod_devices.c"
+                    "modules/extmod/extmod_ports.c"
+                    "modules/extmod/extmod_i2c.c"
                     "modules/device_bus/device_bus_app.c"
                      "modules/filemanager/filemanager_app.c"
                      "modules/filemanager/filemanager_actions.c"
@@ -770,7 +774,8 @@ target_include_directories(bruce_sdk_builtin_config_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/config")
 
-add_library(bruce_sdk_builtin_extmod_check OBJECT "modules/extmod/extmod_app.c")
+add_library(bruce_sdk_builtin_extmod_check OBJECT "modules/extmod/extmod_app.c"
+    "modules/extmod/extmod_devices.c" "modules/extmod/extmod_ports.c" "modules/extmod/extmod_i2c.c")
 target_include_directories(bruce_sdk_builtin_extmod_check PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
 
 add_library(bruce_sdk_builtin_speedtest_check OBJECT "modules/speedtest/speedtest_app.c")

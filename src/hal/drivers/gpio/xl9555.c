@@ -5,6 +5,7 @@
 
 #include "freertos/FreeRTOS.h" // IWYU pragma: keep
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "hal/hal_gpio.h"
 #include "hal/hal_i2c.h"
 
@@ -20,7 +21,10 @@ typedef struct {
     i2c_master_dev_handle_t i2c;
     uint16_t levels;
     bool kept; /* Set up before an ESP reset: its outputs were left as they were. */
-    portMUX_TYPE mux;
+    uint16_t inputs;
+    bool dynamic_outputs;
+    SemaphoreHandle_t lock;
+    StaticSemaphore_t lock_storage;
 } xl9555_t;
 
 static bool xl9555__write(xl9555_t *chip, uint8_t reg, uint16_t value) {
@@ -39,9 +43,11 @@ static bruce_result_t xl9555__probe(const hal_device_t *device) {
     const xl9555_config_t *config = device->config;
     xl9555_t *chip = calloc(1, sizeof(*chip));
     if (chip == NULL) return BRUCE_ERR_NO_MEMORY;
-    chip->mux = (portMUX_TYPE)portMUX_INITIALIZER_UNLOCKED;
+    chip->lock = xSemaphoreCreateMutexStatic(&chip->lock_storage);
     chip->levels = config != NULL ? config->levels : 0;
     uint16_t inputs = config != NULL ? config->inputs : 0;
+    chip->inputs = inputs;
+    chip->dynamic_outputs = config != NULL && config->dynamic_outputs;
     bruce_result_t result = hal_i2c_open(device, XL9555_SPEED_HZ, &chip->i2c);
     /* Every pin powers up as an input, so outputs where the board has them
      * mean an earlier boot set it up and only the ESP restarted: keep what it
@@ -60,6 +66,7 @@ static bruce_result_t xl9555__probe(const hal_device_t *device) {
     }
     if (!ok) {
         if (chip->i2c != NULL) i2c_master_bus_rm_device(chip->i2c);
+        vSemaphoreDelete(chip->lock);
         free(chip);
         return result == BRUCE_OK ? BRUCE_ERR_NOT_FOUND : result;
     }
@@ -70,12 +77,20 @@ static bruce_result_t xl9555__probe(const hal_device_t *device) {
 static bruce_result_t xl9555__set_output(const hal_device_t *device, uint8_t number, bool high) {
     xl9555_t *chip = device->state->data;
     if (number > 15) return BRUCE_ERR_INVALID_ARGUMENT;
-    portENTER_CRITICAL(&chip->mux);
-    if (high) chip->levels |= (uint16_t)(1u << number);
-    else chip->levels &= (uint16_t)~(1u << number);
-    uint16_t levels = chip->levels;
-    portEXIT_CRITICAL(&chip->mux);
-    return xl9555__write(chip, XL9555_OUTPUT, levels) ? BRUCE_OK : BRUCE_ERR_IO;
+    uint16_t bit = (uint16_t)(1u << number);
+    xSemaphoreTake(chip->lock, portMAX_DELAY);
+    uint16_t levels = high ? (uint16_t)(chip->levels | bit) : (uint16_t)(chip->levels & ~bit);
+    bool ok = xl9555__write(chip, XL9555_OUTPUT, levels);
+    if (ok) {
+        chip->levels = levels;
+        if (chip->dynamic_outputs && (chip->inputs & bit) != 0) {
+            uint16_t inputs = (uint16_t)(chip->inputs & ~bit);
+            ok = xl9555__write(chip, XL9555_DIRECTION, inputs);
+            if (ok) chip->inputs = inputs;
+        }
+    }
+    xSemaphoreGive(chip->lock);
+    return ok ? BRUCE_OK : BRUCE_ERR_IO;
 }
 
 static bruce_result_t xl9555__get(const hal_device_t *device, uint8_t number, bool *high) {

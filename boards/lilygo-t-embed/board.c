@@ -12,6 +12,7 @@
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
 #include "hal/hal_spi.h"
+#include "hal/hal_i2c.h"
 #include "hal/hal_uart.h"
 #include "sdkconfig.h"
 
@@ -61,7 +62,12 @@ HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(0)}));
 /* The external header shares UART0's usual console pins. */
 #if !CONFIG_ESP_CONSOLE_UART_DEFAULT && !CONFIG_ESP_CONSOLE_UART_CUSTOM
 static const hal_uart_config_t header_gps = {.port = UART_NUM_1, .baud = 9600};
+static const hal_i2c_master_config_t external_i2c = {
+    .port = 0, .sda = 43, .scl = 44, .pullup = true, .speed_hz = 100000,
+};
 static const hal_wiring_preset_t wiring[] = {
+    {.type = "i2c", .label = "External header I2C", .config = &external_i2c,
+     HAL_PINS({"sda", HAL_SOC_PIN(43)}, {"scl", HAL_SOC_PIN(44)})},
     {.type = "gps", .label = "External header UART", .config = &header_gps,
      HAL_PINS({"rx", HAL_SOC_PIN(44)}, {"tx", HAL_SOC_PIN(43)})},
     {.type = "spi-radio", .label = "SD sniffer SPI", .bus = &spi3,
