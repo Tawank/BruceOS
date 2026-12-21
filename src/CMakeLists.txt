@@ -135,6 +135,10 @@ idf_component_register(SRCS
                     "core/format/format.c"
                     "core/gpio/gpio.c"
                     "core/gps/gps.c"
+                    "core/external_modules/external_modules.c"
+                    "core/external_modules/external_config.c"
+                    "core/external_modules/external_gps.c"
+                    "core/external_modules/external_radio.c"
                     "core/haptic/haptic.c"
                     "core/device/keyboard_light.c"
                     "core/led/led.c"
@@ -306,6 +310,7 @@ idf_component_register(SRCS
                     "modules/clock/clock_overlay.c"
                     "modules/clock/clock_screens.c"
                     "modules/config/config_app.c"
+                    "modules/extmod/extmod_app.c"
                     "modules/device_bus/device_bus_app.c"
                      "modules/filemanager/filemanager_app.c"
                      "modules/filemanager/filemanager_actions.c"
@@ -511,6 +516,8 @@ endif()
 set(bruce_board_file "${CMAKE_CURRENT_LIST_DIR}/../boards/${bruce_board_id}/board.c")
 if(bruce_board_id AND EXISTS "${bruce_board_file}")
     target_sources(${COMPONENT_LIB} PRIVATE "${bruce_board_file}")
+    set_source_files_properties("core/external_modules/external_config.c" PROPERTIES COMPILE_DEFINITIONS
+                                "BRUCE_HAL_BOARD_ID=\"${bruce_board_id}\"")
 else()
     target_sources(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/hal/board_none.c")
 endif()
@@ -761,6 +768,9 @@ add_library(bruce_sdk_builtin_config_check OBJECT "modules/config/config_app.c")
 target_include_directories(bruce_sdk_builtin_config_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/config")
+
+add_library(bruce_sdk_builtin_extmod_check OBJECT "modules/extmod/extmod_app.c")
+target_include_directories(bruce_sdk_builtin_extmod_check PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
 
 add_library(bruce_sdk_builtin_speedtest_check OBJECT "modules/speedtest/speedtest_app.c")
 target_include_directories(bruce_sdk_builtin_speedtest_check PRIVATE
@@ -1069,6 +1079,7 @@ set(BRUCE_ARGS_SDK_CHECK_TARGETS
     bruce_sdk_builtin_bnu_check
     bruce_sdk_builtin_clock_check
     bruce_sdk_builtin_config_check
+    bruce_sdk_builtin_extmod_check
     bruce_sdk_builtin_speedtest_check
     bruce_sdk_builtin_network_check
     bruce_sdk_builtin_launcher_check

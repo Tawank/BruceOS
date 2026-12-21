@@ -110,7 +110,7 @@ HAL_DEVICE(
 );
 
 /* u-blox MIA-M10Q. */
-static const hal_uart_config_t gps_config = {.port = UART_NUM_1, .baud = 38400};
+static const hal_uart_config_t gps_config = {.port = UART_NUM_1, .baud = 38400, .fallback_baud = 9600};
 HAL_DEVICE(
     gps, .config = &gps_config, HAL_PINS({"rx", HAL_SOC_PIN(2)}, {"tx", HAL_SOC_PIN(16)}), HAL_RAILS(&gps_power)
 );

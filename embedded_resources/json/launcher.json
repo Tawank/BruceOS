@@ -71,6 +71,7 @@
     "Launcher@view-grid": "launcher config",
     "LED Config@lightbulb": "config led",
     "Audio Config@volume-high": "config audio",
+    "External Modules@expansion-card": "extmod",
     "System Config@cog": {
       "$INSTANT_BOOT_TEXT@fast-forward": "BG=1 config system instant-boot toggle",
       "$WIFI_STARTUP_TEXT@wifi": "BG=1 config system wifi-startup toggle",

@@ -1,0 +1,62 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "core_sdk/result.h"
+
+/** External UART GPS settings. Pin directions are from Bruce's perspective. */
+typedef struct {
+    int rx;
+    int tx; /**< -1 for receive-only. */
+    int baud;
+} bruce_gps_wiring_t;
+
+/** Board connector preset, or NULL when external GPS wiring is unavailable. */
+const char *external_modules__gps_preset(bruce_gps_wiring_t *out);
+
+/** Returns the saved wiring, which is applied on the next boot. */
+bool external_modules__gps_saved(bruce_gps_wiring_t *out);
+
+/** Checks for supported NMEA sentences at the chosen baud without saving.
+ * @permission config
+ * @return BRUCE_ERR_BUSY if the UART is in use, or BRUCE_ERR_TIMEOUT if no
+ * supported sentence arrived during the test.
+ */
+bruce_result_t external_modules__gps_test(const bruce_gps_wiring_t *wiring);
+
+/** Saves validated wiring. NULL disables the external receiver on next boot.
+ * @permission config
+ */
+bruce_result_t external_modules__gps_save(const bruce_gps_wiring_t *wiring);
+
+typedef enum {
+    BRUCE_EXTERNAL_RADIO_DISABLED = -1,
+    BRUCE_EXTERNAL_CC1101,
+    BRUCE_EXTERNAL_NRF24,
+} bruce_external_radio_t;
+
+typedef struct {
+    int sck, mosi, miso;
+    int cs, control; /**< Control is GDO0 for CC1101 and CE for NRF24. */
+} bruce_radio_wiring_t;
+
+/** Board wiring for a radio on the SD card's SPI bus. */
+const char *external_modules__radio_preset(bruce_radio_wiring_t *out);
+bool external_modules__radio_saved(bruce_external_radio_t *out_radio, bool *out_swap);
+
+/** Saves a profile for next boot. Swap exchanges the two control pins. */
+bruce_result_t external_modules__radio_save(bruce_external_radio_t radio, bool swap);
+
+/** Checks the registered radio. Reports whether the board itself defines it. */
+bruce_result_t external_modules__radio_status(bruce_external_radio_t radio, bool *out_builtin);
+
+#define BRUCE_EXTERNAL_PIN_LABEL_SIZE 32
+
+typedef struct {
+    char label[BRUCE_EXTERNAL_PIN_LABEL_SIZE];
+    const char *owner; /**< HAL device name, or NULL if unclaimed. */
+} bruce_external_pin_info_t;
+
+/** Lists distinct pins exposed by the board's wiring presets. */
+size_t external_modules__pins(bruce_external_pin_info_t *out, size_t capacity);

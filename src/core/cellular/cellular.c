@@ -1595,7 +1595,7 @@ static void cellular__task(void *context) {
         s_line_length = 0;
         s_restart = false;
         cellular__session();
-        uart_driver_delete(CELLULAR__PORT);
+        hal_uart_close(hal_device_find("modem"));
         cellular__power_off();
         s_powered = s_alive = false;
         cellular__lock();

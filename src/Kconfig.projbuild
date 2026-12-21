@@ -188,15 +188,6 @@ menu "Bruce hardware configuration"
                 rebound in the hotkey settings.
     endmenu
 
-    menu "GPS"
-        config BRUCE_GPS_ENABLED
-            bool "Built-in GPS receiver"
-            default n
-            help
-                An NMEA receiver on a UART, board.c's "gps" device, read by
-                core/gps. It is powered on while apps read it.
-    endmenu
-
     menu "Cellular"
         config BRUCE_CELLULAR_ENABLED
             bool "Built-in cellular modem"

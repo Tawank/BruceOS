@@ -20,4 +20,5 @@ HAL_DEVICE(
     )
 );
 
-HAL_BOARD("M5Stack Cardputer ADV", CARDPUTER_DEVICES, &i2c0, &keyboard, &speaker);
+static const hal_wiring_preset_t wiring[] = {CARDPUTER_RADIO_WIRING};
+HAL_BOARD_WITH_WIRING("M5Stack Cardputer ADV", wiring, CARDPUTER_DEVICES, &i2c0, &keyboard, &speaker);

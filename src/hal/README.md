@@ -78,8 +78,17 @@ Device names are how code finds them, so they name the role (`gps`,
 `modem`), not the chip. Moving a pin to another controller, or a supply to
 another rail, changes only the board file.
 
-Only what is built into the board is listed. A module the user wires to a
-header or Grove port isn't: those pins are theirs to use.
+Built-in devices come from the board file. After storage starts, Core can
+construct a descriptor for validated external wiring and register it with
+`hal__register_external()`. These devices appear in `hal` and use the same
+dependency, probe and suspend order as built-in devices. Their descriptors
+live until reboot. The external GPS is registered this way as `gps`.
+
+Boards can declare optional wiring presets with `HAL_BOARD_WITH_WIRING()`.
+Each preset has a type, a display label, pins by role, and any bus or
+device-specific settings it needs. Presets describe wiring and acquire no
+pins. ExtMod uses them to show suggestions and list the exposed pins with
+their current HAL owners.
 
 What most boards have alike comes from macros: `HAL_I2C_MASTER()`,
 `HAL_SPI_MASTER()`, `HAL_RAIL()`, `HAL_HOG()`, `PWM_LED_BACKLIGHT()`, and the

@@ -35,3 +35,8 @@ HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(0)}));
 HAL_DEVICE(battery, .driver = &adc_battery_driver, HAL_PINS({"sense", HAL_SOC_PIN(10)}));
 
 #define CARDPUTER_DEVICES &spi2, &display, &backlight, &spi3, &sd, &ir, &buttons, &battery
+
+/* Bruce's SD-sniffer wiring uses the SD bus plus two Grove pins. */
+#define CARDPUTER_RADIO_WIRING                                                                     \
+    {.type = "spi-radio", .label = "SD sniffer SPI", .bus = &spi3,                                \
+     HAL_PINS({"cs", HAL_SOC_PIN_LOW(1)}, {"control", HAL_SOC_PIN(2)})}

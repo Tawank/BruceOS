@@ -132,18 +132,43 @@ struct hal_device {
     .rails = (const hal_device_t *const[]){__VA_ARGS__},                                          \
     .rail_count = sizeof((const hal_device_t *const[]){__VA_ARGS__}) / sizeof(hal_device_t *)
 
-/* The board: every device, in any order. */
+/* Suggested wiring for a device type or family. These descriptors declare
+ * accessible wiring without probing or claiming it. */
+typedef struct {
+    const char *type;
+    const char *label;
+    const hal_device_t *bus;
+    const hal_pin_map_t *pins;
+    size_t pin_count;
+    const void *config;
+} hal_wiring_preset_t;
+
+/* The board: devices and optional external wiring in board order. */
 typedef struct {
     const char *name;
     const hal_device_t *const *devices;
     size_t device_count;
+    const hal_wiring_preset_t *wiring;
+    size_t wiring_count;
 } hal_board_t;
 
-#define HAL_BOARD(board_name, ...)                                                                \
+#define HAL_BOARD_DEFINE(board_name, presets, preset_count, ...)                                  \
     static const hal_device_t *const hal_board__devices[] = {__VA_ARGS__};                        \
     const hal_board_t hal_board = {.name = (board_name),                                          \
                                    .devices = hal_board__devices,                                 \
-                                   .device_count = sizeof(hal_board__devices) / sizeof(hal_board__devices[0])}
+                                   .device_count = sizeof(hal_board__devices) / sizeof(hal_board__devices[0]), \
+                                   .wiring = (presets), .wiring_count = (preset_count)}
+
+#define HAL_BOARD(board_name, ...) HAL_BOARD_DEFINE(board_name, NULL, 0, __VA_ARGS__)
+#define HAL_BOARD_WITH_WIRING(board_name, presets, ...)                                          \
+    HAL_BOARD_DEFINE(board_name, presets, sizeof(presets) / sizeof((presets)[0]), __VA_ARGS__)
+
+const hal_wiring_preset_t *hal__wiring_preset(const char *type, size_t index);
+const hal_pin_t *hal__wiring_pin(const hal_wiring_preset_t *preset, const char *role);
+bool hal_pin_equal(const hal_pin_t *first, const hal_pin_t *second);
+
+/* Returns the device that owns a declared pin, ignoring signal polarity. */
+const hal_device_t *hal__pin_owner(const hal_pin_t *pin);
 
 extern const hal_board_t hal_board;
 
@@ -152,7 +177,11 @@ extern const hal_board_t hal_board;
 /* Probes the board's devices. Call once, early in boot. */
 void hal__init(void);
 
-/* NULL when the board has no such device. */
+/* Registers and probes a configured device after hal__init(), during boot.
+ * The descriptor and its state must live for the firmware's lifetime. */
+bruce_result_t hal__register_external(const hal_device_t *device);
+
+/* NULL when no built-in or configured device has this name. */
 const hal_device_t *hal_device_find(const char *name);
 /* The first ready device of a class. */
 const hal_device_t *hal_device_first(hal_class_t class_id);
@@ -171,6 +200,6 @@ void hal_device_put(const hal_device_t *device);
 void hal__suspend(void);
 void hal__resume(void);
 
-/* Calls `visit` for each device, in board order. */
+/* Calls `visit` for each device, in board order followed by registration order. */
 void hal__for_each(void (*visit)(const hal_device_t *device, void *context), void *context);
 const char *hal__state_name(hal_state_t state);

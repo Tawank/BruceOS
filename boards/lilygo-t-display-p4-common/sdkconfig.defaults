@@ -34,7 +34,6 @@ CONFIG_BRUCE_DISPLAY_UI_SCALE=2
 # comes late and the panel flashes (the AMOLED cyan); this keeps it running in IRAM.
 CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
 
-CONFIG_BRUCE_GPS_ENABLED=y
 CONFIG_BRUCE_TOUCH_ENABLED=y
 # No Esc or launcher key: swipes in from the sides are Esc, up from the
 # bottom the launcher (down from the top is the system menu).

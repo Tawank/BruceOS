@@ -107,7 +107,7 @@ HAL_DEVICE(
 HAL_DEVICE(coprocessor, .driver = &esp_hosted_driver, HAL_PINS({"enable", HAL_PIN(xl9535, 12)}));
 
 /* Quectel L76K. LilyGO names the pins from the module's side. */
-static const hal_uart_config_t gps_config = {.port = UART_NUM_1, .baud = 9600};
+static const hal_uart_config_t gps_config = {.port = UART_NUM_1, .baud = 9600, .fallback_baud = 38400};
 HAL_DEVICE(gps, .config = &gps_config, HAL_PINS({"rx", HAL_SOC_PIN(22)}, {"tx", HAL_SOC_PIN(23)}));
 
 /* BOOT. */

@@ -9,14 +9,10 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "sdkconfig.h"
 
-#if CONFIG_BRUCE_GPS_ENABLED
 #include "hal/hal_uart.h"
-#endif
 
 #define GPS__FIELDS_MAX 20
-#define GPS__LINE_MAX 100
 #define GPS__IDLE_MS 30000
 #define GPS__RECEIVING_MS 3000
 #define GPS__BAUD_SWITCH_MS 3000
@@ -148,10 +144,10 @@ bool gps__parse_sentence(const char *line, gps_parser_t *parser, bool *out_posit
     return false;
 }
 
-#if CONFIG_BRUCE_GPS_ENABLED
-
-/* board.c's "gps": its UART, pins and supply. */
-static const hal_device_t *gps__device(void) { return hal_device_find("gps"); }
+static const hal_device_t *gps__device(void) {
+    const hal_device_t *device = hal_device_find("gps");
+    return hal_device_ready(device) ? device : NULL;
+}
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task;
@@ -170,6 +166,17 @@ void gps__power_off(void) { gps__power(false); }
 
 bool gps__is_on(void) { return s_on; }
 
+bool gps__frame(gps_line_buffer_t *buffer, char byte) {
+    if (byte == '$') buffer->length = 0;
+    if (byte == '\n') {
+        buffer->line[buffer->length] = '\0';
+        buffer->length = 0;
+        return true;
+    }
+    if (buffer->length + 1 < sizeof(buffer->line)) buffer->line[buffer->length++] = byte;
+    return false;
+}
+
 static void gps__line(const char *line) {
     bool position = false;
     portENTER_CRITICAL(&s_mux);
@@ -187,36 +194,25 @@ static void gps__line(const char *line) {
 /* Reads sentences while someone polls gps__read(); without data it tries the other usual baud rate. */
 static void gps__receive(const hal_uart_config_t *uart) {
     const uart_port_t port = (uart_port_t)uart->port;
-    const uint32_t other = uart->baud == 9600 ? 38400 : 9600;
     uint32_t baud = uart->baud;
     uint64_t baud_at = gps__now();
-    char line[GPS__LINE_MAX];
-    size_t len = 0;
+    gps_line_buffer_t frame = {0};
     uint8_t buffer[128];
     for (;;) {
         uint64_t now = gps__now();
         portENTER_CRITICAL(&s_mux);
         bool idle = now - s_read_at > GPS__IDLE_MS;
-        if (idle) s_on = false;
         uint64_t data_at = s_data_at;
         portEXIT_CRITICAL(&s_mux);
         if (idle) return;
-        if (now - baud_at > GPS__BAUD_SWITCH_MS && now - data_at > GPS__BAUD_SWITCH_MS) {
-            baud = baud == uart->baud ? other : uart->baud;
+        if (uart->fallback_baud != 0 && now - baud_at > GPS__BAUD_SWITCH_MS && now - data_at > GPS__BAUD_SWITCH_MS) {
+            baud = baud == uart->baud ? uart->fallback_baud : uart->baud;
             uart_set_baudrate(port, baud);
             baud_at = now;
         }
         int count = uart_read_bytes(port, buffer, sizeof(buffer), pdMS_TO_TICKS(100));
         for (int i = 0; i < count; ++i) {
-            char c = (char)buffer[i];
-            if (c == '$') len = 0;
-            if (c == '\n') {
-                line[len] = '\0';
-                gps__line(line);
-                len = 0;
-            } else if (len + 1 < sizeof(line)) {
-                line[len++] = c;
-            }
+            if (gps__frame(&frame, (char)buffer[i])) gps__line(frame.line);
         }
     }
 }
@@ -225,19 +221,15 @@ static void gps__task(void *context) {
     (void)context;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        gps__power(true);
         const hal_device_t *device = gps__device();
+        (void)hal_device_power(device, true);
         if (hal_uart_open(device, 1024)) {
-            const hal_uart_config_t *uart = device->config;
-            gps__receive(uart);
-            uart_driver_delete((uart_port_t)uart->port);
-        } else {
-            portENTER_CRITICAL(&s_mux);
-            s_on = false;
-            portEXIT_CRITICAL(&s_mux);
+            gps__receive(device->config);
+            hal_uart_close(device);
         }
-        gps__power(false);
+        (void)hal_device_power(device, false);
         portENTER_CRITICAL(&s_mux);
+        s_on = false;
         s_parser = (gps_parser_t){0};
         s_data_at = s_position_at = 0;
         portEXIT_CRITICAL(&s_mux);
@@ -261,12 +253,16 @@ static bool gps__start_task(void) {
     return true;
 }
 
-bool gps__is_available(void) { return true; }
+bool gps__is_available(void) { return gps__device() != NULL; }
 
 bruce_result_t gps__read(bruce_gps_fix_t *out) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_GPS);
     if (permission != BRUCE_OK) return permission;
     if (out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (!gps__is_available()) {
+        *out = (bruce_gps_fix_t){0};
+        return BRUCE_ERR_UNSUPPORTED;
+    }
     if (!gps__start_task()) return BRUCE_ERR_NO_MEMORY;
     uint64_t now = gps__now();
     portENTER_CRITICAL(&s_mux);
@@ -280,21 +276,3 @@ bruce_result_t gps__read(bruce_gps_fix_t *out) {
     if (wake) xTaskNotifyGive(s_task);
     return BRUCE_OK;
 }
-
-#else
-
-void gps__power_off(void) {}
-
-bool gps__is_on(void) { return false; }
-
-bool gps__is_available(void) { return false; }
-
-bruce_result_t gps__read(bruce_gps_fix_t *out) {
-    bruce_result_t permission = permission__check(BRUCE_PERMISSION_GPS);
-    if (permission != BRUCE_OK) return permission;
-    if (out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
-    *out = (bruce_gps_fix_t){0};
-    return BRUCE_ERR_UNSUPPORTED;
-}
-
-#endif

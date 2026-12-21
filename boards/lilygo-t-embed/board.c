@@ -12,6 +12,8 @@
 #include "hal/hal.h"
 #include "hal/hal_hog.h"
 #include "hal/hal_spi.h"
+#include "hal/hal_uart.h"
+#include "sdkconfig.h"
 
 /* GPIO 46 high latches the peripheral power rail on (legacy PIN_POWER_ON,
  * set first thing in interface.cpp). Left low the ESP32-S3 still boots off
@@ -56,7 +58,21 @@ HAL_DEVICE(
 /* The encoder's push. */
 HAL_DEVICE(buttons, HAL_PINS({"select", HAL_SOC_PIN_LOW(0)}));
 
-HAL_BOARD(
+/* The external header shares UART0's usual console pins. */
+#if !CONFIG_ESP_CONSOLE_UART_DEFAULT && !CONFIG_ESP_CONSOLE_UART_CUSTOM
+static const hal_uart_config_t header_gps = {.port = UART_NUM_1, .baud = 9600};
+static const hal_wiring_preset_t wiring[] = {
+    {.type = "gps", .label = "External header UART", .config = &header_gps,
+     HAL_PINS({"rx", HAL_SOC_PIN(44)}, {"tx", HAL_SOC_PIN(43)})},
+    {.type = "spi-radio", .label = "SD sniffer SPI", .bus = &spi3,
+     HAL_PINS({"cs", HAL_SOC_PIN_LOW(44)}, {"control", HAL_SOC_PIN(43)})},
+};
+#define T_EMBED_BOARD(name, ...) HAL_BOARD_WITH_WIRING(name, wiring, __VA_ARGS__)
+#else
+#define T_EMBED_BOARD(name, ...) HAL_BOARD(name, __VA_ARGS__)
+#endif
+
+T_EMBED_BOARD(
     "LilyGO T-Embed", &power_hold, &spi3, &sd, &spi2, &display, &backlight, &speaker, &battery, &encoder,
     &buttons
 );

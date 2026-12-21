@@ -1,11 +1,21 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "core_sdk/gps.h"
 
 #define GPS_PARSER_TALKERS 6
+#define GPS__LINE_MAX 100
+
+typedef struct {
+    char line[GPS__LINE_MAX];
+    size_t length;
+} gps_line_buffer_t;
+
+/* Collects bytes until a complete NMEA line is available in buffer->line. */
+bool gps__frame(gps_line_buffer_t *buffer, char byte);
 
 typedef struct {
     bruce_gps_fix_t fix;

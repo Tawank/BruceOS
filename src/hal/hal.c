@@ -8,13 +8,24 @@
 #include "freertos/semphr.h"
 #include "hal_rail.h"
 
+#define HAL__EXTERNAL_MAX 8
+
 static const char *TAG = "hal";
 
 static SemaphoreHandle_t s_lock;
 static StaticSemaphore_t s_lock_storage;
-/* Board indexes in the order they became ready, for suspending in reverse. */
+/* Device indexes in the order they became ready, for suspending in reverse. */
+static const hal_device_t *s_external[HAL__EXTERNAL_MAX];
+static size_t s_external_count;
 static uint16_t *s_order;
 static size_t s_order_count;
+
+static size_t hal__device_count(void) { return hal_board.device_count + s_external_count; }
+
+static const hal_device_t *hal__device_at(size_t index) {
+    return index < hal_board.device_count ? hal_board.devices[index] :
+                                           s_external[index - hal_board.device_count];
+}
 
 static void hal__lock(void) { xSemaphoreTakeRecursive(s_lock, portMAX_DELAY); }
 static void hal__unlock(void) { xSemaphoreGiveRecursive(s_lock); }
@@ -78,7 +89,7 @@ static bool hal__probe(const hal_device_t *device) {
 void hal__init(void) {
     if (s_lock != NULL) return;
     s_lock = xSemaphoreCreateRecursiveMutexStatic(&s_lock_storage);
-    s_order = calloc(hal_board.device_count > 0 ? hal_board.device_count : 1, sizeof(*s_order));
+    s_order = calloc(hal_board.device_count + HAL__EXTERNAL_MAX, sizeof(*s_order));
     hal__lock();
     for (bool progress = true; progress;) {
         progress = false;
@@ -98,16 +109,41 @@ void hal__init(void) {
              (unsigned)s_order_count);
 }
 
+bruce_result_t hal__register_external(const hal_device_t *device) {
+    if (device == NULL || device->name == NULL || device->state == NULL ||
+        device->state->state != HAL_STATE_PENDING) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (s_lock == NULL) return BRUCE_ERR_NOT_INITIALIZED;
+    if (s_order == NULL) return BRUCE_ERR_NO_MEMORY;
+
+    hal__lock();
+    bruce_result_t result = BRUCE_OK;
+    if (hal_device_find(device->name) != NULL) {
+        result = BRUCE_ERR_ALREADY_EXISTS;
+    } else if (s_external_count == HAL__EXTERNAL_MAX) {
+        result = BRUCE_ERR_RESOURCE_LIMIT;
+    } else if (!hal__probe(device)) {
+        result = BRUCE_ERR_BUSY;
+    } else {
+        size_t index = hal__device_count();
+        s_external[s_external_count++] = device;
+        if (hal_device_ready(device)) s_order[s_order_count++] = (uint16_t)index;
+        result = device->state->error;
+    }
+    hal__unlock();
+    return result;
+}
+
 const hal_device_t *hal_device_find(const char *name) {
-    for (size_t i = 0; i < hal_board.device_count; ++i) {
-        if (strcmp(hal_board.devices[i]->name, name) == 0) return hal_board.devices[i];
+    for (size_t i = 0; i < hal__device_count(); ++i) {
+        const hal_device_t *device = hal__device_at(i);
+        if (strcmp(device->name, name) == 0) return device;
     }
     return NULL;
 }
 
 const hal_device_t *hal_device_first(hal_class_t class_id) {
-    for (size_t i = 0; i < hal_board.device_count; ++i) {
-        const hal_device_t *device = hal_board.devices[i];
+    for (size_t i = 0; i < hal__device_count(); ++i) {
+        const hal_device_t *device = hal__device_at(i);
         hal_class_t device_class = device->driver != NULL ? device->driver->class_id : HAL_CLASS_NONE;
         if (device_class == class_id && device->state->state == HAL_STATE_READY) return device;
     }
@@ -118,10 +154,40 @@ bool hal_device_ready(const hal_device_t *device) {
     return device != NULL && device->state->state == HAL_STATE_READY;
 }
 
+const hal_wiring_preset_t *hal__wiring_preset(const char *type, size_t index) {
+    for (size_t i = 0; i < hal_board.wiring_count; ++i) {
+        const hal_wiring_preset_t *preset = &hal_board.wiring[i];
+        if (strcmp(preset->type, type) == 0 && index-- == 0) return preset;
+    }
+    return NULL;
+}
+
+static const hal_pin_t *hal__pin_by_role(const hal_pin_map_t *pins, size_t count, const char *role) {
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(pins[i].role, role) == 0) return &pins[i].pin;
+    }
+    return NULL;
+}
+
 const hal_pin_t *hal_device_pin(const hal_device_t *device, const char *role) {
-    if (device == NULL) return NULL;
-    for (size_t i = 0; i < device->pin_count; ++i) {
-        if (strcmp(device->pins[i].role, role) == 0) return &device->pins[i].pin;
+    return device == NULL ? NULL : hal__pin_by_role(device->pins, device->pin_count, role);
+}
+
+const hal_pin_t *hal__wiring_pin(const hal_wiring_preset_t *preset, const char *role) {
+    return preset == NULL ? NULL : hal__pin_by_role(preset->pins, preset->pin_count, role);
+}
+
+bool hal_pin_equal(const hal_pin_t *first, const hal_pin_t *second) {
+    return first != NULL && second != NULL && first->controller == second->controller &&
+           first->number == second->number;
+}
+
+const hal_device_t *hal__pin_owner(const hal_pin_t *pin) {
+    for (size_t i = 0; i < hal__device_count(); ++i) {
+        const hal_device_t *device = hal__device_at(i);
+        for (size_t j = 0; j < device->pin_count; ++j) {
+            if (hal_pin_equal(pin, &device->pins[j].pin)) return device;
+        }
     }
     return NULL;
 }
@@ -144,7 +210,7 @@ bruce_result_t hal_device_power(const hal_device_t *device, bool on) {
 
 bruce_result_t hal_device_get(const hal_device_t *device) {
     if (!hal_device_ready(device)) return BRUCE_ERR_NOT_FOUND;
-    if (device->driver == &hal_rail_driver) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (device->driver == NULL || device->driver == &hal_rail_driver) return BRUCE_ERR_INVALID_ARGUMENT;
     hal__lock();
     bruce_result_t result = BRUCE_OK;
     if (device->state->users == 0 && device->driver->start != NULL) result = device->driver->start(device);
@@ -166,7 +232,7 @@ static void hal__change(bool suspend) {
     if (s_lock == NULL) return;
     hal__lock();
     for (size_t n = 0; n < s_order_count; ++n) {
-        const hal_device_t *device = hal_board.devices[s_order[suspend ? s_order_count - 1 - n : n]];
+        const hal_device_t *device = hal__device_at(s_order[suspend ? s_order_count - 1 - n : n]);
         const hal_driver_t *driver = device->driver;
         hal_state_t from = suspend ? HAL_STATE_READY : HAL_STATE_SUSPENDED;
         if (device->state->state != from) continue;
@@ -185,5 +251,5 @@ void hal__suspend(void) { hal__change(true); }
 void hal__resume(void) { hal__change(false); }
 
 void hal__for_each(void (*visit)(const hal_device_t *device, void *context), void *context) {
-    for (size_t i = 0; i < hal_board.device_count; ++i) visit(hal_board.devices[i], context);
+    for (size_t i = 0; i < hal__device_count(); ++i) visit(hal__device_at(i), context);
 }

@@ -474,15 +474,14 @@ module-owned.
 
 ### GPS
 
-`gps__read()` (permission `gps`) returns the latest state of the board's
-NMEA receiver (`BRUCE_GPS_ENABLED`, board.c's `gps`): position, altitude, speed,
-course, satellites, HDOP and UTC time from RMC and GGA sentences. The first
-call powers the receiver on (the board's HAL `gps` device, an XL9555 power
+`gps__read()` (permission `gps`) returns the latest state of the configured
+NMEA receiver. Boards with a built-in receiver declare a `gps` HAL device
+in their board definition. The first call powers the receiver on (the board's HAL `gps` device, an XL9555 power
 rail on the T-Deck MAX) and
 starts a Core task that reads its UART; the task powers it off again after
 30 seconds without a call, and power-off cuts it before deep sleep. With no
 data Core alternates between the configured baud rate and 9600/38400. On
-boards without GPS `gps__is_available()` is false and `gps__read()` returns
+boards without a configured receiver `gps__is_available()` is false and `gps__read()` returns
 `BRUCE_ERR_UNSUPPORTED`. The terminal commands `gps` and `gps status`
 print the position every second. **Others → GPS → Status** (`gps status`)
 shows live receiver and fix status, coordinates, speed, altitude, course,
@@ -490,6 +489,30 @@ satellites used and in view, HDOP, and UTC time. **Others → GPS → GPS
 Tracker** (`gps tracker`) samples fresh fixes about once a second and saves
 a GPX track on exit. Tracks go in
 `/sdcard/BruceGPS`, with `/BruceGPS` as the internal-storage fallback.
+
+**Config → External Modules → GPS (UART)** (`extmod`) offers the Cardputer
+Grove and plain T-Embed header presets. Wiring directions use the host's
+perspective. Custom wiring can swap the supported header pins, omit Bruce TX,
+or set a different baud. **Test wiring** checks for valid NMEA at that baud
+using a temporary UART session. A fix is optional. Saving writes a
+board-specific profile to internal storage. After restart, Core registers
+it as the `gps` HAL device, visible in the `hal` shell command. GPS
+Status and Tracker read it through the same UART path as built-in GPS.
+The external receiver uses its configured baud and receives power from its
+own wiring.
+
+**External Modules** also registers a saved CC1101 or NRF24 profile on the
+existing SD SPI bus. The original Cardputer, Cardputer Adv and plain T-Embed
+offer SD sniffer wiring with a dedicated chip select and GDO0 or CE. The
+preset and custom control-pin assignments use the same validated pair.
+That pair can serve one radio or GPS at a time where their wiring overlaps.
+The T-Embed CC1101 uses its board-defined radio routing. Radio detection
+checks the configured hardware after restart. A detected CC1101 appears in
+RF, and the NRF24 app uses the HAL device named `nrf24`.
+
+External device profiles share `/config/external-modules.conf`, a versioned
+JSON object with the board ID and a `devices` map keyed by profile ID. Each
+entry has a `type` and its own settings. Profile edits preserve other entries.
 
 ### Motion
 

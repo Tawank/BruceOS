@@ -11,6 +11,7 @@
 #include "core/config/config.h"
 #include "core/device/device.h"
 #include "core/led/led.h"
+#include "core/external_modules/external_modules.h"
 #include "core/disk/disk.h"
 #include "core/display/display.h"
 #include "core/event_loop/event_loop.h"
@@ -32,6 +33,7 @@
 #include "modules/bruce_launcher/bruce_launcher_app.h"
 #include "modules/clock/clock_app.h"
 #include "modules/config/config_app.h"
+#include "modules/extmod/extmod_app.h"
 #include "modules/device_bus/device_bus_app.h"
 #include "modules/ffplay/ffplay_app.h"
 #include "modules/filemanager/filemanager_app.h"
@@ -160,6 +162,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"bluetooth_hid_host",   "Connect a Bluetooth keyboard or gamepad to Bruce",          "Radio",   bluetooth_hid_host_app_main,  0,     false},
     {"device_bus",           "Inspect device buses",                                      "Radio",   device_bus_app_main,          3072,  false},
     {"hal",                  "List the board's hardware devices and their state",          "Radio",   hal_app_main,                 3072,  false},
+    {"extmod",               "Set up external modules",                                   "System",  extmod_app_main,    6144,  true },
     {"gps",                  "Show GPS status or record a GPX track",                      "Radio",   gps_app_main,                 6144,  true },
     {"input",                "Inspect input devices",                                     "Radio",   input_app_main,               3072,  false},
     {"ir",                   "Control infrared devices",                                  "Radio",   ir_app_main,                  0,     false},
@@ -286,6 +289,7 @@ void app_main(void) {
 
     bool storage_ok = init_storage();
     if (storage_ok && !config__init()) printf("Configuration is unavailable; using in-memory defaults\n");
+    if (storage_ok) external_modules__init();
     if (storage_ok && !process__environment_init()) {
         printf("Global environment configuration is unavailable\n");
     }
