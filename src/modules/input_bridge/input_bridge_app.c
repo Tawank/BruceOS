@@ -11,6 +11,7 @@
 #include "core_sdk/dialog.h"
 #include "core_sdk/display.h"
 #include "core_sdk/input.h"
+#include "core_sdk/process.h"
 #include "core_sdk/result.h"
 #include "core_sdk/runtime.h"
 #include "core_sdk/stdio.h"
@@ -19,7 +20,9 @@
 #define INPUT_BRIDGE__TITLE "Input Bridge"
 #define INPUT_BRIDGE__SHIFT (BRUCE_HID_MOD_LSHIFT | BRUCE_HID_MOD_RSHIFT)
 #define INPUT_BRIDGE__CTRL (BRUCE_HID_MOD_LCTRL | BRUCE_HID_MOD_RCTRL)
+#define INPUT_BRIDGE__ENTER 0x28  /* HID usage. */
 #define INPUT_BRIDGE__ESCAPE 0x29 /* HID usage. */
+#define INPUT_BRIDGE__AC_BACK 0x0224 /* Consumer page navigation. */
 #define INPUT_BRIDGE__FIRST_MODIFIER 0xe0 /* HID usages 0xe0..0xe7 are the modifier keys. */
 #define INPUT_BRIDGE__MAX_KEYS 26
 
@@ -545,6 +548,14 @@ static void input_bridge__release_all(void) {
     }
 }
 
+/* The remote listener injects button events for local navigation. */
+static bool input_bridge__bluetooth_remote(const bruce_input_event_t *event) {
+    bruce_process_snapshot_t source;
+    return s_bluetooth && event->source_process_id != BRUCE_PROCESS_ID_INVALID &&
+           process__snapshot(event->source_process_id, &source) == BRUCE_OK &&
+           source.built_in && strcmp(source.name, "remote") == 0;
+}
+
 static bruce_result_t input_bridge__forward_loop(uint8_t *ticked, bool typing) {
     bool redraw = true, background = false, sticks_moved = false;
     const char *refused = NULL;
@@ -598,7 +609,13 @@ static bruce_result_t input_bridge__forward_loop(uint8_t *ticked, bool typing) {
         bool pressed = event.action == BRUCE_INPUT_PRESS;
         /* The button only: Enter has the same code, as a key. */
         bool menu = pressed && event.type == BRUCE_INPUT_BUTTON && event.code == BRUCE_INPUT_CODE_SELECT;
-        if (event.type == BRUCE_INPUT_TOUCH) {
+        if (menu && input_bridge__bluetooth_remote(&event)) {
+            if (state.connected) {
+                (void)input_bridge__tap(*ticked, INPUT_BRIDGE__ENTER);
+                *ticked = 0;
+            }
+            menu = false;
+        } else if (event.type == BRUCE_INPUT_TOUCH) {
             (void)input_bridge__touch(&pad, &event, ticked);
         } else if (event.type == BRUCE_INPUT_MOUSE) {
             buttons = (uint8_t)event.value;
@@ -610,9 +627,14 @@ static bruce_result_t input_bridge__forward_loop(uint8_t *ticked, bool typing) {
             sticks_moved = event.action == BRUCE_INPUT_CHANGE;
             if (!sticks_moved) input_bridge__send_gamepad();
         } else if (event.type == BRUCE_INPUT_BUTTON && event.code == BRUCE_INPUT_CODE_BACK) {
-            /* A Back button is Esc too. */
-            (void)input_bridge__report(pressed ? *ticked : 0, pressed ? (const uint8_t[6]){INPUT_BRIDGE__ESCAPE} : NULL);
-            if (pressed) *ticked = 0;
+            if (input_bridge__bluetooth_remote(&event)) {
+                if (pressed && state.connected) input_bridge__media_key(INPUT_BRIDGE__AC_BACK);
+            } else {
+                (void)input_bridge__report(
+                    pressed ? *ticked : 0, pressed ? (const uint8_t[6]){INPUT_BRIDGE__ESCAPE} : NULL
+                );
+                if (pressed) *ticked = 0;
+            }
         } else if (event.type == BRUCE_INPUT_KEY && event.action == BRUCE_INPUT_RELEASE) {
             (void)input_bridge__report(0, NULL);
         } else if (event.type == BRUCE_INPUT_KEY && pressed && input_bridge__key(&event, &modifiers, &key)) {

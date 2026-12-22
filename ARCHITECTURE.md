@@ -2142,7 +2142,11 @@ Infrared and RF menus' Remotes.
 `remote listen <file>` has no screen and is meant for the background
 (`BG=1`): `remote_listen.c` listens for the remote's own signals and, for its
 buttons named as keys (`input__code_by_name()`: UP, DOWN, LEFT, RIGHT, OK,
-BACK, EXIT, MENU, ...), presses those keys with `input__press()`. Infrared uses
+BACK, EXIT, MENU, ...), presses those keys with `input__press()`. When Input
+Bridge is forwarding over Bluetooth, Select from the remote listener sends
+an Enter key to the connected host. Exit and Back send the HID Consumer
+Back command used for Android navigation. The device's own Select opens the
+Input Bridge menu. Infrared uses
 `ir__listen_start()` and `ir__record_matches()`, which compares a capture
 with a button: the same frame for a value or a Flipper address/command, or
 raw timings within a quarter. Sub-GHz listens with `rf__listen()` on the
