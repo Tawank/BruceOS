@@ -22,3 +22,16 @@ int dialog__default_list_text_size(void) {
                                                                            : DIALOG__TEXT_SIZE;
     return size * scale;
 }
+
+size_t dialog__utf8_bytes(const char *text, size_t remaining) {
+    unsigned char first = (unsigned char)text[0];
+    size_t bytes = 1;
+    if (first >= 0xC2 && first <= 0xDF) bytes = 2;
+    else if (first >= 0xE0 && first <= 0xEF) bytes = 3;
+    else if (first >= 0xF0 && first <= 0xF4) bytes = 4;
+    if (bytes > remaining) return 1;
+    for (size_t i = 1; i < bytes; ++i) {
+        if (((unsigned char)text[i] & 0xC0) != 0x80) return 1;
+    }
+    return bytes;
+}

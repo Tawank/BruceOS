@@ -6,6 +6,7 @@
 #include <strings.h>
 
 #include "core_sdk/app_runner.h"
+#include "core_sdk/config.h"
 #include "core_sdk/dialog.h"
 #include "core_sdk/display.h"
 #include "core_sdk/environment.h"
@@ -90,6 +91,38 @@ bruce_result_t filemanager__open_default(const char *path, bool gui) {
         path, NULL, BRUCE_LAUNCH_FOREGROUND, gui ? gui_env : NULL, gui ? 1u : 0u
     );
     return filemanager__wait_child(process);
+}
+
+bruce_result_t filemanager__add_to_startup(const char *path) {
+    if (strstr(path, "..") != NULL) return BRUCE_ERR_INVALID_PATH;
+    const bruce_dialog_choice_t modes[] = {
+        {.label = "Open on screen"},
+        {.label = "Run in background"},
+        {.label = "Cancel"},
+    };
+    size_t mode = 0;
+    bruce_result_t result = dialog__choice("Add to startup", "Choose how to launch at boot", modes, 3, &mode);
+    if (result != BRUCE_OK) return result;
+    if (mode == 2) return BRUCE_ERR_CANCELLED;
+
+    char command[BRUCE_CONFIG_STARTUP_APP_MAX_LEN + 1];
+    size_t prefix_length = 0;
+    if (mode == 0) {
+        static const char prefix[] = "BG=0 ";
+        prefix_length = sizeof(prefix) - 1;
+        memcpy(command, prefix, prefix_length);
+    }
+    if (!filemanager__escape_arg(path, command + prefix_length, sizeof(command) - prefix_length)) {
+        (void)dialog__message(BRUCE_DIALOG_ERROR, "Add to startup", "The path is too long for a startup entry.");
+        return BRUCE_ERR_CANCELLED;
+    }
+
+    result = config__add_startup_app(command);
+    if (result == BRUCE_OK) {
+        (void)dialog__message(BRUCE_DIALOG_SUCCESS, "Add to startup",
+                              "Saved in Config → System Config → Startup Apps. Applies on next boot.");
+    }
+    return result;
 }
 
 #define FILEMANAGER_OPEN_WITH_APPS_MAX 12

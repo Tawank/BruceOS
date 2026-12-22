@@ -21,6 +21,9 @@ bruce_result_t filemanager__new_entry(const char *directory, bool folder);
  * (see filemanager_network.h) -- foreground, waits for it to exit. */
 bruce_result_t filemanager__open_default(const char *path, bool gui);
 
+/* Saves a boot command for this file using the selected launch mode. */
+bruce_result_t filemanager__add_to_startup(const char *path);
+
 /* Prompts for one of a fixed set of viewer/editor apps and opens `path` with
  * it, ignoring extensions.conf entirely. */
 bruce_result_t filemanager__pick_open_with_app(const char *path, bool gui);

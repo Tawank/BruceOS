@@ -159,11 +159,12 @@ int filemanager_app_main(int argc, char **argv) {
         {.label = "Open with...", .value = "openw"      },
         {.label = "View",         .value = "view"       },
         {.label = "Edit",         .value = "edit"       },
+        {.label = "Delete",       .value = "delete"     },
         {.label = "Copy",         .value = "copy"       },
+        {.label = "Copy filepath", .value = "copy_filepath"},
         {.label = "Rename",       .value = "rename"     },
         {.label = "File info",    .value = "info"       },
         {.label = "Add to menu",  .value = "add_to_menu"},
-        {.label = "Delete",       .value = "delete"     },
         {.label = "Back",         .value = "back"       },
     };
     /* Long-pressing a folder row returns it here instead of descending into
@@ -259,14 +260,21 @@ int filemanager_app_main(int argc, char **argv) {
          * back by comparing the chosen value against file_info.actions[]. */
         bruce_filetype_info_t file_info;
         bool has_file_info = false;
-        bruce_dialog_choice_t file_actions[sizeof(actions) / sizeof(actions[0]) + BRUCE_FILETYPE_MAX_ACTIONS];
+        bruce_dialog_choice_t file_actions[sizeof(actions) / sizeof(actions[0]) + BRUCE_FILETYPE_MAX_ACTIONS + 1];
         size_t file_actions_count = sizeof(actions) / sizeof(actions[0]);
         if (!parent_entry && !is_folder) {
             has_file_info = filetype__identify(path, &file_info) == BRUCE_OK && !file_info.is_directory;
             memcpy(file_actions, actions, sizeof(actions));
+            if (has_file_info && file_info.program[0] != '\0') {
+                file_actions[file_actions_count] = file_actions[file_actions_count - 1];
+                file_actions[file_actions_count - 1] = (bruce_dialog_choice_t){
+                    .label = "Add to startup", .value = "add_to_startup",
+                };
+                ++file_actions_count;
+            }
             if (has_file_info && file_info.action_count > 0) {
                 /* Splice in before the last entry ("Back"). */
-                file_actions[file_actions_count - 1 + file_info.action_count] = actions[file_actions_count - 1];
+                file_actions[file_actions_count - 1 + file_info.action_count] = file_actions[file_actions_count - 1];
                 for (size_t i = 0; i < file_info.action_count; ++i) {
                     file_actions[file_actions_count - 1 + i].label = file_info.actions[i].label;
                     file_actions[file_actions_count - 1 + i].value = file_info.actions[i].program;
@@ -350,6 +358,8 @@ int filemanager_app_main(int argc, char **argv) {
             result = filemanager__edit_file(path, gui);
         } else if (strcmp(action, "copy") == 0) {
             result = filemanager__copy_entry(path);
+        } else if (strcmp(action, "copy_filepath") == 0) {
+            result = filemanager__copy_filepath(path);
         } else if (strcmp(action, "rename") == 0) {
             result = filemanager__rename_entry(path, sizeof(path));
             if (result == BRUCE_OK) snprintf(last_path, sizeof(last_path), "%s", path);
@@ -368,6 +378,8 @@ int filemanager_app_main(int argc, char **argv) {
             result = launcher__add_menu_entry(
                 filemanager__basename(path), has_icon ? icon : app_runner__icon_for_path(path), path
             );
+        } else if (strcmp(action, "add_to_startup") == 0) {
+            result = filemanager__add_to_startup(path);
         } else if (strcmp(action, "delete") == 0) {
             result = filemanager__delete_entry(path, "file");
         } else {

@@ -281,6 +281,8 @@ static bruce_loader_descriptor_t app_runner__find_loader_for_path(const char *pa
     return (bruce_loader_descriptor_t){0};
 }
 
+static bool app_runner__append_quoted(char *out, size_t capacity, size_t *used, const char *value);
+
 int app_runner__run_path_with_environment(
     const char *path, const char *arg, bruce_launch_mode_t mode,
     const bruce_environment_variable_t *environment, size_t environment_count
@@ -304,7 +306,7 @@ int app_runner__run_path_with_environment(
     struct {
         char normalized_path[APP_RUNNER_PATH_MAX];
         char configured_program[APP_RUNNER_LOADER_PROGRAM_MAX];
-        char loader_arg[APP_RUNNER_PATH_MAX + 1 + 256];
+        char loader_arg[APP_RUNNER_PATH_MAX * 2 + 2 + 256];
     } *scratch = malloc(sizeof(*scratch));
     if (scratch == NULL) return BRUCE_ERR_NO_MEMORY;
 
@@ -344,17 +346,18 @@ int app_runner__run_path_with_environment(
         free(scratch);
         return BRUCE_ERR_NOT_FOUND;
     }
-    int written = snprintf(
-        scratch->loader_arg,
-        sizeof(scratch->loader_arg),
-        "\"%s\"%s%s",
-        scratch->normalized_path,
-        arg != NULL && arg[0] != '\0' ? " " : "",
-        arg != NULL ? arg : ""
-    );
-    if (written < 0 || (size_t)written >= sizeof(scratch->loader_arg)) {
+    size_t used = 0;
+    if (!app_runner__append_quoted(scratch->loader_arg, sizeof(scratch->loader_arg), &used,
+                                   scratch->normalized_path)) {
         free(scratch);
         return BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    if (arg != NULL && arg[0] != '\0') {
+        int written = snprintf(scratch->loader_arg + used, sizeof(scratch->loader_arg) - used, " %s", arg);
+        if (written < 0 || (size_t)written >= sizeof(scratch->loader_arg) - used) {
+            free(scratch);
+            return BRUCE_ERR_INVALID_ARGUMENT;
+        }
     }
     /* scratch is heap, not stack, so holding it open across this call costs
      * nothing on this frame -- no need to copy program/loader_arg out of it
@@ -741,6 +744,8 @@ bruce_result_t app_runner__run_command(const char *command_line, bruce_launch_mo
     int command_index = 0;
     bruce_launch_mode_t mode = default_mode;
     while (command_index < word_count) {
+        const char *word = words[command_index];
+        if (word[0] == '/' || strncmp(word, "./", 2) == 0) break;
         char *equals = strchr(words[command_index], '=');
         if (equals == NULL) break;
         *equals = '\0';

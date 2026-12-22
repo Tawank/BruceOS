@@ -1,5 +1,7 @@
 #include "core_sdk/clipboard.h"
 
+#include "clipboard.h"
+
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +98,16 @@ const char *clipboard__get_text(void) {
     const char *text = s_state.kind == BRUCE_CLIPBOARD_TEXT ? s_state.text : NULL;
     clipboard__unlock();
     return text;
+}
+
+char *clipboard__duplicate_text(size_t max_bytes) {
+    clipboard__lock();
+    char *copy = NULL;
+    if (s_state.kind == BRUCE_CLIPBOARD_TEXT && strlen(s_state.text) <= max_bytes) {
+        copy = strdup(s_state.text);
+    }
+    clipboard__unlock();
+    return copy;
 }
 
 bruce_result_t clipboard__set_files(const char *const *paths, size_t count, bruce_clipboard_file_mode_t mode) {

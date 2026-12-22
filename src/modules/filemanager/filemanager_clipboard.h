@@ -12,6 +12,9 @@
  * paste it -- see core_sdk/clipboard.h. */
 bruce_result_t filemanager__copy_entry(const char *path);
 
+/* Copies the file's full path as plain text. */
+bruce_result_t filemanager__copy_filepath(const char *path);
+
 /* "Paste": pastes the clipboard's file(s)/folder(s), or binary payload, into
  * `directory`. Reports BRUCE_ERR_INVALID_STATE if the clipboard holds
  * neither (e.g. it's empty, or holds text copied by some other app). */

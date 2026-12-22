@@ -5,6 +5,7 @@
 #include "core/config/config.h"
 
 #include <stdint.h>
+#include <string.h>
 
 #include "core_sdk/display.h"
 #include "core_sdk/input.h"
@@ -94,21 +95,26 @@ dialog__gui_message_frame(bruce_dialog_kind_t kind, const char *title, const cha
 
     if (message != NULL) {
         const char *p = message;
+        size_t remaining = strlen(message);
         int line_len = 0;
-        while (*p != '\0') {
+        while (remaining > 0) {
             if (*p == '\n' || line_len >= max_chars) {
                 message_y += DIALOG__CHAR_H * text_size;
                 display__set_cursor(content_left, message_y);
                 line_len = 0;
                 if (*p == '\n') {
                     p++;
+                    remaining--;
                     continue;
                 }
             }
-            char ch[2] = {*p, '\0'};
-            display__print(ch);
+            size_t bytes = dialog__utf8_bytes(p, remaining);
+            char glyph[5] = {0};
+            memcpy(glyph, p, bytes);
+            display__print(glyph);
             line_len++;
-            p++;
+            p += bytes;
+            remaining -= bytes;
         }
     }
 

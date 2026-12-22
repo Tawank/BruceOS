@@ -231,6 +231,11 @@ The default extensions table opens `.gpx` tracks in Maps using
 without a configured extension and uses the local type `text/x-wigle-csv`
 to look up the Maps handler. Ordinary CSV files follow the text fallback.
 
+The file manager offers **Add to startup** for files with a registered
+handler. **Open on screen** saves a foreground path command and **Run in
+background** uses the default startup launch mode. Both appear in
+**Config → System Config → Startup Apps** and take effect on the next boot.
+
 Any caller — including `app_runner__run()` itself — that needs to start an
 arbitrary path rather than a `/bin/<name>` command uses the loader-agnostic:
 

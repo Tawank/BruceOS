@@ -83,12 +83,6 @@ void dialog__set_window_renderer(const bruce_dialog_window_renderer_t *renderer,
 /* Row label rendering                                                        */
 /* -------------------------------------------------------------------------- */
 
-static size_t dialog__utf8_bytes(const char *text, size_t remaining) {
-    unsigned char c = (unsigned char)text[0];
-    size_t bytes = c < 0x80 ? 1 : (c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2);
-    return bytes <= remaining ? bytes : 1;
-}
-
 static size_t dialog__utf8_columns(const char *text) {
     size_t length = strlen(text);
     size_t columns = 0;

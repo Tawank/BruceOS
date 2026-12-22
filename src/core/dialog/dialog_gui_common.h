@@ -5,6 +5,7 @@
  * color mapping and the "does this display get the bigger list font" rule
  * stay a single source of truth rather than one per file. */
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* pri/sec/bg are the accent, secondary-accent, and full-screen-canvas
@@ -32,3 +33,7 @@ int dialog__default_list_text_size(void);
  * dialog__default_list_text_size() already includes it, judging "wide" by
  * the width divided by it. */
 int dialog__ui_scale(void);
+
+/* Byte count of the next UTF-8 character, or one for a malformed byte.
+ * Call with at least one byte remaining. */
+size_t dialog__utf8_bytes(const char *text, size_t remaining);

@@ -15,6 +15,14 @@ bruce_result_t filemanager__copy_entry(const char *path) {
     return clipboard__set_files(source_paths, 1, BRUCE_CLIPBOARD_FILE_COPY);
 }
 
+bruce_result_t filemanager__copy_filepath(const char *path) {
+    bruce_result_t result = clipboard__set_text(path);
+    if (result == BRUCE_OK) {
+        (void)dialog__message(BRUCE_DIALOG_SUCCESS, "Copy filepath", "File path copied to clipboard.");
+    }
+    return result;
+}
+
 /* Binary-clipboard half of filemanager__paste_here(): writes the clipboard's
  * raw bytes into `directory` under its own suggested name
  * (clipboard__binary_filename()) when it has one, or otherwise prompts for

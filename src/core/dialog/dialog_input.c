@@ -1,11 +1,15 @@
 #include "dialog_input.h"
 
+#include "dialog_gui_common.h"
+#include "core/clipboard/clipboard.h"
+
 #include "core/config/config.h"
 #include "core_sdk/display.h"
 #include "core_sdk/input.h"
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DIALOG__CHAR_W 6
@@ -22,6 +26,7 @@ enum {
     DIALOG__KEY_CANCEL,
     DIALOG__KEY_DELETE,
     DIALOG__KEY_SPACE,
+    DIALOG__KEY_PASTE,
     DIALOG__KEY_CAPS,
     DIALOG__KEY_DIACRITICS,
     DIALOG__KEY_CURSOR_LEFT,
@@ -90,9 +95,9 @@ static const dialog__key_t s_text_keys[5][12] = {
      {"A@", 0, DIALOG__KEY_CAPS},
      {NULL, 0, 0},
      {"ąć", 0, DIALOG__KEY_DIACRITICS},
+     {"_", 0, DIALOG__KEY_SPACE},
      {NULL, 0, 0},
-     {"__", 0, DIALOG__KEY_SPACE},
-     {NULL, 0, 0},
+     {"C+V", 0, DIALOG__KEY_PASTE},
      {"<", 0, DIALOG__KEY_CURSOR_LEFT},
      {">", 0, DIALOG__KEY_CURSOR_RIGHT},
      {"<-", 0, DIALOG__KEY_DELETE},
@@ -153,8 +158,8 @@ static const dialog__key_t s_diacritic_keys[5][12] = {
      {"A@", 0, DIALOG__KEY_CAPS},
      {NULL, 0, 0},
      {"ąć", 0, DIALOG__KEY_DIACRITICS},
-     {NULL, 0, 0},
-     {"__", 0, DIALOG__KEY_SPACE},
+     {"_", 0, DIALOG__KEY_SPACE},
+     {"Paste", 0, DIALOG__KEY_PASTE},
      {NULL, 0, 0},
      {"<", 0, DIALOG__KEY_CURSOR_LEFT},
      {">", 0, DIALOG__KEY_CURSOR_RIGHT},
@@ -279,6 +284,26 @@ static void dialog__key_add_string(dialog__keyboard_state_t *st, const char *tex
     memcpy(st->buffer + st->cursor, text, text_len);
     st->cursor += text_len;
     st->len += text_len;
+}
+
+static bool dialog__key_paste(dialog__keyboard_state_t *st) {
+    if (st->len >= st->max_len) return false;
+    char *text = clipboard__duplicate_text(st->max_len - st->len);
+    if (text == NULL) return false;
+
+    /* Text dialogs are single-line. Reject control bytes and broken UTF-8
+     * so pasted paths and other input retain their exact contents. */
+    bool valid = text[0] != '\0';
+    size_t length = strlen(text);
+    for (size_t offset = 0; valid && offset < length;) {
+        unsigned char first = (unsigned char)text[offset];
+        size_t bytes = dialog__utf8_bytes(text + offset, length - offset);
+        valid = first >= 0x20 && first != 0x7F && (first < 0x80 || bytes > 1);
+        offset += bytes;
+    }
+    if (valid) dialog__key_add_string(st, text);
+    free(text);
+    return valid;
 }
 
 static void dialog__key_delete_before_cursor(dialog__keyboard_state_t *st) {
@@ -409,7 +434,7 @@ static void dialog__keyboard_draw_cell(
     if (!dialog__key_valid(key)) return;
     int width = 1;
     if (st->cols == 12 && row == 4) {
-        if (col == 0 || col == 2 || col == 4 || col == 6) width = 2;
+        if (col + 1 < st->cols && !dialog__key_valid(key + 1)) width = 2;
     }
     int cell_h = layout->cell_h;
     int x = col * layout->cell_w, y = layout->keys_y + row * cell_h;
@@ -435,10 +460,14 @@ static void dialog__keyboard_draw_cell(
         }
         display__set_text_color(text);
     }
-    int text_size = layout->label_size;
+    float text_size = layout->label_size;
     if (st->cols == 12 && row == 4 && col == 10) text_size = DIALOG__TEXT_SIZE * layout->scale;
-    int label_x = x + (key_w - dialog__utf8_length(label) * DIALOG__CHAR_W * text_size) / 2;
-    int label_y = y + (cell_h - DIALOG__CHAR_H * text_size) / 2;
+    int label_width = dialog__utf8_length(label) * DIALOG__CHAR_W;
+    if (label_width > 0 && label_width * text_size > key_w - 2) {
+        text_size = (float)(key_w - 2) / label_width;
+    }
+    int label_x = x + (key_w - (int)(label_width * text_size)) / 2;
+    int label_y = y + (cell_h - (int)(DIALOG__CHAR_H * text_size)) / 2;
     if (label_x < x + 1) label_x = x + 1;
     if (label_y < y + 1) label_y = y + 1;
     if (row != st->rows - 1) label_y -= 2 * layout->scale;
@@ -522,6 +551,10 @@ static bruce_result_t dialog__keyboard_draw(dialog__keyboard_state_t *st, dialog
         display__set_text_size(DIALOG__TEXT_SIZE * layout.scale);
         display__set_cursor(margin, layout.textbox_y + layout.textbox_h + 4 * layout.scale);
         display__print("Enter: OK   Esc: cancel");
+        if (kind == DIALOG__INPUT_TEXT) {
+            display__set_cursor(margin, layout.textbox_y + layout.textbox_h + (DIALOG__CHAR_H + 4) * layout.scale);
+            display__print("Ctrl+V: Paste");
+        }
         return display__present();
     }
     uint16_t bg = dialog__input_background_color();
@@ -597,6 +630,10 @@ bruce_result_t dialog__input_gui_run(
         bruce_result_t input_result = input__read(&ev, 100);
         if (input_result == BRUCE_ERR_NOT_FOREGROUND) return BRUCE_ERR_CANCELLED;
         if (input_result != BRUCE_OK || ev.action != BRUCE_INPUT_PRESS) continue;
+        if (kind == DIALOG__INPUT_TEXT && ev.type == BRUCE_INPUT_KEY && ev.code == ('V' & 0x1F)) {
+            full_redraw = dialog__key_paste(&st);
+            continue;
+        }
         if (ev.type == BRUCE_INPUT_KEY && ev.code == '\n') {
             const dialog__key_t *key = dialog__key_current(&st);
             if (dialog__key_valid(key) && key->special == DIALOG__KEY_CURSOR_LEFT) {
@@ -651,14 +688,8 @@ bruce_result_t dialog__input_gui_run(
                 else if (ev.code == BRUCE_INPUT_CODE_DOWN && st.cols == 12 && st.sel_row == st.rows - 2) {
                     /* The action row has spanning buttons. Map every character column
                      * to its nearest action instead of wrapping through a spacer cell. */
-                    static const int action_columns[] = {0, 2, 4, 6, 8, 9, 10, 11};
-                    int action = 0;
-                    for (int i = 1; i < (int)(sizeof(action_columns) / sizeof(action_columns[0])); ++i) {
-                        if (st.sel_col < action_columns[i]) break;
-                        action = i;
-                    }
                     st.sel_row = st.rows - 1;
-                    st.sel_col = action_columns[action];
+                    while (st.sel_col > 0 && !dialog__key_valid(dialog__key_current(&st))) st.sel_col--;
                 } else if (ev.code == BRUCE_INPUT_CODE_DOWN)
                     dialog__key_move_vertical_or_horizontal(&st, 1, 0);
                 else if (ev.code == BRUCE_INPUT_CODE_PREV) dialog__key_move_linear(&st, -1);
@@ -680,6 +711,9 @@ bruce_result_t dialog__input_gui_run(
                 if (key->special == DIALOG__KEY_CANCEL) return BRUCE_ERR_CANCELLED;
                 if (key->special == DIALOG__KEY_DELETE) {
                     dialog__key_delete_before_cursor(&st);
+                } else if (key->special == DIALOG__KEY_PASTE) {
+                    full_redraw = dialog__key_paste(&st);
+                    continue;
                 } else if (key->special == DIALOG__KEY_SPACE) {
                     if (kind == DIALOG__INPUT_TEXT) dialog__key_add(&st, ' ');
                 } else if (key->special == DIALOG__KEY_CAPS) st.caps = !st.caps;
