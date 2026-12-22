@@ -1069,6 +1069,12 @@ ELF launcher), a plain `launcher` start (the launcher hotkey or touch key)
 takes it back to its main menu, and `messages <number>` opens a conversation
 in a running Messages.
 
+Hold Select on a launcher entry, or touch and hold it, to open its actions.
+Configured entries can be renamed, re-iconed, reordered, or deleted. Command
+entries also offer command editing. In Reorder, the selected row starts
+picked up. Move it with the navigation controls or drag it to its destination,
+then select Save. Saved edits reopen the same menu.
+
 The built-in `shell` module owns command-language parsing and execution. It
 supports whitespace-delimited words, literal single quotes, expandable double
 quotes, backslash escaping, `NAME=value`, `$NAME`, `${NAME}`, `$?`, token-boundary

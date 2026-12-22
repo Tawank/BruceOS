@@ -8,6 +8,8 @@
 #include "bruce_launcher_config.h"
 #include "bruce_launcher_icons.h"
 #include "bruce_launcher_menu.h"
+#include "bruce_launcher_menu_editor.h"
+#include "core_sdk/launcher.h"
 #include "core_sdk/app_runner.h"
 #include "core_sdk/clock.h"
 #include "core_sdk/config.h"
@@ -28,6 +30,7 @@
 #define BRUCE_LAUNCHER_FONT_SMALL 1
 #define BRUCE_LAUNCHER_FONT_MEDIUM 2
 #define BRUCE_LAUNCHER_FONT_ADVANCE 6
+#define BRUCE_LAUNCHER_HOLD_MS 500u
 #define BRUCE_LAUNCHER_SLIDE_DURATION_MS 160
 #define BRUCE_LAUNCHER_EASING_SCALE 1000
 #define BRUCE_LAUNCHER_STATUS_REFRESH_MS 1000
@@ -1071,6 +1074,38 @@ static bool bruce_launcher__await_redraw(void) {
  * across, and back from, the other layouts. */
 static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu);
 
+/* Indices restore the current menu after releasing its read-only tree
+ * and loading the saved version. The entry being edited is the last one. */
+static struct {
+    uint8_t rows[BRUCE_LAUNCHER_TREE_MAX_DEPTH + 1];
+    size_t depth;
+    bool reload;
+} s_edit;
+
+static void bruce_launcher__edit_entry(
+    const bruce_launcher_menu_t *menu, const bruce_launcher_menu_t *const *parents, size_t depth, size_t selected
+) {
+    if (depth > BRUCE_LAUNCHER_TREE_MAX_DEPTH || menu->generated || selected >= (size_t)menu->entry_count) return;
+    const bruce_launcher_entry_t *entry = &bruce_launcher__menu_entries(menu)[selected];
+    if (entry->kind == BRUCE_LAUNCHER_ENTRY_BACK) return;
+
+    const char **path = depth > 0 ? memory__calloc(depth, sizeof(*path)) : NULL;
+    bruce_result_t result = BRUCE_ERR_NO_MEMORY;
+    if (depth == 0 || path != NULL) {
+        for (size_t i = 0; i + 1 < depth; ++i) path[i] = parents[i]->title;
+        if (depth > 0) path[depth - 1] = menu->title;
+        result = bruce_launcher_menu_editor__quick(path, depth, entry->label, &selected);
+    }
+    memory__free(path);
+    if (result == BRUCE_OK) {
+        s_edit.rows[depth] = (uint8_t)selected;
+        s_edit.depth = depth;
+        s_edit.reload = true;
+    } else if (result != BRUCE_ERR_CANCELLED) {
+        (void)dialog__message(BRUCE_DIALOG_ERROR, "Edit launcher entry", result__to_string(result));
+    }
+}
+
 static bool bruce_launcher__run_root_grid(
     const bruce_launcher_menu_t *menu, bruce_launcher_render_config_t *render, int *selected
 ) {
@@ -1093,9 +1128,12 @@ static bool bruce_launcher__run_root_grid(
         s_live_choices.count = menu->entry_count;
         bruce_launcher__refresh_live_choices();
         int32_t key = 0;
+        bool held = false;
         const bruce_dialog_options_t options = {
             .style = BRUCE_DIALOG_STYLE_WINDOW,
             .layout = BRUCE_DIALOG_LAYOUT_GRID,
+            .long_press = true,
+            .out_long_press = &held,
             .grid_columns = render->grid_columns,
             .grid_hide_labels = !render->grid_labels,
             .out_key = &key,
@@ -1132,15 +1170,27 @@ static bool bruce_launcher__run_root_grid(
             continue;
         }
 
+        if (held) {
+            bruce_launcher__edit_entry(menu, NULL, 0, picked);
+            if (s_edit.reload) {
+                keep_running = false;
+                break;
+            }
+            continue;
+        }
         const bruce_launcher_entry_t *entry = &entries[picked];
         if (entry->kind == BRUCE_LAUNCHER_ENTRY_BACK) {
             keep_running = false;
             break;
         }
         if (entry->kind == BRUCE_LAUNCHER_ENTRY_SUBMENU) {
+            s_edit.rows[0] = (uint8_t)picked;
             (void)bruce_launcher__run_gui_menu(bruce_launcher__entry_submenu(menu, entry));
             /* It may have stopped for the settings. */
-            if (s_pending_config != NULL) break;
+            if (s_pending_config != NULL || s_edit.reload) {
+                keep_running = false;
+                break;
+            }
         } else {
             (void)bruce_launcher__run_entry(entry);
         }
@@ -1177,10 +1227,26 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
          * of snapping back to row 0 every time; reset to 0 wherever `current`
          * itself actually changes. */
         size_t selected = 0;
-        bruce_dialog_options_t submenu_params = {.style = BRUCE_DIALOG_STYLE_WINDOW};
+        while (depth + 1 < s_edit.depth) {
+            size_t row = s_edit.rows[depth + 1];
+            if (row >= (size_t)current->entry_count) break;
+            const bruce_launcher_entry_t *entry = &bruce_launcher__menu_entries(current)[row];
+            const bruce_launcher_menu_t *child = bruce_launcher__entry_submenu(current, entry);
+            if (child == NULL) break;
+            parents[depth++] = current;
+            current = child;
+        }
+        if (s_edit.depth > 0) selected = s_edit.rows[depth + 1];
+        s_edit.depth = 0;
+
+        bool held = false;
+        bruce_dialog_options_t submenu_params = {
+            .style = BRUCE_DIALOG_STYLE_WINDOW, .long_press = !menu->generated, .out_long_press = &held,
+        };
         for (;;) {
             if (bruce_launcher__take_launch_args() != BRUCE_LAUNCHER_LAUNCH_NONE) break;
             const bruce_launcher_entry_t *entries = bruce_launcher__menu_entries(current);
+            submenu_params.long_press = !current->generated && depth < BRUCE_LAUNCHER_TREE_MAX_DEPTH;
             if (display__width() <= 0 || display__height() <= 0) {
                 (void)runtime__delay(20);
                 continue;
@@ -1232,6 +1298,12 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             }
             if (result != BRUCE_OK) continue;
 
+            if (held) {
+                bruce_launcher__edit_entry(current, parents, depth + 1, selected);
+                if (s_edit.reload) break;
+                continue;
+            }
+
             const bruce_launcher_entry_t *entry = &entries[selected];
             if (entry->kind == BRUCE_LAUNCHER_ENTRY_BACK) {
                 if (depth == 0) break;
@@ -1242,6 +1314,8 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             }
             if (entry->kind == BRUCE_LAUNCHER_ENTRY_SUBMENU) {
                 if (depth >= BRUCE_LAUNCHER_MAX_ENTRIES) continue;
+                if (depth + 1 < BRUCE_LAUNCHER_TREE_MAX_DEPTH)
+                    s_edit.rows[depth + 1] = (uint8_t)selected;
                 parents[depth++] = current;
                 current = bruce_launcher__entry_submenu(current, entry);
                 selected = 0;
@@ -1260,7 +1334,15 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
     bruce_launcher_render_config_t render;
     bruce_launcher_config__load(&render);
 
-    int selected = 0;
+    int selected = s_edit.rows[0] < menu->entry_count ? s_edit.rows[0] : 0;
+    if (s_edit.depth > 0) {
+        const bruce_launcher_entry_t *entry = &bruce_launcher__menu_entries(menu)[selected];
+        const bruce_launcher_menu_t *child =
+            selected < menu->entry_count ? bruce_launcher__entry_submenu(menu, entry) : NULL;
+        if (child != NULL) (void)bruce_launcher__run_gui_menu(child);
+        else s_edit.depth = 0;
+        if (s_edit.reload || s_pending_config != NULL) return 0;
+    }
     int last_drawn = -1;
     int last_width = -1;
     int last_height = -1;
@@ -1335,13 +1417,33 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             if (display__viewport_changed()) last_drawn = -1;
             continue;
         }
-        if (result != BRUCE_OK) continue;
+        if (result == BRUCE_ERR_TIMEOUT && touch.down && runtime__now() - touch.pressed_ms >= BRUCE_LAUNCHER_HOLD_MS &&
+            abs(touch.dx) <= 8 && abs(touch.dy) <= 8) {
+            /* Complete a stationary hold without waiting for the finger to lift. */
+            ev = (bruce_input_event_t){
+                .type = BRUCE_INPUT_TOUCH, .action = BRUCE_INPUT_RELEASE,
+                .timestamp_ms = runtime__now(), .x = touch.x + touch.dx, .y = touch.y + touch.dy,
+            };
+        } else if (result != BRUCE_OK) continue;
 
         if (ev.type == BRUCE_INPUT_TOUCH) {
-            /* A tap (or a slow click) acts on what's under it; a swipe steps. */
+            /* A tap opens what's under it, a hold edits it, and a swipe steps. */
             bruce_input_gesture_t gesture = input__touch_gesture(&touch, &ev);
             int32_t code = 0;
-            if (gesture == BRUCE_INPUT_GESTURE_TAP || gesture == BRUCE_INPUT_GESTURE_HOLD) {
+            if (gesture == BRUCE_INPUT_GESTURE_HOLD) {
+                int target = selected;
+                code = bruce_launcher__tap_code(menu, &render, &target, scroll_state, touch.x, touch.y);
+                if (code == BRUCE_INPUT_CODE_LEFT) target = bruce_launcher__wrap_index(target - 1, menu->entry_count);
+                if (code == BRUCE_INPUT_CODE_RIGHT) target = bruce_launcher__wrap_index(target + 1, menu->entry_count);
+                if (code != 0) {
+                    selected = target;
+                    bruce_launcher__edit_entry(menu, NULL, 0, (size_t)selected);
+                    if (s_edit.reload) return 0;
+                    last_drawn = -1;
+                }
+                continue;
+            }
+            if (gesture == BRUCE_INPUT_GESTURE_TAP) {
                 code = bruce_launcher__tap_code(menu, &render, &selected, scroll_state, touch.x, touch.y);
             } else if (gesture == BRUCE_INPUT_GESTURE_SWIPE_LEFT || gesture == BRUCE_INPUT_GESTURE_SWIPE_UP) {
                 code = BRUCE_INPUT_CODE_NEXT;
@@ -1391,12 +1493,20 @@ static int bruce_launcher__run_gui_menu(const bruce_launcher_menu_t *menu) {
             case BRUCE_INPUT_CODE_SELECT:
             case BRUCE_INPUT_CODE_BUTTON_A: {
                 if (menu->entry_count == 0) { break; }
+                if (ev.type != BRUCE_INPUT_TOUCH && ev.timestamp_ms != 0 &&
+                    input__wait_long_press(&ev, BRUCE_LAUNCHER_HOLD_MS)) {
+                    bruce_launcher__edit_entry(menu, NULL, 0, (size_t)selected);
+                    if (s_edit.reload) return 0;
+                    last_drawn = -1;
+                    break;
+                }
                 const bruce_launcher_entry_t *entry = &bruce_launcher__menu_entries(menu)[selected];
                 if (entry->kind == BRUCE_LAUNCHER_ENTRY_BACK) { return 0; }
                 if (entry->kind == BRUCE_LAUNCHER_ENTRY_SUBMENU) {
+                    s_edit.rows[0] = (uint8_t)selected;
                     (void)bruce_launcher__run_gui_menu(bruce_launcher__entry_submenu(menu, entry));
                     /* It may have stopped for the settings. */
-                    if (s_pending_config != NULL) return 0;
+                    if (s_pending_config != NULL || s_edit.reload) return 0;
                 } else {
                     (void)bruce_launcher__run_entry(entry);
                 }
@@ -1508,9 +1618,12 @@ int bruce_launcher_app_main(int argc, char **argv) {
             .status_refresh_interval_ms = BRUCE_LAUNCHER_STATUS_REFRESH_MS,
         };
         dialog__set_window_renderer(&window_renderer, NULL);
-        while ((result = bruce_launcher__run_gui_menu(root), bruce_launcher__run_pending_config())) {
-            /* The settings may have changed the menu itself (Restore default menu).
-             * One menu is loaded at a time: free it first. */
+        memset(&s_edit, 0, sizeof(s_edit));
+        for (;;) {
+            result = bruce_launcher__run_gui_menu(root);
+            if (!bruce_launcher__run_pending_config() && !s_edit.reload) break;
+            s_edit.reload = false;
+            /* Release the previous read-only tree before loading saved edits. */
             bruce_launcher__menu_free(root);
             root = bruce_launcher__menu_load();
             if (root == NULL) {

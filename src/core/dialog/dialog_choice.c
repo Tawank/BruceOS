@@ -699,7 +699,7 @@ static bruce_result_t dialog__gui_choice_run(
         dialog__choice_rows(grid, !o->grid_hide_labels, o->grid_columns, total, content_w, list_h, list_row_h, scale);
     int first_row = 0;
 
-    bool show_selection = !touch || compact;
+    bool show_selection = !touch || compact || reorder != NULL;
     int touch_y = -1, touch_first_row = 0, touch_index = -1;
     uint64_t touch_at = 0;
     bool touch_dragged = false;
@@ -891,7 +891,8 @@ static bruce_result_t dialog__gui_choice_run(
                 /* The choice under the finger lights up while it is held. */
                 int index = dialog__choice_hit(&rows, first_row, total, list_y, content_left, ev.x, ev.y);
                 touch_y = ev.y;
-                touch_first_row = first_row;
+                /* A negative scroll origin means this touch started on the picked-up row. */
+                touch_first_row = reorder != NULL && index >= reorder->first && index == grab ? -1 : first_row;
                 touch_dragged = false;
                 touch_index = index;
                 touch_at = runtime__now();
@@ -899,6 +900,16 @@ static bruce_result_t dialog__gui_choice_run(
                 show_selection = index >= 0;
                 redraw = true;
             } else if (ev.action == BRUCE_INPUT_CHANGE && touch_y >= 0) {
+                if (touch_first_row < 0) {
+                    int target = dialog__choice_hit(&rows, first_row, total, list_y, content_left, ev.x, ev.y);
+                    if (target >= reorder->first && target != grab) {
+                        touch_dragged = true;
+                        dialog__reorder_move(order, grab, target);
+                        selected = grab = target;
+                        redraw = true;
+                    }
+                    continue;
+                }
                 int moved_rows = (touch_y - (int)ev.y) / rows.row_h;
                 if (moved_rows != 0 && !touch_dragged) {
                     touch_dragged = true;
@@ -921,7 +932,10 @@ static bruce_result_t dialog__gui_choice_run(
                 }
             } else if (ev.action == BRUCE_INPUT_RELEASE && touch_y >= 0) {
                 touch_y = -1;
-                if (!touch_dragged && touch_index >= 0 && reorder != NULL && touch_index >= reorder->first) {
+                if (touch_dragged && touch_first_row < 0) {
+                    grab = -1;
+                    redraw = true;
+                } else if (!touch_dragged && touch_index >= 0 && reorder != NULL && touch_index >= reorder->first) {
                     /* Reorder: a tap picks a row up, or drops the picked-up one here. */
                     if (grab >= 0 && grab != touch_index) {
                         dialog__reorder_move(order, grab, touch_index);

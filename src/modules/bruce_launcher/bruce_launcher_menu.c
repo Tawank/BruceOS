@@ -344,6 +344,7 @@ static bool bruce_launcher__parse_json_value(
         }
         bruce_launcher_menu_t *submenu = bruce_launcher__menu_create(arena, key, false, value->valueint);
         if (submenu == NULL) return false;
+        submenu->generated = true;
         (void)bruce_launcher__discover_apps(submenu, value->valuestring);
         (void)bruce_launcher__menu_add_back(submenu);
         if (bruce_launcher__menu_add_submenu(menu, key, submenu)) return true;

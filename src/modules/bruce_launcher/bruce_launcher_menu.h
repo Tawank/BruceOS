@@ -36,6 +36,7 @@ struct bruce_launcher_menu {
     int entry_count;
     int capacity;
     bool is_root;
+    bool generated; /* Entries discovered from a directory. */
 };
 
 bruce_launcher_menu_t *bruce_launcher__menu_load(void);
