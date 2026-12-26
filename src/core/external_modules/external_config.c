@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core/storage/storage.h"
+#include "hal/hal_uart.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -103,12 +104,22 @@ static size_t external_config__pins(const char *id, const cJSON *profile, int pi
     return count;
 }
 
+static int external_config__uart(const char *id) {
+    if (strcmp(id, "gps") != 0 && strcmp(id, "uart") != 0 && strcmp(id, "ch9329") != 0) return -1;
+    const hal_wiring_preset_t *preset = hal__wiring_preset(id, 0);
+    if (preset == NULL) preset = hal__wiring_preset("gps", 0);
+    const hal_uart_config_t *uart = preset != NULL ? preset->config : NULL;
+    return uart != NULL ? (int)uart->port : -1;
+}
+
 static bool external_config__conflict(const cJSON *devices, const char *id, const cJSON *profile) {
     int pins[2];
     size_t count = external_config__pins(id, profile, pins);
+    int uart = external_config__uart(id);
     const cJSON *other;
     cJSON_ArrayForEach(other, devices) {
         if (strcmp(id, other->string) == 0) continue;
+        if (uart >= 0 && uart == external_config__uart(other->string)) return true;
         if (external_config__is_i2c(id) && external_config__is_i2c(other->string)) {
             int address, other_address;
             if (external_modules__config_int(profile, "address", &address) &&

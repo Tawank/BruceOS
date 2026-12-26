@@ -495,11 +495,11 @@ Tracker** (`gps tracker`) samples fresh fixes about once a second and saves
 a GPX track on exit. Tracks go in
 `/sdcard/BruceGPS`, with `/BruceGPS` as the internal-storage fallback.
 
-**Config → External Modules → GPS (UART)** (`extmod`) offers Cardputer and
-Cardputer ADV Grove, CoreS3 Port C, and plain T-Embed header presets. Wiring
-directions use the host's perspective. Custom wiring can swap the supported
-header pins, omit Bruce TX,
-or set a different baud. **Test wiring** checks for valid NMEA at that baud
+**Config → External Modules** (`extmod`) opens a full-screen module list.
+**GPS (UART)** offers Cardputer and Cardputer ADV Grove, CoreS3 Port C, and
+plain T-Embed header presets. Wiring directions use the host's perspective.
+Custom wiring lets the user enter RX and TX GPIOs and a baud rate, with
+TX set to -1 for receive-only operation. **Test wiring** checks for valid NMEA at that baud
 using a temporary UART session. A fix is optional. Saving writes a
 board-specific profile to internal storage. After restart, Core registers
 it as the `gps` HAL device, visible in the `hal` shell command. GPS
@@ -509,26 +509,28 @@ own wiring.
 
 **External Modules** also registers a saved CC1101 or NRF24 profile on the
 existing SD SPI bus. The original Cardputer, Cardputer Adv and plain T-Embed
-offer SD sniffer wiring with a dedicated chip select and GDO0 or CE. The
-preset and custom control-pin assignments use the same validated pair.
-That pair can serve one radio or GPS at a time where their wiring overlaps.
+offer SD sniffer wiring with a dedicated chip select and GDO0 or CE. Custom wiring lets the user assign CS and GDO0 or CE while using the board’s SPI bus.
 The T-Embed CC1101 uses its board-defined radio routing. Radio detection
 checks the configured hardware after restart. A detected CC1101 appears in
 RF, and the NRF24 app uses the HAL device named `nrf24`.
 
 **UART** and **CH9329** reuse the board's exposed UART connector. The
 preset supplies the GPIO pair and UART controller. Custom settings let the
-user swap RX and TX and set the baud rate. CH9329 defaults to 9600 baud
+user enter RX and TX GPIOs and set the baud rate. CH9329 defaults to 9600 baud
 and its test queries chip information at address 0. The UART test checks
 that the configured controller can open.
 
-**SPI** uses the board's exposed SD SPI bus. The user selects a chip select
-from the board's wiring and sets clock and mode. Its test opens and closes
+**SPI** uses the board's exposed SD SPI bus. The user enters a chip-select GPIO
+and sets clock and mode. Its test opens and closes
 the configured endpoint on the shared bus. After reboot, HAL consumers find
 these profiles as `uart`, `spi`, and `ch9329`. UART consumers use
 `hal_uart_open()`. The `spi` endpoint supplies a
 `spi_device_interface_config_t` in its HAL config for `hal_spi_open()`.
-Profiles that would claim the same exclusive GPIO cannot be saved together.
+Profiles that claim the same exclusive GPIO or UART controller cannot be saved together.
+
+The `lilygo-t-embed-cc1101` target exposes Grove I2C on GPIO 8 (SDA)
+and GPIO 18 (SCL). The NRF24 shield reserves GPIO 43 (CE) and GPIO 44
+(CS) on P1.
 
 **I2C device**, **XL9555 / PCA9555**, and **AW9523B** use a
 board-declared connector and a configurable 7-bit address. The plain

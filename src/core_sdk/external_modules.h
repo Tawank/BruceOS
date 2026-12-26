@@ -48,6 +48,12 @@ bool external_modules__radio_saved(bruce_external_radio_t *out_radio, bool *out_
 /** Saves a profile for next boot. Swap exchanges the two control pins. */
 bruce_result_t external_modules__radio_save(bruce_external_radio_t radio, bool swap);
 
+/** Reads or saves custom CS and control pins on the board's external SPI bus.
+ * A NULL wiring pointer disables the profile.
+ */
+bool external_modules__radio_wiring_saved(bruce_external_radio_t *out_radio, bruce_radio_wiring_t *out);
+bruce_result_t external_modules__radio_wiring_save(bruce_external_radio_t radio, const bruce_radio_wiring_t *wiring);
+
 /** Checks the registered radio. Reports whether the board itself defines it. */
 bruce_result_t external_modules__radio_status(bruce_external_radio_t radio, bool *out_builtin);
 

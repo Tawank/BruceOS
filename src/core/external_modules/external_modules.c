@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "hal/hal_gpio.h"
+#include "esp_private/esp_gpio_reserve.h"
 
 bool external_modules__board_owns_gpio(int gpio) {
     if (gpio < 0) return false;
@@ -13,6 +14,13 @@ bool external_modules__board_owns_gpio(int gpio) {
         if (hal_board.devices[i] == owner) return true;
     }
     return false;
+}
+
+bool external_modules__gpio_blocked(int gpio) {
+    if (gpio < 0) return false;
+    const hal_pin_t pin = HAL_SOC_PIN(gpio);
+    return external_modules__board_owns_gpio(gpio) ||
+           (hal__pin_owner(&pin) == NULL && esp_gpio_is_reserved(UINT64_C(1) << gpio));
 }
 
 size_t external_modules__pins(bruce_external_pin_info_t *out, size_t capacity) {

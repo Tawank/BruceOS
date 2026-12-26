@@ -8,6 +8,7 @@
 #include "hal/hal_uart.h"
 #include "hal/hal_gpio.h"
 
+#include "driver/gpio.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "sdkconfig.h"
@@ -58,10 +59,8 @@ const char *external_modules__gps_preset(bruce_gps_wiring_t *out) {
 }
 
 static bool external_modules__gps_wiring_valid(const bruce_gps_wiring_t *wiring) {
-    bruce_gps_wiring_t pins;
-    return wiring != NULL && external_modules__gps_preset(&pins) != NULL &&
-           (wiring->rx == pins.rx || wiring->rx == pins.tx) &&
-           (wiring->tx == -1 || wiring->tx == (wiring->rx == pins.rx ? pins.tx : pins.rx)) &&
+    return wiring != NULL && external_modules__gps_uart() != NULL && GPIO_IS_VALID_GPIO(wiring->rx) &&
+           (wiring->tx == -1 || (GPIO_IS_VALID_OUTPUT_GPIO(wiring->tx) && wiring->rx != wiring->tx)) &&
            wiring->baud >= 1200 && wiring->baud <= 460800;
 }
 
@@ -74,7 +73,8 @@ bool external_modules__gps_saved(bruce_gps_wiring_t *out) {
                  external_modules__config_int(profile, "rx", &wiring.rx) &&
                  external_modules__config_int(profile, "tx", &wiring.tx) &&
                  external_modules__config_int(profile, "baud", &wiring.baud) &&
-                 external_modules__gps_wiring_valid(&wiring);
+                 external_modules__gps_wiring_valid(&wiring) &&
+                 !external_modules__gpio_blocked(wiring.rx) && !external_modules__gpio_blocked(wiring.tx);
     cJSON_Delete(profile);
     if (!valid) return false;
     *out = wiring;
@@ -86,6 +86,8 @@ bruce_result_t external_modules__gps_save(const bruce_gps_wiring_t *wiring) {
     if (permission != BRUCE_OK) return permission;
     if (external_modules__gps_preset(NULL) == NULL) return BRUCE_ERR_UNSUPPORTED;
     if (wiring != NULL && !external_modules__gps_wiring_valid(wiring)) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (wiring != NULL && (external_modules__gpio_blocked(wiring->rx) ||
+                           external_modules__gpio_blocked(wiring->tx))) return BRUCE_ERR_BUSY;
     cJSON *profile = wiring != NULL ? external_modules__config_uart("gps", wiring->rx, wiring->tx, wiring->baud) : NULL;
     if (wiring != NULL && profile == NULL) return BRUCE_ERR_NO_MEMORY;
     return external_modules__config_set("gps", profile);
@@ -103,6 +105,8 @@ bruce_result_t external_modules__gps_test(const bruce_gps_wiring_t *wiring) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_CONFIG);
     if (permission != BRUCE_OK) return permission;
     if (!external_modules__gps_wiring_valid(wiring)) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (external_modules__gpio_blocked(wiring->rx) || external_modules__gpio_blocked(wiring->tx))
+        return BRUCE_ERR_BUSY;
     const hal_pin_t rx = HAL_SOC_PIN(wiring->rx);
     const hal_pin_t tx = HAL_SOC_PIN(wiring->tx);
     const hal_device_t *gps = hal_device_find("gps");

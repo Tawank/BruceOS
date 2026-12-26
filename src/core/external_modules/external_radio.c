@@ -9,6 +9,7 @@
 #include "hal/drivers/rf/nrf24l01.h"
 #include "hal/hal_gpio.h"
 #include "hal/hal_spi.h"
+#include "driver/gpio.h"
 
 static const char *const s_names[] = {"cc1101", "nrf24"};
 static const hal_driver_t *const s_drivers[] = {&cc1101_driver, &nrf24l01_driver};
@@ -39,37 +40,74 @@ const char *external_modules__radio_preset(bruce_radio_wiring_t *out) {
     return hal__wiring_preset("spi-radio", 0)->label;
 }
 
-bool external_modules__radio_saved(bruce_external_radio_t *out_radio, bool *out_swap) {
+static bool external_modules__radio_pin_valid(const bruce_radio_wiring_t *bus, int pin) {
+    return pin != bus->sck && pin != bus->mosi && pin != bus->miso;
+}
+
+static bool external_modules__radio_pins_valid(bruce_external_radio_t radio, const bruce_radio_wiring_t *bus,
+                                               int cs, int control) {
+    return GPIO_IS_VALID_OUTPUT_GPIO(cs) && GPIO_IS_VALID_GPIO(control) &&
+           (radio != BRUCE_EXTERNAL_NRF24 || GPIO_IS_VALID_OUTPUT_GPIO(control)) &&
+           cs != control && external_modules__radio_pin_valid(bus, cs) &&
+           external_modules__radio_pin_valid(bus, control);
+}
+
+bool external_modules__radio_wiring_saved(bruce_external_radio_t *out_radio, bruce_radio_wiring_t *out) {
     bruce_radio_wiring_t pins;
-    if (out_radio == NULL || out_swap == NULL || !external_modules__radio_preset(&pins)) return false;
+    if (out_radio == NULL || out == NULL || !external_modules__radio_preset(&pins)) return false;
     cJSON *profile = external_modules__config_get("radio");
     const char *type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(profile, "type"));
-    int cs, control;
-    bool valid = external_modules__config_int(profile, "cs", &cs) &&
-                 external_modules__config_int(profile, "control", &control);
+    bool valid = external_modules__config_int(profile, "cs", &pins.cs) &&
+                 external_modules__config_int(profile, "control", &pins.control);
     bruce_external_radio_t radio = BRUCE_EXTERNAL_RADIO_DISABLED;
     for (size_t i = 0; type != NULL && i < sizeof(s_names) / sizeof(s_names[0]); ++i) {
         if (strcmp(type, s_names[i]) == 0) radio = (bruce_external_radio_t)i;
     }
     cJSON_Delete(profile);
-    if (!valid || radio == BRUCE_EXTERNAL_RADIO_DISABLED) return false;
-    if (cs == pins.cs && control == pins.control) *out_swap = false;
-    else if (cs == pins.control && control == pins.cs) *out_swap = true;
+    if (!valid || !external_modules__radio_valid(radio) ||
+        !external_modules__radio_pins_valid(radio, &pins, pins.cs, pins.control) ||
+        external_modules__gpio_blocked(pins.cs) || external_modules__gpio_blocked(pins.control)) return false;
+    *out_radio = radio;
+    *out = pins;
+    return true;
+}
+
+bool external_modules__radio_saved(bruce_external_radio_t *out_radio, bool *out_swap) {
+    bruce_radio_wiring_t preset, wiring;
+    bruce_external_radio_t radio;
+    if (out_radio == NULL || out_swap == NULL || !external_modules__radio_preset(&preset) ||
+        !external_modules__radio_wiring_saved(&radio, &wiring)) return false;
+    if (wiring.cs == preset.cs && wiring.control == preset.control) *out_swap = false;
+    else if (wiring.cs == preset.control && wiring.control == preset.cs) *out_swap = true;
     else return false;
     *out_radio = radio;
     return true;
 }
 
-bruce_result_t external_modules__radio_save(bruce_external_radio_t radio, bool swap) {
+bruce_result_t external_modules__radio_wiring_save(bruce_external_radio_t radio, const bruce_radio_wiring_t *wiring) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_CONFIG);
     if (permission != BRUCE_OK) return permission;
     bruce_radio_wiring_t pins;
     if (!external_modules__radio_preset(&pins)) return BRUCE_ERR_UNSUPPORTED;
-    if (radio == BRUCE_EXTERNAL_RADIO_DISABLED) return external_modules__config_set("radio", NULL);
-    if (!external_modules__radio_valid(radio)) return BRUCE_ERR_INVALID_ARGUMENT;
-    cJSON *profile = external_modules__config_radio(s_names[radio], swap ? pins.control : pins.cs,
-                                                   swap ? pins.cs : pins.control);
+    if (wiring == NULL) return external_modules__config_set("radio", NULL);
+    if (!external_modules__radio_valid(radio) ||
+        !external_modules__radio_pins_valid(radio, &pins, wiring->cs, wiring->control)) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (external_modules__gpio_blocked(wiring->cs) || external_modules__gpio_blocked(wiring->control))
+        return BRUCE_ERR_BUSY;
+    cJSON *profile = external_modules__config_radio(s_names[radio], wiring->cs, wiring->control);
     return profile != NULL ? external_modules__config_set("radio", profile) : BRUCE_ERR_NO_MEMORY;
+}
+
+bruce_result_t external_modules__radio_save(bruce_external_radio_t radio, bool swap) {
+    if (radio == BRUCE_EXTERNAL_RADIO_DISABLED) return external_modules__radio_wiring_save(radio, NULL);
+    bruce_radio_wiring_t pins;
+    if (!external_modules__radio_preset(&pins)) return BRUCE_ERR_UNSUPPORTED;
+    if (swap) {
+        int cs = pins.cs;
+        pins.cs = pins.control;
+        pins.control = cs;
+    }
+    return external_modules__radio_wiring_save(radio, &pins);
 }
 
 bruce_result_t external_modules__radio_status(bruce_external_radio_t radio, bool *out_builtin) {
@@ -87,14 +125,13 @@ bruce_result_t external_modules__radio_status(bruce_external_radio_t radio, bool
 
 void external_modules__radio_init(void) {
     bruce_external_radio_t radio;
-    bool swap;
-    if (!external_modules__radio_saved(&radio, &swap)) return;
-    bruce_radio_wiring_t pins;
-    const hal_device_t *bus = external_modules__radio_bus(&pins);
+    bruce_radio_wiring_t wiring, preset;
+    if (!external_modules__radio_wiring_saved(&radio, &wiring)) return;
+    const hal_device_t *bus = external_modules__radio_bus(&preset);
     if (bus == NULL) return;
-    s_pins[0] = (hal_pin_map_t){.role = "cs", .pin = HAL_SOC_PIN_LOW(swap ? pins.control : pins.cs)};
+    s_pins[0] = (hal_pin_map_t){.role = "cs", .pin = HAL_SOC_PIN_LOW(wiring.cs)};
     s_pins[1] = (hal_pin_map_t){.role = radio == BRUCE_EXTERNAL_CC1101 ? "gdo0" : "ce",
-                               .pin = HAL_SOC_PIN(swap ? pins.cs : pins.control)};
+                               .pin = HAL_SOC_PIN(wiring.control)};
     s_device = (hal_device_t){.name = s_names[radio], .driver = s_drivers[radio], .bus = bus,
                               .pins = s_pins, .pin_count = 2, .optional = true, .state = &s_state};
     (void)hal__register_external(&s_device);

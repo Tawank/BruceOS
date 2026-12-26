@@ -21,3 +21,6 @@ bruce_result_t external_modules__config_set(const char *id, cJSON *profile);
 bool external_modules__config_int(const cJSON *profile, const char *key, int *out);
 cJSON *external_modules__config_uart(const char *type, int rx, int tx, int baud);
 cJSON *external_modules__config_radio(const char *type, int cs, int control);
+
+/* Call with a validated SoC GPIO or -1. */
+bool external_modules__gpio_blocked(int gpio);

@@ -164,7 +164,7 @@ const hal_device_t *hal_device_first(hal_class_t class_id) {
 }
 
 bool hal_device_ready(const hal_device_t *device) {
-    return device != NULL && device->state->state == HAL_STATE_READY;
+    return device != NULL && device->state != NULL && device->state->state == HAL_STATE_READY;
 }
 
 const hal_wiring_preset_t *hal__wiring_preset(const char *type, size_t index) {

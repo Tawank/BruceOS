@@ -23,6 +23,7 @@ HAL_DEVICE(
 static const hal_wiring_preset_t wiring[] = {
     CARDPUTER_GROVE_UART_WIRING,
     CARDPUTER_RADIO_WIRING,
+    CARDPUTER_SD_SPI_PRESET,
     {.type = "i2c", .label = "Cap-Bus I2C", .bus = &i2c0,
      HAL_PINS({"sda", HAL_SOC_PIN(8)}, {"scl", HAL_SOC_PIN(9)})},
 };

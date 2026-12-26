@@ -1,37 +1,24 @@
 #include "extmod_app.h"
 
-#include <stdio.h>
-
-#include "core_sdk/dialog.h"
-
-static bruce_result_t extmod_app__port_custom(bruce_external_port_t type, bruce_external_port_wiring_t *wiring,
-                                             const bruce_external_port_wiring_t *preset) {
-    if (type != BRUCE_EXTERNAL_SPI) {
-        char first[16], second[16];
-        snprintf(first, sizeof(first), "GPIO %d", preset->rx);
-        snprintf(second, sizeof(second), "GPIO %d", preset->tx);
-        const bruce_dialog_choice_t choices[] = {{.label = first}, {.label = second}};
-        size_t selected = wiring->rx == preset->rx ? 0 : 1;
-        bruce_result_t result = dialog__choice("Bruce RX", "Connect to module TX", choices, 2, &selected);
-        if (result != BRUCE_OK) return result;
-        wiring->rx = selected == 0 ? preset->rx : preset->tx;
-        wiring->tx = selected == 0 ? preset->tx : preset->rx;
-        return extmod_app__number("UART baud rate", "1200 to 460800", 1200, 460800, &wiring->baud);
+static bool extmod_app__port_edit(bruce_external_port_t type, const char *title,
+                                  bruce_external_port_wiring_t *wiring) {
+    if (type == BRUCE_EXTERNAL_SPI) {
+        const extmod_field_t fields[] = {
+            {"CS GPIO", "Use a free GPIO", 0, 63, &wiring->cs, 0},
+            {"Clock (kHz)", "100 to 40000", 100, 40000, &wiring->clock_khz, 0},
+            {"SPI mode", "0 to 3", 0, 3, &wiring->mode, 0},
+            {.label = "SCK GPIO", .fixed_value = wiring->sck},
+            {.label = "MOSI GPIO", .fixed_value = wiring->mosi},
+            {.label = "MISO GPIO", .fixed_value = wiring->miso},
+        };
+        return extmod_app__edit(title, "Board SPI bus, 3.3 V logic", fields, 6, "Save & enable");
     }
-
-    if (preset->alternate_cs >= 0 && preset->alternate_cs != preset->cs) {
-        char first[16], second[16];
-        snprintf(first, sizeof(first), "GPIO %d", preset->cs);
-        snprintf(second, sizeof(second), "GPIO %d", preset->alternate_cs);
-        const bruce_dialog_choice_t choices[] = {{.label = first}, {.label = second}};
-        size_t selected = wiring->cs == preset->cs ? 0 : 1;
-        bruce_result_t result = dialog__choice("SPI chip select", NULL, choices, 2, &selected);
-        if (result != BRUCE_OK) return result;
-        wiring->cs = selected == 0 ? preset->cs : preset->alternate_cs;
-    }
-    bruce_result_t result = extmod_app__number("SPI clock (kHz)", "100 to 40000", 100, 40000, &wiring->clock_khz);
-    if (result != BRUCE_OK) return result;
-    return extmod_app__number("SPI mode", "0 to 3", 0, 3, &wiring->mode);
+    const extmod_field_t fields[] = {
+        {"Bruce RX GPIO", "Connect to module TX", 0, 63, &wiring->rx, 0},
+        {"Bruce TX GPIO", "Connect to module RX", 0, 63, &wiring->tx, 0},
+        {"Baud rate", "1200 to 460800", 1200, 460800, &wiring->baud, 0},
+    };
+    return extmod_app__edit(title, "3.3 V logic, common ground", fields, 3, "Save & enable");
 }
 
 static void extmod_app__port_status(bruce_external_port_t type, const char *title) {
@@ -56,55 +43,40 @@ void extmod_app__port(bruce_external_port_t type, const char *title) {
         dialog__message(BRUCE_DIALOG_INFO, title, "This board has no wiring preset for this module.");
         return;
     }
+    size_t selected = 0;
     for (;;) {
         bruce_external_port_wiring_t wiring;
         bool saved = external_modules__port_saved(type, &wiring);
         const bruce_dialog_choice_t options[] = {
-            {.label = connector, .right_text = "Preset"},
-            {.label = "Custom wiring", .right_text = saved ? "Saved" : NULL},
+            {.label = connector, .right_text = "Suggested"},
+            {.label = saved ? "Edit saved wiring" : "Custom wiring"},
             {.label = "Test active profile"},
+            {.label = "Back"},
             {.label = "Disable profile"},
         };
-        size_t selected = 0;
-        if (dialog__choice(title, NULL, options, saved ? 4 : 3, &selected) != BRUCE_OK) return;
+        if (extmod_app__choice(title, saved ? "Profile saved" : NULL, options, saved ? 5 : 4, &selected) != BRUCE_OK || selected == 3)
+            return;
         if (selected == 2) {
             extmod_app__port_status(type, title);
             continue;
         }
         bruce_result_t result;
-        if (selected == 3) {
+        if (selected == 4) {
             result = external_modules__port_save(type, NULL);
+            if (result == BRUCE_OK) selected = 0;
         } else {
-            if (!saved || selected == 0) wiring = preset;
-            if (selected == 1) {
-                result = extmod_app__port_custom(type, &wiring, &preset);
-                if (result == BRUCE_ERR_INVALID_ARGUMENT)
-                    dialog__message(BRUCE_DIALOG_ERROR, title, "Enter a whole number in the shown range.");
-                if (result != BRUCE_OK) continue;
+            if (selected == 0) wiring = preset;
+            else if (!saved) {
+                wiring = preset;
+                wiring.rx = wiring.tx = wiring.cs = -1;
             }
-
-            char instructions[220];
-            if (type == BRUCE_EXTERNAL_SPI) {
-                snprintf(instructions, sizeof(instructions),
-                         "SCK → GPIO %d\nMOSI → GPIO %d\nMISO → GPIO %d\nCS → GPIO %d\n"
-                         "%d kHz, mode %d\nUse 3.3 V logic, common ground and a CS pull-up.",
-                         wiring.sck, wiring.mosi, wiring.miso, wiring.cs, wiring.clock_khz, wiring.mode);
-            } else {
-                snprintf(instructions, sizeof(instructions),
-                         "Module TX → GPIO %d (Bruce RX)\nModule RX → GPIO %d (Bruce TX)\n"
-                         "%d baud, 8N1\nUse 3.3 V logic and common ground.", wiring.rx, wiring.tx, wiring.baud);
-            }
-            if (dialog__message(BRUCE_DIALOG_INFO, title, instructions) != BRUCE_OK) continue;
-            const bruce_dialog_choice_t actions[] = {{.label = "Save & enable"}, {.label = "Back"}};
-            size_t action = 1;
-            if (dialog__choice(title, "Applies after restart", actions, 2, &action) != BRUCE_OK || action != 0)
-                continue;
+            if (!extmod_app__port_edit(type, title, &wiring)) continue;
             result = external_modules__port_save(type, &wiring);
         }
         const char *message = result == BRUCE_OK ? "Saved. Restart to apply." :
-                              result == BRUCE_ERR_BUSY ? "A board device or saved profile uses these pins." :
+                              result == BRUCE_ERR_BUSY ? "Pins or UART controller are already in use." :
+                              result == BRUCE_ERR_INVALID_ARGUMENT ? "Check GPIO numbers and choose distinct pins." :
                               result__to_string(result);
         dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, title, message);
     }
 }
-

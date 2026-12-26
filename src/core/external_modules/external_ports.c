@@ -81,12 +81,12 @@ static bool external_ports__valid(bruce_external_port_t type, const bruce_extern
     bruce_external_port_wiring_t preset;
     if (external_modules__port_preset(type, &preset) == NULL) return false;
     if (type == BRUCE_EXTERNAL_SPI) {
-        return GPIO_IS_VALID_OUTPUT_GPIO(wiring->cs) && (wiring->cs == preset.cs || wiring->cs == preset.alternate_cs) &&
+        return GPIO_IS_VALID_OUTPUT_GPIO(wiring->cs) && wiring->cs != preset.sck &&
+               wiring->cs != preset.mosi && wiring->cs != preset.miso &&
                wiring->clock_khz >= 100 && wiring->clock_khz <= 40000 && wiring->mode >= 0 && wiring->mode <= 3;
     }
-    bool pair = (wiring->rx == preset.rx && wiring->tx == preset.tx) ||
-                (wiring->rx == preset.tx && wiring->tx == preset.rx);
-    return pair && GPIO_IS_VALID_OUTPUT_GPIO(wiring->tx) && wiring->baud >= 1200 && wiring->baud <= 460800;
+    return GPIO_IS_VALID_GPIO(wiring->rx) && GPIO_IS_VALID_OUTPUT_GPIO(wiring->tx) &&
+           wiring->rx != wiring->tx && wiring->baud >= 1200 && wiring->baud <= 460800;
 }
 
 bool external_modules__port_saved(bruce_external_port_t type, bruce_external_port_wiring_t *out) {
@@ -107,6 +107,8 @@ bool external_modules__port_saved(bruce_external_port_t type, bruce_external_por
     }
     cJSON_Delete(profile);
     if (!valid || !external_ports__valid(type, &wiring)) return false;
+    if (type == BRUCE_EXTERNAL_SPI ? external_modules__gpio_blocked(wiring.cs) :
+        external_modules__gpio_blocked(wiring.rx) || external_modules__gpio_blocked(wiring.tx)) return false;
     *out = wiring;
     return true;
 }
@@ -119,8 +121,8 @@ bruce_result_t external_modules__port_save(bruce_external_port_t type, const bru
     if (wiring == NULL) return external_modules__config_set(port->name, NULL);
     if (!external_ports__valid(type, wiring)) return BRUCE_ERR_INVALID_ARGUMENT;
     if (type == BRUCE_EXTERNAL_SPI) {
-        if (external_modules__board_owns_gpio(wiring->cs)) return BRUCE_ERR_BUSY;
-    } else if (external_modules__board_owns_gpio(wiring->rx) || external_modules__board_owns_gpio(wiring->tx)) {
+        if (external_modules__gpio_blocked(wiring->cs)) return BRUCE_ERR_BUSY;
+    } else if (external_modules__gpio_blocked(wiring->rx) || external_modules__gpio_blocked(wiring->tx)) {
         return BRUCE_ERR_BUSY;
     }
 

@@ -33,5 +33,6 @@ static const hal_wiring_preset_t wiring[] = {
      HAL_PINS({"sda", HAL_SOC_PIN(2)}, {"scl", HAL_SOC_PIN(1)})},
     CARDPUTER_GROVE_UART_WIRING,
     CARDPUTER_RADIO_WIRING,
+    CARDPUTER_SD_SPI_PRESET,
 };
 HAL_BOARD_WITH_WIRING("M5Stack Cardputer", wiring, CARDPUTER_DEVICES, &keyboard, &speaker, &mic);

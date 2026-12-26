@@ -1,71 +1,40 @@
 #include "extmod_app.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "core_sdk/dialog.h"
 
-static bruce_result_t extmod_app__custom(bruce_gps_wiring_t *wiring, bruce_gps_wiring_t preset) {
-    char first[16], second[16];
-    snprintf(first, sizeof(first), "GPIO %d", preset.rx);
-    snprintf(second, sizeof(second), "GPIO %d", preset.tx);
-    const bruce_dialog_choice_t rx_choices[] = {{.label = first}, {.label = second}};
-    size_t index = 0;
-    bruce_result_t result = dialog__choice("Bruce RX", "Connect to GPS TX", rx_choices, 2, &index);
-    if (result != BRUCE_OK) return result;
-    wiring->rx = index == 0 ? preset.rx : preset.tx;
-
-    const bruce_dialog_choice_t tx_choices[] = {
-        {.label = index == 0 ? second : first}, {.label = "Unconnected"},
+static bool extmod_app__gps_edit(bruce_gps_wiring_t *wiring) {
+    const extmod_field_t fields[] = {
+        {"Bruce RX GPIO", "Connect to GPS TX", 0, 63, &wiring->rx, 0},
+        {"Bruce TX GPIO", "-1 for receive only", -1, 63, &wiring->tx, 0},
+        {"Baud rate", "1200 to 460800", 1200, 460800, &wiring->baud, 0},
     };
-    result = dialog__choice("Bruce TX", "Connect to GPS RX", tx_choices, 2, &index);
-    if (result != BRUCE_OK) return result;
-    wiring->tx = index == 0 ? (wiring->rx == preset.rx ? preset.tx : preset.rx) : -1;
-
-    const int baud_rates[] = {4800, 9600, 19200, 38400, 57600, 115200};
-    const bruce_dialog_choice_t baud_choices[] = {
-        {.label = "4800"}, {.label = "9600"}, {.label = "19200"},
-        {.label = "38400"}, {.label = "57600"}, {.label = "115200"}, {.label = "Custom baud"},
-    };
-    result = dialog__choice("GPS baud rate", NULL, baud_choices, 7, &index);
-    if (result != BRUCE_OK) return result;
-    if (index < sizeof(baud_rates) / sizeof(baud_rates[0])) {
-        wiring->baud = baud_rates[index];
-        return BRUCE_OK;
-    }
-
-    char initial[16], value[16], *end;
-    snprintf(initial, sizeof(initial), "%d", wiring->baud);
-    result = dialog__number_input("GPS baud rate", "1200 to 460800", initial, value, sizeof(value));
-    if (result != BRUCE_OK) return result;
-    long baud = strtol(value, &end, 10);
-    if (*end != '\0' || baud < 1200 || baud > 460800) return BRUCE_ERR_INVALID_ARGUMENT;
-    wiring->baud = (int)baud;
-    return BRUCE_OK;
+    return extmod_app__edit("GPS wiring", "3.3 V logic, common ground", fields, 3, "Review wiring");
 }
 
 static void extmod_app__review(const bruce_gps_wiring_t *wiring) {
     char rx[48], tx[48], baud[20];
-    snprintf(rx, sizeof(rx), "GPS TX → GPIO %d (Bruce RX)", wiring->rx);
+    snprintf(rx, sizeof(rx), "GPS TX -> GPIO %d (Bruce RX)", wiring->rx);
     if (wiring->tx >= 0)
-        snprintf(tx, sizeof(tx), "GPS RX → GPIO %d (Bruce TX)", wiring->tx);
+        snprintf(tx, sizeof(tx), "GPS RX -> GPIO %d (Bruce TX)", wiring->tx);
     else
         snprintf(tx, sizeof(tx), "GPS RX unconnected");
     snprintf(baud, sizeof(baud), "%d baud", wiring->baud);
     const bruce_dialog_choice_t actions[] = {
-        {.label = "Wiring instructions"}, {.label = "Test wiring"}, {.label = "Save & enable"},
+        {.label = "Wiring instructions"}, {.label = "Test wiring"}, {.label = "Save & enable"}, {.label = "Back"},
     };
     for (;;) {
         size_t selected = 0;
-        if (dialog__choice("GPS wiring", baud, actions, 3, &selected) != BRUCE_OK) return;
+        if (extmod_app__choice("GPS wiring", baud, actions, 4, &selected) != BRUCE_OK || selected == 3) return;
         if (selected == 0) {
             char instructions[220];
             snprintf(instructions, sizeof(instructions),
-                     "%s\n%s\nGPS GND → board GND\nUse 3.3 V UART logic and a supply rated for your GPS module.",
+                     "%s\n%s\nGPS GND -> board GND\nUse 3.3 V UART logic and a supply rated for your GPS module.",
                      rx, tx);
             dialog__message(BRUCE_DIALOG_INFO, "GPS wiring", instructions);
         } else if (selected == 1) {
-            dialog__message_show(BRUCE_DIALOG_INFO, "GPS test", "Listening for NMEA…");
+            dialog__message_show(BRUCE_DIALOG_INFO, "GPS test", "Listening for NMEA...");
             bruce_result_t result = external_modules__gps_test(wiring);
             const char *message = result == BRUCE_OK ? "GPS receiver detected" :
                                   result == BRUCE_ERR_TIMEOUT ? "No NMEA received. Check wiring and baud rate." :
@@ -96,25 +65,23 @@ void extmod_app__gps(void) {
         const bruce_dialog_choice_t choices[] = {
             {.label = connector, .right_text = "Recommended"},
             {.label = "Custom wiring"},
+            {.label = "Back"},
             {.label = "Saved wiring"},
             {.label = "Disable external GPS"},
         };
-        if (dialog__choice("GPS (UART)", configured ? "Wiring saved" : NULL, choices,
-                           configured ? 4 : 2, &selected) != BRUCE_OK) return;
-        if (selected == 3) {
+        if (extmod_app__choice("GPS (UART)", configured ? "Wiring saved" : NULL, choices,
+                           configured ? 5 : 3, &selected) != BRUCE_OK || selected == 2) return;
+        if (selected == 4) {
             bruce_result_t result = external_modules__gps_save(NULL);
             dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, "External GPS",
                             result == BRUCE_OK ? "External GPS will be disabled after restart." : result__to_string(result));
             selected = 0;
             continue;
         }
-        bruce_gps_wiring_t wiring = selected == 2 ? saved : preset;
+        bruce_gps_wiring_t wiring = selected == 3 ? saved : preset;
         if (selected == 1) {
-            if (configured) wiring = saved;
-            bruce_result_t result = extmod_app__custom(&wiring, preset);
-            if (result == BRUCE_ERR_INVALID_ARGUMENT)
-                dialog__message(BRUCE_DIALOG_ERROR, "GPS baud rate", "Enter a whole number from 1200 to 460800.");
-            if (result != BRUCE_OK) continue;
+            wiring = configured ? saved : (bruce_gps_wiring_t){.rx = -1, .tx = -1, .baud = preset.baud};
+            if (!extmod_app__gps_edit(&wiring)) continue;
         }
         extmod_app__review(&wiring);
     }
@@ -129,8 +96,9 @@ static void extmod_app__radio_status(bruce_external_radio_t radio, const char *t
     dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_INFO, title, message);
 }
 
-static void extmod_app__radio_save(bruce_external_radio_t radio, bool swap, const char *title) {
-    bruce_result_t result = external_modules__radio_save(radio, swap);
+static void extmod_app__radio_save(bruce_external_radio_t radio, const bruce_radio_wiring_t *wiring,
+                                   const char *title) {
+    bruce_result_t result = external_modules__radio_wiring_save(radio, wiring);
     const char *message = result == BRUCE_OK ? "Saved. Restart to apply." :
                           result == BRUCE_ERR_BUSY ? "A saved profile already uses these pins." :
                           result__to_string(result);
@@ -139,7 +107,7 @@ static void extmod_app__radio_save(bruce_external_radio_t radio, bool swap, cons
 
 void extmod_app__radio(bruce_external_radio_t radio) {
     const char *title = radio == BRUCE_EXTERNAL_CC1101 ? "CC1101" : "NRF24";
-    const char *control = radio == BRUCE_EXTERNAL_CC1101 ? "GDO0" : "CE";
+    const char *control = radio == BRUCE_EXTERNAL_CC1101 ? "GDO0 GPIO" : "CE GPIO";
     bruce_radio_wiring_t pins;
     const char *preset = external_modules__radio_preset(&pins);
     if (preset == NULL) {
@@ -152,48 +120,43 @@ void extmod_app__radio(bruce_external_radio_t radio) {
         dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_INFO, title, message);
         return;
     }
+    size_t selected = 0;
     for (;;) {
         bruce_external_radio_t saved;
-        bool swapped;
-        bool configured = external_modules__radio_saved(&saved, &swapped) && saved == radio;
+        bruce_radio_wiring_t wiring;
+        bool configured = external_modules__radio_wiring_saved(&saved, &wiring) && saved == radio;
         const bruce_dialog_choice_t choices[] = {
-            {.label = preset, .right_text = "Recommended"},
-            {.label = "Custom wiring"},
+            {.label = preset, .right_text = "Suggested"},
+            {.label = configured ? "Edit saved wiring" : "Custom wiring"},
             {.label = "Test active radio"},
+            {.label = "Back"},
             {.label = "Disable external radio"},
         };
-        size_t selected = 0;
-        if (dialog__choice(title, configured ? "Wiring saved" : NULL, choices, configured ? 4 : 3,
-                           &selected) != BRUCE_OK) return;
+        if (extmod_app__choice(title, configured ? "Profile saved" : NULL, choices, configured ? 5 : 4,
+                               &selected) != BRUCE_OK || selected == 3) return;
         if (selected == 2) {
             extmod_app__radio_status(radio, title);
             continue;
         }
-        if (selected == 3) {
-            extmod_app__radio_save(BRUCE_EXTERNAL_RADIO_DISABLED, false, title);
+        if (selected == 4) {
+            extmod_app__radio_save(radio, NULL, title);
+            selected = 0;
             continue;
         }
-        bool swap = false;
-        if (selected == 1) {
-            char first[24], second[24];
-            snprintf(first, sizeof(first), "CS on GPIO %d", pins.cs);
-            snprintf(second, sizeof(second), "CS on GPIO %d", pins.control);
-            const bruce_dialog_choice_t options[] = {{.label = first}, {.label = second}};
-            size_t pin = configured && swapped ? 1 : 0;
-            if (dialog__choice(title, "Choose chip select", options, 2, &pin) != BRUCE_OK) continue;
-            swap = pin == 1;
+
+        if (selected == 0) wiring = pins;
+        else if (!configured) {
+            wiring = pins;
+            wiring.cs = wiring.control = -1;
         }
-        char wiring[250];
-        snprintf(wiring, sizeof(wiring),
-                 "SCK → CLK (GPIO %d)\nMOSI → CMD (GPIO %d)\nMISO → DAT0 (GPIO %d)\n"
-                 "CS → GPIO %d\n%s → GPIO %d\n3.3 V and GND\nUse a 10k pull-up on CS.",
-                 pins.sck, pins.mosi, pins.miso, swap ? pins.control : pins.cs,
-                 control, swap ? pins.cs : pins.control);
-        if (dialog__message(BRUCE_DIALOG_INFO, title, wiring) != BRUCE_OK) continue;
-        const bruce_dialog_choice_t actions[] = {{.label = "Save & enable"}, {.label = "Back"}};
-        size_t action = 1;
-        if (dialog__choice(title, "Applies after restart", actions, 2, &action) == BRUCE_OK && action == 0)
-            extmod_app__radio_save(radio, swap, title);
+        const extmod_field_t fields[] = {
+            {"CS GPIO", "Use a free GPIO and CS pull-up", 0, 63, &wiring.cs, 0},
+            {control, "Use a free GPIO", 0, 63, &wiring.control, 0},
+            {.label = "SCK GPIO", .fixed_value = wiring.sck},
+            {.label = "MOSI GPIO", .fixed_value = wiring.mosi},
+            {.label = "MISO GPIO", .fixed_value = wiring.miso},
+        };
+        if (extmod_app__edit(title, "Board SPI bus, 3.3 V logic", fields, 5, "Save & enable"))
+            extmod_app__radio_save(radio, &wiring, title);
     }
 }
-
