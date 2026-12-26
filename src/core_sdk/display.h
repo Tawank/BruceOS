@@ -267,6 +267,16 @@ bruce_result_t display__draw_right_string(const char *text, int16_t x, int16_t y
  */
 bruce_result_t display__get_font_metrics(int16_t *out_char_width, int16_t *out_char_height);
 
+/** Built-in monochrome glyph, column-major with the top row in bit 0. */
+typedef struct {
+    uint16_t columns[5];
+    uint8_t width, height, advance;
+} bruce_display_glyph_t;
+
+/** Reads the built-in bitmap font without drawing or claiming the display. */
+bool display__get_builtin_glyph(uint32_t codepoint, bruce_display_glyph_t *out);
+
+
 /* -------------------------------------------------------------------------- */
 /* Primitive drawing                                                          */
 /* -------------------------------------------------------------------------- */

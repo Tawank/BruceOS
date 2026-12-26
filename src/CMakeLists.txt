@@ -419,6 +419,8 @@ idf_component_register(SRCS
                     "modules/speedtest/speedtest_app.c"
                     "modules/printers/printers_app.c"
                     "modules/printers/ipp.c"
+                    "modules/printers/page_jpeg.c"
+                    "modules/printers/image_preview.c"
                     ${BRUCE_NETWORK_SOURCES}
                     "modules/webui/webui_app.c"
                     "modules/webui/webui_http.c"

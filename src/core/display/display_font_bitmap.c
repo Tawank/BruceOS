@@ -783,3 +783,11 @@ const display__font_t *display_font_bitmap__instance(void) {
     };
     return &s_font;
 }
+
+bool display__get_builtin_glyph(uint32_t codepoint, bruce_display_glyph_t *out) {
+    display__glyph_t glyph;
+    if (!out || !display_font_bitmap__get_glyph(codepoint, &glyph)) return false;
+    *out = (bruce_display_glyph_t){.width = glyph.width, .height = glyph.height, .advance = glyph.advance};
+    for (unsigned i = 0; i < glyph.width; ++i) out->columns[i] = glyph.columns[i];
+    return true;
+}

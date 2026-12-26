@@ -1,6 +1,8 @@
 #include "printers_app.h"
 
+#include "image_preview.h"
 #include "ipp.h"
+#include "page_jpeg.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -135,6 +137,24 @@ static bruce_result_t printers__pick_certificate(char **out_pem) {
     return result;
 }
 
+typedef struct {
+    const char *uri;
+    const char *trust_pem;
+    bool skip_verify;
+    const printer_status_t *capabilities;
+    unsigned sent;
+} printers_text_job_t;
+
+static bruce_result_t printers__send_text_page(const void *jpeg, size_t size, void *context) {
+    printers_text_job_t *job = context;
+    char progress[48];
+    snprintf(progress, sizeof(progress), "Sending page %u...", job->sent + 1);
+    (void)dialog__message_show(BRUCE_DIALOG_INFO, "Print text", progress);
+    bruce_result_t result = printers__print_jpeg(job->uri, job->trust_pem, job->skip_verify, jpeg, size, job->capabilities);
+    if (result == BRUCE_OK) ++job->sent;
+    return result;
+}
+
 static void printers__show_queue(const char *uri, const char *trust_pem, bool skip_verify,
                                    printer_status_t status, printers_screen_t *screen) {
     const char *state = status.state == 3 ? "Idle" : status.state == 4 ? "Printing" :
@@ -154,16 +174,68 @@ static void printers__show_queue(const char *uri, const char *trust_pem, bool sk
     }
 
     const char *format = printers__format(screen->path);
-    if (!printers__supports_format(&status, format)) {
+    bool image_layout = format && (strcmp(format, "image/jpeg") == 0 || strcmp(format, "image/png") == 0) &&
+                        printers__supports_format(&status, "image/jpeg");
+    bool text_layout = format && strcmp(format, "text/plain") == 0 &&
+                       printers__supports_format(&status, "image/jpeg");
+    if (!image_layout && !text_layout && !printers__supports_format(&status, format)) {
         dialog__message(BRUCE_DIALOG_ERROR, "Print", "The printer does not advertise support for this file format.");
         return;
     }
+    unsigned scale = 100;
+    unsigned text_scale = 2;
+    if (text_layout) {
+        result = printers__text_preview(screen->path, status.default_media, &text_scale);
+        if (result == BRUCE_ERR_CANCELLED) return;
+        if (result != BRUCE_OK) {
+            dialog__message(BRUCE_DIALOG_ERROR, "Text preview", result__to_string(result));
+            return;
+        }
+    }
+    if (image_layout) {
+        result = printers__image_preview(screen->path, status.default_media, &scale);
+        if (result == BRUCE_ERR_CANCELLED) return;
+        if (result != BRUCE_OK) {
+            dialog__message(BRUCE_DIALOG_ERROR, "Image size", result__to_string(result));
+            return;
+        }
+    }
     const char *filename = strrchr(screen->path, '/');
-    const bruce_dialog_choice_t confirm[] = {{.label = "Send print job"}, {.label = "Cancel"}};
+    const bruce_dialog_choice_t confirm[] = {
+        {.label = text_layout ? "Send pages as JPEG jobs" : "Send print job"}, {.label = "Cancel"},
+    };
     result = dialog__choice("Print", filename ? filename + 1 : screen->path, confirm, 2, &selected);
     if (result != BRUCE_OK || selected == 1) return;
 
-    result = printers__print(uri, trust_pem, skip_verify, screen->path, format);
+    if (text_layout) {
+        printers_text_job_t job = {
+            .uri = uri, .trust_pem = trust_pem, .skip_verify = skip_verify, .capabilities = &status,
+        };
+        result = printers__text_jpeg(screen->path, status.default_media, text_scale, printers__send_text_page, &job);
+        char message[128];
+        if (result == BRUCE_OK) {
+            snprintf(message, sizeof(message), "Printer accepted %u page(s).", job.sent);
+        } else {
+            snprintf(message, sizeof(message), "%u page(s) accepted. Check the printer before retrying. %s",
+                     job.sent, result__to_string(result));
+        }
+        dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, "Print text", message);
+        return;
+    }
+    if (image_layout) {
+        const void *jpeg = NULL;
+        size_t size = 0;
+        (void)dialog__message_show(BRUCE_DIALOG_INFO, "Print", "Preparing JPEG page...");
+        result = printers__page_jpeg(screen->path, status.default_media, scale, &jpeg, &size);
+        if (result != BRUCE_OK) {
+            dialog__message(BRUCE_DIALOG_ERROR, "Could not prepare page", result__to_string(result));
+            return;
+        }
+        result = printers__print_jpeg(uri, trust_pem, skip_verify, jpeg, size, &status);
+        (void)memory__external_free(jpeg);
+    } else {
+        result = printers__print(uri, trust_pem, skip_verify, screen->path, format);
+    }
     dialog__message(result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, "Print",
                     result == BRUCE_OK ? "Printer accepted the job."
                                        : "Job acceptance could not be confirmed. Check the printer before retrying.");

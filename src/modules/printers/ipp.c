@@ -99,11 +99,12 @@ static bool ipp__parse(const uint8_t *data, size_t size, printer_status_t *statu
     if (size < 9 || (data[0] != 1 && data[0] != 2) || data[2] != 0 ||
         memcmp(data + 4, request_id, sizeof(request_id)) != 0) return false;
 
-    enum { OTHER, FORMATS, STATE, ACCEPTING, COLOR, SIDES, MODEL, MEDIA } attribute = OTHER;
+    enum { OTHER, FORMATS, STATE, ACCEPTING, COLOR, SIDES, MODEL, MEDIA, SCALING } attribute = OTHER;
     static const char *const names[] = {
         [FORMATS] = "document-format-supported", [STATE] = "printer-state",
         [ACCEPTING] = "printer-is-accepting-jobs", [COLOR] = "color-supported",
         [SIDES] = "sides-supported", [MODEL] = "printer-make-and-model", [MEDIA] = "media-default",
+        [SCALING] = "print-scaling-supported",
     };
     for (size_t pos = 8; pos < size;) {
         uint8_t tag = data[pos++];
@@ -118,7 +119,7 @@ static bool ipp__parse(const uint8_t *data, size_t size, printer_status_t *statu
         if (name_size > size - pos) return false;
         if (name_size) {
             attribute = OTHER;
-            for (unsigned i = FORMATS; i <= MEDIA; ++i) {
+            for (unsigned i = FORMATS; i <= SCALING; ++i) {
                 if (ipp__equals(data + pos, name_size, names[i])) {
                     attribute = i;
                     break;
@@ -165,6 +166,12 @@ static bool ipp__parse(const uint8_t *data, size_t size, printer_status_t *statu
                     if (tag == 0x44 || tag == 0x42)
                         ipp__copy_text(status->default_media, sizeof(status->default_media), value, value_size);
                     break;
+                case SCALING:
+                    if (tag == 0x44) {
+                        status->fit_supported |= ipp__equals(value, value_size, "fit");
+                        status->auto_fit_supported |= ipp__equals(value, value_size, "auto-fit");
+                    }
+                    break;
                 default: break;
             }
         }
@@ -208,7 +215,8 @@ static esp_err_t ipp__skip_certificate_verification(void *tls_config) {
 }
 
 static bruce_result_t ipp__request(const char *uri, const char *trust_pem, bool skip_verify, const char *path,
-                                   const char *format, printer_status_t *status, bool *certificate_error) {
+                                   const void *document, size_t document_size, const char *format, const char *scaling,
+                                   printer_status_t *status, bool *certificate_error) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_HTTP);
     if (result != BRUCE_OK) return result;
 
@@ -217,18 +225,19 @@ static bruce_result_t ipp__request(const char *uri, const char *trust_pem, bool 
         ESP_LOGW("printers", "Invalid printer queue URI");
         return BRUCE_ERR_INVALID_ARGUMENT;
     }
-    const char *operation = path ? "Print-Job" : "Get-Printer-Attributes";
+    bool print = path || document;
+    const char *operation = print ? "Print-Job" : "Get-Printer-Attributes";
 
     uint8_t *buffer = memory__malloc(IPP_BUFFER_SIZE);
     if (!buffer) return BRUCE_ERR_NO_MEMORY;
 
-    const uint8_t header[] = {1, 1, 0, path ? 2 : 11, 0, 0, 0, 1, 1};
+    const uint8_t header[] = {1, 1, 0, print ? 2 : 11, 0, 0, 0, 1, 1};
     memcpy(buffer, header, sizeof(header));
     uint8_t *end = buffer + sizeof(header);
     ipp__attribute(&end, 0x47, "attributes-charset", "utf-8");
     ipp__attribute(&end, 0x48, "attributes-natural-language", "en");
     ipp__attribute(&end, 0x45, "printer-uri", uri);
-    if (path) {
+    if (print) {
         ipp__attribute(&end, 0x42, "requesting-user-name", "BruceOS");
         ipp__attribute(&end, 0x49, "document-format", format);
     } else {
@@ -239,13 +248,18 @@ static bruce_result_t ipp__request(const char *uri, const char *trust_pem, bool 
         ipp__attribute(&end, 0x44, "", "sides-supported");
         ipp__attribute(&end, 0x44, "", "printer-make-and-model");
         ipp__attribute(&end, 0x44, "", "media-default");
+        ipp__attribute(&end, 0x44, "", "print-scaling-supported");
+    }
+    if (scaling) {
+        *end++ = 2; // Job attributes group.
+        ipp__attribute(&end, 0x44, "print-scaling", scaling);
     }
     *end++ = 3;
     size_t prefix_size = end - buffer;
 
     bruce_file_id_t file;
     bool file_open = false;
-    uint64_t remaining = 0;
+    uint64_t remaining = document_size;
     esp_http_client_handle_t client = NULL;
     const char *phase = "opening document";
     result = BRUCE_ERR_IO;
@@ -255,12 +269,12 @@ static bruce_result_t ipp__request(const char *uri, const char *trust_pem, bool 
         file_open = true;
         result = storage__seek(file, 0, SEEK_END, &remaining);
         if (result != BRUCE_OK) goto cleanup;
-        if (!remaining || remaining > INT_MAX - prefix_size) {
-            result = BRUCE_ERR_RESOURCE_LIMIT;
-            goto cleanup;
-        }
         result = storage__seek(file, 0, SEEK_SET, NULL);
         if (result != BRUCE_OK) goto cleanup;
+    }
+    if (print && (!remaining || remaining > INT_MAX - prefix_size)) {
+        result = BRUCE_ERR_RESOURCE_LIMIT;
+        goto cleanup;
     }
 
     result = BRUCE_ERR_IO;
@@ -288,10 +302,15 @@ static bruce_result_t ipp__request(const char *uri, const char *trust_pem, bool 
     if (!ipp__write(client, buffer, prefix_size)) goto cleanup;
 
     while (remaining) {
-        size_t count = 0;
-        size_t requested = remaining < IPP_BUFFER_SIZE ? (size_t)remaining : IPP_BUFFER_SIZE;
-        if (storage__read(file, buffer, requested, &count) != BRUCE_OK ||
-            !count || !ipp__write(client, buffer, count)) goto cleanup;
+        size_t count = remaining < IPP_BUFFER_SIZE ? (size_t)remaining : IPP_BUFFER_SIZE;
+        const void *chunk;
+        if (document) {
+            chunk = (const uint8_t *)document + (document_size - (size_t)remaining);
+        } else {
+            if (storage__read(file, buffer, count, &count) != BRUCE_OK || !count) goto cleanup;
+            chunk = buffer;
+        }
+        if (!ipp__write(client, chunk, count)) goto cleanup;
         remaining -= count;
     }
 
@@ -349,9 +368,17 @@ bruce_result_t printers__query(const char *uri, const char *trust_pem, bool skip
                               bool *certificate_error) {
     *status = (printer_status_t){0};
     *certificate_error = false;
-    return ipp__request(uri, trust_pem, skip_verify, NULL, NULL, status, certificate_error);
+    return ipp__request(uri, trust_pem, skip_verify, NULL, NULL, 0, NULL, NULL, status, certificate_error);
 }
 
 bruce_result_t printers__print(const char *uri, const char *trust_pem, bool skip_verify, const char *path, const char *format) {
-    return ipp__request(uri, trust_pem, skip_verify, path, format, NULL, NULL);
+    return ipp__request(uri, trust_pem, skip_verify, path, NULL, 0, format, NULL, NULL, NULL);
+}
+
+
+bruce_result_t printers__print_jpeg(const char *uri, const char *trust_pem, bool skip_verify,
+                                   const void *data, size_t size, const printer_status_t *capabilities) {
+    if (!data || !size) return BRUCE_ERR_INVALID_ARGUMENT;
+    const char *scaling = capabilities->fit_supported ? "fit" : capabilities->auto_fit_supported ? "auto-fit" : NULL;
+    return ipp__request(uri, trust_pem, skip_verify, NULL, data, size, "image/jpeg", scaling, NULL, NULL);
 }

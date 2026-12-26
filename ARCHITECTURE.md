@@ -822,7 +822,14 @@ Ethernet link, and accepts a manually entered queue URI. The module uses
 its state and supported formats. **Print...** in Files passes the selected
 PDF, JPEG, PNG, TXT, or GIF to `printers [path]`. The module confirms the job before
 streaming the document, and requires the printer to advertise support for
-the supplied format. IPPS uses the firmware's trusted certificate bundle.
+the supplied format. On JPEG-capable queues, JPG and PNG can be centered
+on a white JPEG page and sized as a percentage of the best fit within
+the page margins. The size picker previews the page and image before
+confirmation. Page proportions follow the queue's default paper
+dimensions when available and use A4 proportions otherwise. IPPS uses
+the firmware's trusted certificate bundle. JPEG-capable queues can print TXT files laid out
+with the built-in bitmap font. The preview shows the first page at the
+selected text size, and each page is submitted as a separate JPEG print job.
 If verification fails, the user can choose a trusted PEM or explicitly
 continue without verifying the printer's identity for the current job.
 Failures log the request stage and any available HTTP or IPP status.

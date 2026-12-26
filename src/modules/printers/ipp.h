@@ -12,6 +12,7 @@ typedef struct {
     bool accepting_known, accepting;
     bool color_known, color;
     bool duplex_known, duplex;
+    bool fit_supported, auto_fit_supported;
     char model[80];
     char default_media[64];
 } printer_status_t;
@@ -24,3 +25,7 @@ const char *printers__format(const char *path);
 
 bool printers__supports_format(const printer_status_t *status, const char *mime);
 void printers__format_summary(const printer_status_t *status, char *out, size_t capacity);
+
+
+bruce_result_t printers__print_jpeg(const char *uri, const char *trust_pem, bool skip_verify,
+                                   const void *data, size_t size, const printer_status_t *capabilities);
