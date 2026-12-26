@@ -417,6 +417,8 @@ idf_component_register(SRCS
                     "modules/bparted/bparted_common.c"
                     "modules/wifi/wifi_app.c"
                     "modules/speedtest/speedtest_app.c"
+                    "modules/printers/printers_app.c"
+                    "modules/printers/ipp.c"
                     ${BRUCE_NETWORK_SOURCES}
                     "modules/webui/webui_app.c"
                     "modules/webui/webui_http.c"

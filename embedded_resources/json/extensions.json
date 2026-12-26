@@ -30,25 +30,35 @@
       "icon": "file-code"
     },
     {
+      "description": "PDF document",
+      "extensions": [".pdf"],
+      "mimetypes": ["application/pdf"],
+      "icon": "file-document",
+      "actions": [{"label": "Print...", "program": "printers"}]
+    },
+    {
       "description": "JPEG image",
       "program": "image",
       "extensions": [".jpg", ".jpeg"],
       "mimetypes": ["image/jpeg"],
-      "icon": "file-image"
+      "icon": "file-image",
+      "actions": [{"label": "Print...", "program": "printers"}]
     },
     {
       "description": "PNG image",
       "program": "image",
       "extensions": [".png"],
       "mimetypes": ["image/png"],
-      "icon": "file-image"
+      "icon": "file-image",
+      "actions": [{"label": "Print...", "program": "printers"}]
     },
     {
       "description": "GIF image",
       "program": "image",
       "extensions": [".gif"],
       "mimetypes": ["image/gif"],
-      "icon": "file-image"
+      "icon": "file-image",
+      "actions": [{"label": "Print...", "program": "printers"}]
     },
     {
       "description": "BMP image",
@@ -67,7 +77,8 @@
       "program": "text",
       "extensions": [".txt"],
       "mimetypes": ["text/plain"],
-      "icon": "file-document"
+      "icon": "file-document",
+      "actions": [{"label": "Print...", "program": "printers"}]
     },
     {
       "description": "Markdown document",

@@ -75,6 +75,7 @@
 #include "modules/utils/terminal/terminal_app.h"
 #include "modules/webui/webui_app.h"
 #include "modules/hal/hal_app.h"
+#include "modules/printers/printers_app.h"
 #include "modules/speedtest/speedtest_app.h"
 #include "modules/network/network_app.h"
 #include "modules/wifi/wifi_app.h"
@@ -144,6 +145,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     /* Network - Wi-Fi, web, and remote-access tools. */
     {"browser",              "Browse web pages",                                          "Network", browser_app_main,             16384, false},
     {"curl",                 "Transfer data from URLs",                                   "Network", bnu_curl_app_main,            16384, false},
+    {"printers",             "Discover and use network printers",                        "Network", printers_app_main,            8192,  true },
     {"speedtest",            "Measure internet speed over the current connection",        "Network", speedtest_app_main,           6144,  true },
     {"ssh",                  "Connect to an SSH server",                                  "Network", ssh_app_main,                 16384, false},
     {"ssh-keygen",           "Generate SSH keys",                                         "Network", ssh_keygen_app_main,          16384, false},

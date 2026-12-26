@@ -811,6 +811,19 @@ uses one active Wi-Fi or Ethernet interface at a time and searches the
 local subnet, limited to Bruce's own /24 on larger subnets. It can miss
 sleeping or isolated devices, and cached entries can outlive a peer.
 
+**Network → Printers** browses IPP and IPPS queues on a selected Wi-Fi or
+Ethernet link, and accepts a manually entered queue URI. The module uses
+`netif__browse_services()` for DNS-SD and queries the selected queue for
+its state and supported formats. **Print...** in Files passes the selected
+PDF, JPEG, PNG, TXT, or GIF to `printers [path]`. The module confirms the job before
+streaming the document, and requires the printer to advertise support for
+the supplied format. IPPS uses the firmware's trusted certificate bundle.
+If verification fails, the user can choose a trusted PEM or explicitly
+continue without verifying the printer's identity for the current job.
+Failures log the request stage and any available HTTP or IPP status.
+An HTTP 426 response on an IPP queue prompts the user to open its matching
+advertised IPPS queue or enter the IPPS URI manually.
+
 The Wi-Fi station and access point can run concurrently in AP+STA mode.
 Start or stop each from the Wi-Fi menu or with `wifi on`, `wifi off`,
 `wifi ap start`, and `wifi ap stop`. `wifi off-all` shuts down both.

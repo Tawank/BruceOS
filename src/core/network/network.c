@@ -917,11 +917,7 @@ static void network__classify_results(
     }
 }
 
-static bruce_result_t network__describe_neighbors(
-    int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types,
-    netif__neighbor_details_t *details
-) {
-
+static bruce_result_t network__mdns_begin(int id, esp_netif_t **out_link, bool *initialized) {
     network__entry_t *entry;
     bruce_result_t result = network__begin(id, &entry);
     if (result != BRUCE_OK) return result;
@@ -935,16 +931,41 @@ static bruce_result_t network__describe_neighbors(
     }
     s_classifying = true;
     esp_netif_t *link = entry->netif;
+    *out_link = link;
     esp_err_t err = mdns_init();
-    bool initialized = err == ESP_OK;
-    if (initialized) err = mdns_register_netif(link);
+    *initialized = err == ESP_OK;
+    if (*initialized) err = mdns_register_netif(link);
     if (err == ESP_OK) {
         s_classify_netif = link;
         err = mdns_netif_action(link, MDNS_EVENT_ENABLE_IP4);
     }
     network__unlock();
 
-    if (err == ESP_OK) {
+    return err == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
+}
+
+static void network__mdns_end(bool initialized) {
+    network__lock();
+    if (s_classify_netif != NULL) {
+        (void)mdns_unregister_netif(s_classify_netif);
+        s_classify_netif = NULL;
+    }
+    network__unlock();
+    if (initialized) mdns_free();
+    network__lock();
+    s_classifying = false;
+    network__unlock();
+}
+static bruce_result_t network__describe_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types,
+    netif__neighbor_details_t *details
+) {
+
+    esp_netif_t *link = NULL;
+    bool initialized = false;
+    bruce_result_t result = network__mdns_begin(id, &link, &initialized);
+    if (!link) return result;
+    if (result == BRUCE_OK) {
         enum { QUERY_MS = 850, WAIT_MS = 1500 };
         mdns_search_once_t *queries[sizeof(network__device_services) / sizeof(network__device_services[0])];
         size_t service_count = sizeof(queries) / sizeof(queries[0]);
@@ -973,17 +994,46 @@ static bruce_result_t network__describe_neighbors(
         }
     }
 
-    network__lock();
-    if (s_classify_netif != NULL) {
-        (void)mdns_unregister_netif(s_classify_netif);
-        s_classify_netif = NULL;
+    network__mdns_end(initialized);
+    return result;
+}
+
+int netif__browse_services(int id, const char *service, const char *txt_key,
+                          netif__service_t *out, size_t capacity) {
+    if (!service || !out || capacity == 0 || capacity > 24) return BRUCE_ERR_INVALID_ARGUMENT;
+    esp_netif_t *link = NULL;
+    bool initialized = false;
+    bruce_result_t result = network__mdns_begin(id, &link, &initialized);
+    if (!link) return result;
+
+    mdns_result_t *records = NULL;
+    if (result == BRUCE_OK && mdns_query_ptr(service, "_tcp", 1000, capacity, &records) != ESP_OK)
+        result = BRUCE_ERR_IO;
+
+    size_t count = 0;
+    for (const mdns_result_t *record = records; record && count < capacity; record = record->next) {
+        if (record->esp_netif != link || !record->hostname || !record->port) continue;
+        netif__service_t row = {.port = record->port};
+        if (strlcpy(row.hostname, record->hostname, sizeof(row.hostname)) >= sizeof(row.hostname))
+            continue;
+        strlcpy(row.name, record->instance_name ? record->instance_name : record->hostname, sizeof(row.name));
+        for (const mdns_ip_addr_t *address = record->addr; address; address = address->next) {
+            if (address->addr.type != ESP_IPADDR_TYPE_V4) continue;
+            row.ip = network__host(address->addr.u_addr.ip4.addr);
+            break;
+        }
+        for (size_t i = 0; txt_key && i < record->txt_count; ++i) {
+            if (strcmp(record->txt[i].key, txt_key) != 0 || !record->txt[i].value) continue;
+            size_t length = record->txt_value_len[i];
+            if (length < sizeof(row.txt) && !memchr(record->txt[i].value, 0, length))
+                memcpy(row.txt, record->txt[i].value, length);
+            break;
+        }
+        out[count++] = row;
     }
-    network__unlock();
-    if (initialized) mdns_free();
-    network__lock();
-    s_classifying = false;
-    network__unlock();
-    return err == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
+    mdns_query_results_free(records);
+    network__mdns_end(initialized);
+    return result == BRUCE_OK ? (int)count : result;
 }
 
 bruce_result_t netif__classify_neighbors(

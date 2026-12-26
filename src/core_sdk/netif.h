@@ -265,3 +265,20 @@ bruce_result_t netif__describe_neighbors(
 
 /** Returns a flash-backed vendor label for a known MAC prefix, or NULL. */
 const char *netif__mac_vendor(const uint8_t mac[6]);
+
+typedef struct {
+    char name[64];
+    char hostname[64];
+    char txt[192]; /**< Requested text value, or empty when absent or too long. */
+    uint32_t ip;  /**< IPv4 address in host order, or zero. */
+    uint16_t port;
+} netif__service_t;
+
+/**
+ * @brief Browse a DNS-SD TCP service on a Wi-Fi or Ethernet interface.
+ * Returns a count or negative BRUCE_ERR_*. Capacity must be between 1 and 24.
+ * txt_key is optional. This call can block for up to the query timeout.
+ * @permission network
+ */
+int netif__browse_services(int id, const char *service, const char *txt_key,
+                          netif__service_t *out, size_t capacity);
