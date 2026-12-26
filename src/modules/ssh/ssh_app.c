@@ -33,7 +33,6 @@
 #define SSH_APP_DEFAULT_ROWS 24u
 #define SSH_APP_DIRECTORY "/.ssh"
 #define SSH_APP_KNOWN_HOSTS_PATH "/.ssh/known_hosts"
-#define SSH_APP_LEGACY_KNOWN_HOSTS_PATH "/ssh_known_hosts"
 #define SSH_APP_CONFIG_PATH "/.ssh/config"
 #define SSH_APP_DEFAULT_ECDSA_IDENTITY_PATH "/.ssh/id_ecdsa"
 #define SSH_APP_DEFAULT_ED25519_IDENTITY_PATH "/.ssh/id_ed25519"
@@ -235,11 +234,6 @@ static bruce_result_t ssh_app__read_known_hosts(char *buffer, size_t capacity, s
     *out_size = 0;
     bruce_file_id_t file = BRUCE_FILE_ID_INVALID;
     bruce_result_t result = storage__open(SSH_APP_KNOWN_HOSTS_PATH, BRUCE_STORAGE_OPEN_READ, &file);
-    bool legacy = false;
-    if (result == BRUCE_ERR_NOT_FOUND) {
-        result = storage__open(SSH_APP_LEGACY_KNOWN_HOSTS_PATH, BRUCE_STORAGE_OPEN_READ, &file);
-        legacy = result == BRUCE_OK;
-    }
     if (result == BRUCE_ERR_NOT_FOUND) return BRUCE_OK;
     if (result != BRUCE_OK) return result;
 
@@ -256,10 +250,6 @@ static bruce_result_t ssh_app__read_known_hosts(char *buffer, size_t capacity, s
     }
     storage__close(file);
     *out_size = total;
-    if (legacy) {
-        (void)storage__mkdir(SSH_APP_DIRECTORY);
-        (void)storage__rename(SSH_APP_LEGACY_KNOWN_HOSTS_PATH, SSH_APP_KNOWN_HOSTS_PATH);
-    }
     return BRUCE_OK;
 }
 

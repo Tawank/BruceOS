@@ -112,7 +112,6 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"ffplay",               "Minimal ffplay stand-in (plays local .wav)",                "System",  ffplay_app_main,              8192,  false},
     {"top",                  "Processes, CPU, RAM usage",                                 "System",  bnu_top_app_main,             0,     false},
     {"input_bridge",         "Keyboard and mouse for another device, USB or Bluetooth",   "System",  input_bridge_app_main,        6144,  true },
-    {"usbkeyboard",          "Alias of input_bridge usb",                                 "System",  input_bridge_app_main,        6144,  true },
     {"wev",                  "Print raw input events",                                    "System",  bnu_wev_app_main,             0,     false},
 
     /* Storage - filesystems, partitions, and file management. */
