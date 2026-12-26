@@ -9,6 +9,11 @@ typedef struct {
     unsigned formats;
     unsigned state;
     int http_status;
+    bool accepting_known, accepting;
+    bool color_known, color;
+    bool duplex_known, duplex;
+    char model[80];
+    char default_media[64];
 } printer_status_t;
 
 bruce_result_t printers__query(const char *uri, const char *trust_pem, bool skip_verify, printer_status_t *status, bool *certificate_error);

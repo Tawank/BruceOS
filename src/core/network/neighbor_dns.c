@@ -1,10 +1,12 @@
 #include "neighbor_dns.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
 
+#include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
@@ -14,7 +16,6 @@
 #define DNS_IN 1
 #define DNS_QUERY_SIZE 48
 #define DNS_REPLY_SIZE 512
-#define DNS_WAIT_US 750000
 #define MDNS_GROUP 0xe00000fbu
 #define MDNS_PORT 5353
 
@@ -127,9 +128,17 @@ static void neighbor_dns__answer(
     }
 }
 
+typedef struct {
+    unsigned replies;
+    unsigned nxdomain;
+    unsigned empty;
+    unsigned with_answers;
+    unsigned other;
+} neighbor_dns__replies_t;
+
 static void neighbor_dns__drain(
     int fd, uint16_t first_id, const netif__neighbor_t *neighbors, size_t count,
-    netif__neighbor_details_t *details, bool multicast
+    netif__neighbor_details_t *details, bool multicast, neighbor_dns__replies_t *stats
 ) {
     uint8_t packet[DNS_REPLY_SIZE];
     for (unsigned i = 0; i < 16; ++i) {
@@ -137,21 +146,33 @@ static void neighbor_dns__drain(
         socklen_t sender_size = sizeof(sender);
         ssize_t size = recvfrom(fd, packet, sizeof(packet), MSG_DONTWAIT, (struct sockaddr *)&sender, &sender_size);
         if (size <= 0) break;
-        if (multicast) {
-            if (size < DNS_HEADER_SIZE || sender.sin_port != htons(MDNS_PORT)) continue;
-            size_t index = (uint16_t)(neighbor_dns__u16(packet) - first_id);
-            if (index >= count || ntohl(sender.sin_addr.s_addr) != neighbors[index].ip) continue;
-        }
+        if (size < DNS_HEADER_SIZE) continue;
+        size_t index = (uint16_t)(neighbor_dns__u16(packet) - first_id);
+        if (index >= count) continue;
+        if (multicast && (sender.sin_port != htons(MDNS_PORT) ||
+                          ntohl(sender.sin_addr.s_addr) != neighbors[index].ip)) continue;
+        unsigned flags = neighbor_dns__u16(packet + 2);
+        if (!(flags & 0x8000)) continue;
+        ++stats->replies;
+        unsigned rcode = flags & 0x0f;
+        if (rcode == 3) ++stats->nxdomain;
+        else if (rcode != 0) ++stats->other;
+        else if (neighbor_dns__u16(packet + 6) != 0) ++stats->with_answers;
+        else ++stats->empty;
         neighbor_dns__answer(packet, (size_t)size, first_id, neighbors, count, details, multicast);
     }
 }
 
 void neighbor_dns__lookup(
     const char *interface, uint32_t source, uint32_t server,
-    const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details
+    const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details, uint32_t timeout_ms
 ) {
+    bool report = timeout_ms >= 750;
     int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (fd < 0) return;
+    if (fd < 0) {
+        if (report) ESP_LOGW("neighbor_dns", "Could not open UDP socket on %s (errno %d)", interface, errno);
+        return;
+    }
     struct ifreq link = {0};
     strlcpy(link.ifr_name, interface, sizeof(link.ifr_name));
     const struct sockaddr_in local = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(source)};
@@ -163,6 +184,7 @@ void neighbor_dns__lookup(
     };
     if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, &link, sizeof(link)) != 0 ||
         bind(fd, (const struct sockaddr *)&local, sizeof(local)) != 0) {
+        if (report) ESP_LOGW("neighbor_dns", "Could not bind DNS socket on %s (errno %d)", interface, errno);
         close(fd);
         return;
     }
@@ -172,27 +194,32 @@ void neighbor_dns__lookup(
         const unsigned char ttl = 255;
         if (setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &local.sin_addr, sizeof(local.sin_addr)) != 0 ||
             setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl)) != 0) {
+            if (report) ESP_LOGW("neighbor_dns", "Could not configure multicast on %s (errno %d)", interface, errno);
             close(fd);
             return;
         }
     } else if (connect(fd, (const struct sockaddr *)&remote, sizeof(remote)) != 0) {
+        if (report) ESP_LOGW("neighbor_dns", "Could not reach DNS server via %s (errno %d)", interface, errno);
         close(fd);
         return;
     }
 
     uint16_t first_id = (uint16_t)esp_random();
-    bool sent = false;
+    unsigned sent = 0;
+    neighbor_dns__replies_t stats = {0};
+    unsigned unresolved = 0;
     for (size_t i = 0; i < count; ++i) {
         if (details[i].hostname[0] != '\0') continue;
+        ++unresolved;
         uint8_t packet[DNS_QUERY_SIZE];
         size_t size = neighbor_dns__query(packet, (uint16_t)(first_id + i), neighbors[i].ip, multicast);
         ssize_t written = multicast
                               ? sendto(fd, packet, size, MSG_DONTWAIT, (const struct sockaddr *)&remote, sizeof(remote))
                               : send(fd, packet, size, MSG_DONTWAIT);
-        if (written == (ssize_t)size) sent = true;
-        neighbor_dns__drain(fd, first_id, neighbors, count, details, multicast);
+        if (written == (ssize_t)size) ++sent;
+        neighbor_dns__drain(fd, first_id, neighbors, count, details, multicast, &stats);
     }
-    int64_t deadline = esp_timer_get_time() + DNS_WAIT_US;
+    int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     while (sent) {
         int64_t remaining = deadline - esp_timer_get_time();
         if (remaining <= 0) break;
@@ -201,7 +228,20 @@ void neighbor_dns__lookup(
         FD_ZERO(&readable);
         FD_SET(fd, &readable);
         if (select(fd + 1, &readable, NULL, NULL, &timeout) <= 0) break;
-        neighbor_dns__drain(fd, first_id, neighbors, count, details, multicast);
+        neighbor_dns__drain(fd, first_id, neighbors, count, details, multicast, &stats);
     }
     close(fd);
+    if (report && unresolved) {
+        unsigned missing = 0;
+        for (size_t i = 0; i < count; ++i) {
+            if (!details[i].hostname[0]) ++missing;
+        }
+        if (missing == unresolved) {
+            char address[16];
+            inet_ntoa_r(remote.sin_addr, address, sizeof(address));
+            ESP_LOGW("neighbor_dns", "%s via %s to %s: %u/%u sent, %u replies (%u NXDOMAIN, %u empty, %u with answers, %u other), no names",
+                     multicast ? "mDNS PTR" : "DNS PTR", interface, address, sent, unresolved, stats.replies,
+                     stats.nxdomain, stats.empty, stats.with_answers, stats.other);
+        }
+    }
 }

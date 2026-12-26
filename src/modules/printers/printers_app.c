@@ -2,10 +2,14 @@
 
 #include "ipp.h"
 
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core_sdk/dialog.h"
+#include "core_sdk/input.h"
+#include "core_sdk/runtime.h"
 #include "core_sdk/memory.h"
 #include "core_sdk/net.h"
 #include "core_sdk/netif.h"
@@ -74,6 +78,14 @@ static void printers__add_services(printers_screen_t *screen, int count, bool tl
     }
 }
 
+static void printers__discover_on_link(printers_screen_t *screen, int id) {
+    screen->count = 0;
+    int secure = netif__browse_services(id, "_ipps", "rp", screen->services, PRINTER_MAX);
+    printers__add_services(screen, secure, true);
+    int plain = netif__browse_services(id, "_ipp", "rp", screen->services, PRINTER_MAX);
+    printers__add_services(screen, plain, false);
+}
+
 static void printers__discover(printers_screen_t *screen) {
     int id;
     bruce_result_t result = printers__interface(&id);
@@ -83,11 +95,7 @@ static void printers__discover(printers_screen_t *screen) {
         return;
     }
 
-    screen->count = 0;
-    int secure = netif__browse_services(id, "_ipps", "rp", screen->services, PRINTER_MAX);
-    printers__add_services(screen, secure, true);
-    int plain = netif__browse_services(id, "_ipp", "rp", screen->services, PRINTER_MAX);
-    printers__add_services(screen, plain, false);
+    printers__discover_on_link(screen, id);
     if (!screen->count)
         dialog__message(BRUCE_DIALOG_INFO, "Printers",
                         "No IPP queues found. Enter the printer URI manually.");
@@ -182,7 +190,44 @@ static const char *printers__matching_ipps(const char *uri, const printers_scree
     return NULL;
 }
 
-static void printers__open(const char *uri, printers_screen_t *screen) {
+static void printers__show_capabilities(const printer_status_t *status) {
+    char formats[32];
+    printers__format_summary(status, formats, sizeof(formats));
+    const char *state = status->state == 3 ? "Idle" : status->state == 4 ? "Printing" :
+                        status->state == 5 ? "Stopped" : "Unknown";
+    char message[384];
+    snprintf(message, sizeof(message),
+             "State: %s\nBruceOS print formats: %s%s%s%s%s%s%s%s%s%s%s",
+             state, formats,
+             status->accepting_known ? "\nAccepting jobs: " : "",
+             status->accepting_known ? (status->accepting ? "Yes" : "No") : "",
+             status->color_known ? "\nColor: " : "",
+             status->color_known ? (status->color ? "Yes" : "No") : "",
+             status->duplex_known ? "\nDuplex: " : "",
+             status->duplex_known ? (status->duplex ? "Yes" : "No") : "",
+             status->model[0] ? "\nModel: " : "", status->model,
+             status->default_media[0] ? "\nDefault paper: " : "", status->default_media);
+    if (!runtime__is_gui_requested()) {
+        dialog__message(BRUCE_DIALOG_INFO, "Printer capabilities", message);
+        return;
+    }
+    bruce_viewer_id_t viewer;
+    if (dialog__create_text_viewer("Printer capabilities", message, &viewer) != BRUCE_OK) return;
+    (void)input__flush();
+    bruce_input_event_t event;
+    while (input__read(&event, UINT32_MAX) == BRUCE_OK) {
+        if (event.action != BRUCE_INPUT_PRESS) continue;
+        if (event.code == BRUCE_INPUT_CODE_BACK || event.code == BRUCE_INPUT_CODE_SELECT ||
+            event.code == BRUCE_INPUT_CODE_BUTTON_A || event.code == BRUCE_INPUT_CODE_BUTTON_B) break;
+        if (event.code == BRUCE_INPUT_CODE_UP || event.code == BRUCE_INPUT_CODE_PREV)
+            (void)dialog__viewer_scroll(viewer, -1);
+        if (event.code == BRUCE_INPUT_CODE_DOWN || event.code == BRUCE_INPUT_CODE_NEXT)
+            (void)dialog__viewer_scroll(viewer, 1);
+    }
+    (void)dialog__viewer_close(viewer);
+}
+
+static void printers__open(const char *uri, printers_screen_t *screen, bool info_only) {
     printer_status_t status;
     bool certificate_error;
     char *trust_pem = NULL;
@@ -226,7 +271,11 @@ static void printers__open(const char *uri, printers_screen_t *screen) {
     }
 
     if (result == BRUCE_OK) {
-        printers__show_queue(uri, trust_pem, skip_verify, status, screen);
+        if (info_only) {
+            printers__show_capabilities(&status);
+        } else {
+            printers__show_queue(uri, trust_pem, skip_verify, status, screen);
+        }
     } else {
         const char *message = "Could not read printer capabilities.";
         if (result == BRUCE_ERR_INVALID_ARGUMENT) message = "Enter an ipp:// or ipps:// queue URI.";
@@ -236,11 +285,49 @@ static void printers__open(const char *uri, printers_screen_t *screen) {
     memory__free(trust_pem);
 }
 
+static bruce_result_t printers__device_info(const char *interface, const char *address) {
+    uint32_t ip;
+    if (net__parse_ipv4(address, &ip) != BRUCE_OK) return BRUCE_ERR_INVALID_ARGUMENT;
+    char *end = NULL;
+    long id = strtol(interface, &end, 10);
+    if (!interface[0] || *end || id < 0 || id > INT_MAX) return BRUCE_ERR_INVALID_ARGUMENT;
+
+    printers_screen_t *screen = memory__calloc(1, sizeof(*screen));
+    if (!screen) return BRUCE_ERR_NO_MEMORY;
+    printers__discover_on_link(screen, (int)id);
+
+    bruce_dialog_choice_t choices[2 * PRINTER_MAX + 1];
+    size_t index[2 * PRINTER_MAX];
+    size_t count = 0;
+    for (size_t i = 0; i < screen->count; ++i) {
+        printer_entry_t *entry = &screen->entries[i];
+        if (entry->ip != ip) continue;
+        index[count] = i;
+        choices[count++] = (bruce_dialog_choice_t){
+            .label = entry->name,
+            .right_text = strncmp(entry->uri, "ipps:", 5) == 0 ? "IPPS" : "IPP",
+        };
+    }
+    if (!count) {
+        dialog__message(BRUCE_DIALOG_INFO, "Printer capabilities", "No IPP queue found for this device.");
+    } else {
+        choices[count] = (bruce_dialog_choice_t){.label = "Back"};
+        size_t selected = 0;
+        if (count == 1 || (dialog__choice("Choose print queue", address, choices, count + 1, &selected) == BRUCE_OK &&
+                           selected < count)) {
+            printers__open(screen->entries[index[selected]].uri, screen, true);
+        }
+    }
+    memory__free(screen);
+    return BRUCE_OK;
+}
+
 int printers_app_main(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
         stdio__printf("Usage: printers [PDF, JPEG, PNG, TXT, or GIF path]\n");
         return BRUCE_OK;
     }
+    if (argc == 4 && strcmp(argv[1], "--device-info") == 0) return printers__device_info(argv[2], argv[3]);
     if (argc > 2 || (argc == 2 && (!printers__format(argv[1]) || strlen(argv[1]) >= BRUCE_STORAGE_PATH_MAX)))
         return BRUCE_ERR_INVALID_ARGUMENT;
 
@@ -272,9 +359,9 @@ int printers_app_main(int argc, char **argv) {
                                         screen->manual, false, uri, sizeof(uri));
             if (result != BRUCE_OK) continue;
             snprintf(screen->manual, sizeof(screen->manual), "%s", uri);
-            printers__open(screen->manual, screen);
+            printers__open(screen->manual, screen, false);
         } else {
-            printers__open(screen->entries[selected - FIRST_PRINTER].uri, screen);
+            printers__open(screen->entries[selected - FIRST_PRINTER].uri, screen, false);
         }
     }
 

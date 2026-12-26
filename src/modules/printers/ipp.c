@@ -82,19 +82,34 @@ static void ipp__attribute(uint8_t **out, uint8_t tag, const char *name, const c
     ipp__string(out, value);
 }
 
+static bool ipp__equals(const uint8_t *value, size_t length, const char *expected) {
+    return strlen(expected) == length && memcmp(value, expected, length) == 0;
+}
+
+static void ipp__copy_text(char *out, size_t capacity, const uint8_t *value, size_t length) {
+    size_t count = length < capacity - 1 ? length : capacity - 1;
+    for (size_t i = 0; i < count; ++i) {
+        out[i] = value[i] < ' ' || value[i] == 127 ? ' ' : (char)value[i];
+    }
+    out[count] = 0;
+}
+
 static bool ipp__parse(const uint8_t *data, size_t size, printer_status_t *status) {
     const uint8_t request_id[] = {0, 0, 0, 1};
     if (size < 9 || (data[0] != 1 && data[0] != 2) || data[2] != 0 ||
         memcmp(data + 4, request_id, sizeof(request_id)) != 0) return false;
 
-    bool formats = false;
-    bool printer_state = false;
+    enum { OTHER, FORMATS, STATE, ACCEPTING, COLOR, SIDES, MODEL, MEDIA } attribute = OTHER;
+    static const char *const names[] = {
+        [FORMATS] = "document-format-supported", [STATE] = "printer-state",
+        [ACCEPTING] = "printer-is-accepting-jobs", [COLOR] = "color-supported",
+        [SIDES] = "sides-supported", [MODEL] = "printer-make-and-model", [MEDIA] = "media-default",
+    };
     for (size_t pos = 8; pos < size;) {
         uint8_t tag = data[pos++];
         if (tag == 3) return true;
         if (tag < 0x10) {
-            formats = false;
-            printer_state = false;
+            attribute = OTHER;
             continue;
         }
         if (size - pos < 2) return false;
@@ -102,19 +117,56 @@ static bool ipp__parse(const uint8_t *data, size_t size, printer_status_t *statu
         pos += 2;
         if (name_size > size - pos) return false;
         if (name_size) {
-            formats = name_size == 25 && memcmp(data + pos, "document-format-supported", 25) == 0;
-            printer_state = name_size == 13 && memcmp(data + pos, "printer-state", 13) == 0;
+            attribute = OTHER;
+            for (unsigned i = FORMATS; i <= MEDIA; ++i) {
+                if (ipp__equals(data + pos, name_size, names[i])) {
+                    attribute = i;
+                    break;
+                }
+            }
         }
         pos += name_size;
         if (size - pos < 2) return false;
         size_t value_size = ((unsigned)data[pos] << 8) | data[pos + 1];
         pos += 2;
         if (value_size > size - pos) return false;
-        if (status && formats && tag == 0x49) {
-            status->formats |= ipp__format_bit((const char *)data + pos, value_size);
-        }
-        if (status && printer_state && tag == 0x23 && value_size == 4) {
-            status->state = data[pos + 3];
+        if (status) {
+            const uint8_t *value = data + pos;
+            switch (attribute) {
+                case FORMATS:
+                    if (tag == 0x49) status->formats |= ipp__format_bit((const char *)value, value_size);
+                    break;
+                case STATE:
+                    if (tag == 0x23 && value_size == 4) status->state = value[3];
+                    break;
+                case ACCEPTING:
+                    if (tag == 0x22 && value_size == 1) {
+                        status->accepting_known = true;
+                        status->accepting = value[0] != 0;
+                    }
+                    break;
+                case COLOR:
+                    if (tag == 0x22 && value_size == 1) {
+                        status->color_known = true;
+                        status->color = value[0] != 0;
+                    }
+                    break;
+                case SIDES:
+                    if (tag == 0x44) {
+                        status->duplex_known = true;
+                        status->duplex |= ipp__equals(value, value_size, "two-sided-long-edge") ||
+                                          ipp__equals(value, value_size, "two-sided-short-edge");
+                    }
+                    break;
+                case MODEL:
+                    if (tag == 0x41) ipp__copy_text(status->model, sizeof(status->model), value, value_size);
+                    break;
+                case MEDIA:
+                    if (tag == 0x44 || tag == 0x42)
+                        ipp__copy_text(status->default_media, sizeof(status->default_media), value, value_size);
+                    break;
+                default: break;
+            }
         }
         pos += value_size;
     }
@@ -182,6 +234,11 @@ static bruce_result_t ipp__request(const char *uri, const char *trust_pem, bool 
     } else {
         ipp__attribute(&end, 0x44, "requested-attributes", "document-format-supported");
         ipp__attribute(&end, 0x44, "", "printer-state");
+        ipp__attribute(&end, 0x44, "", "printer-is-accepting-jobs");
+        ipp__attribute(&end, 0x44, "", "color-supported");
+        ipp__attribute(&end, 0x44, "", "sides-supported");
+        ipp__attribute(&end, 0x44, "", "printer-make-and-model");
+        ipp__attribute(&end, 0x44, "", "media-default");
     }
     *end++ = 3;
     size_t prefix_size = end - buffer;

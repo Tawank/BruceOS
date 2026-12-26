@@ -878,25 +878,36 @@ int netif__discover_poll(netif__discovery_t *scan, netif__neighbor_t *out, bool 
 static const struct {
     const char *service;
     netif__device_type_t type;
+    const char *label;
 } network__device_services[] = {
-    {"_ipp", BRUCE_NETIF_DEVICE_PRINTER},
-    {"_ipps", BRUCE_NETIF_DEVICE_PRINTER},
-    {"_pdl-datastream", BRUCE_NETIF_DEVICE_PRINTER},
-    {"_uscan", BRUCE_NETIF_DEVICE_SCANNER},
-    {"_uscans", BRUCE_NETIF_DEVICE_SCANNER},
-    {"_googlecast", BRUCE_NETIF_DEVICE_MEDIA_PLAYER},
-    {"_airplay", BRUCE_NETIF_DEVICE_MEDIA_PLAYER},
-    {"_smb", BRUCE_NETIF_DEVICE_FILE_SERVER},
+    {"_ipp", BRUCE_NETIF_DEVICE_PRINTER, "IPP"},
+    {"_ipps", BRUCE_NETIF_DEVICE_PRINTER, "IPPS"},
+    {"_pdl-datastream", BRUCE_NETIF_DEVICE_PRINTER, "Raw printing"},
+    {"_uscan", BRUCE_NETIF_DEVICE_SCANNER, "AirScan"},
+    {"_uscans", BRUCE_NETIF_DEVICE_SCANNER, "Secure AirScan"},
+    {"_googlecast", BRUCE_NETIF_DEVICE_MEDIA_PLAYER, "Google Cast"},
+    {"_airplay", BRUCE_NETIF_DEVICE_MEDIA_PLAYER, "AirPlay"},
+    {"_smb", BRUCE_NETIF_DEVICE_FILE_SERVER, "SMB"},
     /* These services can reveal an ordinary host without identifying its type. */
-    {"_workstation", BRUCE_NETIF_DEVICE_UNKNOWN},
-    {"_companion-link", BRUCE_NETIF_DEVICE_UNKNOWN},
-    {"_apple-mobdev2", BRUCE_NETIF_DEVICE_UNKNOWN},
-    {"_adb-tls-connect", BRUCE_NETIF_DEVICE_UNKNOWN},
+    {"_workstation", BRUCE_NETIF_DEVICE_UNKNOWN, "Workstation"},
+    {"_companion-link", BRUCE_NETIF_DEVICE_UNKNOWN, "Companion Link"},
+    {"_apple-mobdev2", BRUCE_NETIF_DEVICE_UNKNOWN, "Apple device sync"},
+    {"_adb-tls-connect", BRUCE_NETIF_DEVICE_UNKNOWN, "Wireless debugging"},
+    {"_http", BRUCE_NETIF_DEVICE_UNKNOWN, "HTTP"},
+    {"_https", BRUCE_NETIF_DEVICE_UNKNOWN, "HTTPS"},
+    {"_ftp", BRUCE_NETIF_DEVICE_UNKNOWN, "FTP"},
+    {"_ssh", BRUCE_NETIF_DEVICE_UNKNOWN, "SSH"},
 };
+
+const char *netif__neighbor_service_name(unsigned index) {
+    return index < sizeof(network__device_services) / sizeof(network__device_services[0])
+        ? network__device_services[index].label : NULL;
+}
 
 static void network__classify_results(
     const mdns_result_t *results, esp_netif_t *link, netif__device_type_t type,
-    const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types, netif__neighbor_details_t *details
+    const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types, netif__neighbor_details_t *details,
+    uint32_t *services, unsigned service_index
 ) {
     for (const mdns_result_t *record = results; record != NULL; record = record->next) {
         if (record->esp_netif != link) continue;
@@ -905,6 +916,7 @@ static void network__classify_results(
             uint32_t ip = network__host(address->addr.u_addr.ip4.addr);
             for (size_t i = 0; i < count; ++i) {
                 if (neighbors[i].ip != ip) continue;
+                if (services) services[i] |= UINT32_C(1) << service_index;
                 netif__device_type_t *type_out = types != NULL ? &types[i] : &details[i].type;
                 if (*type_out == BRUCE_NETIF_DEVICE_UNKNOWN) *type_out = type;
                 if (details != NULL && details[i].hostname[0] == '\0' && record->hostname != NULL &&
@@ -958,9 +970,8 @@ static void network__mdns_end(bool initialized) {
 }
 static bruce_result_t network__describe_neighbors(
     int id, const netif__neighbor_t *neighbors, size_t count, netif__device_type_t *types,
-    netif__neighbor_details_t *details
+    netif__neighbor_details_t *details, uint32_t *services
 ) {
-
     esp_netif_t *link = NULL;
     bool initialized = false;
     bruce_result_t result = network__mdns_begin(id, &link, &initialized);
@@ -986,7 +997,7 @@ static bruce_result_t network__describe_neighbors(
             network__lock();
             if (s_classify_netif == link)
                 network__classify_results(
-                    records, link, network__device_services[i].type, neighbors, count, types, details
+                    records, link, network__device_services[i].type, neighbors, count, types, details, services, i
                 );
             network__unlock();
             mdns_query_results_free(records);
@@ -1042,15 +1053,17 @@ bruce_result_t netif__classify_neighbors(
     if (count == 0) return BRUCE_OK;
     if (neighbors == NULL || types == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
     for (size_t i = 0; i < count; ++i) types[i] = BRUCE_NETIF_DEVICE_UNKNOWN;
-    return network__describe_neighbors(id, neighbors, count, types, NULL);
+    return network__describe_neighbors(id, neighbors, count, types, NULL, NULL);
 }
 
-bruce_result_t netif__describe_neighbors(
-    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details
+static bruce_result_t network__lookup_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details, uint32_t *services,
+    bool discover_services
 ) {
     if (count == 0) return BRUCE_OK;
     if (neighbors == NULL || details == NULL || count > 256) return BRUCE_ERR_INVALID_ARGUMENT;
     memset(details, 0, count * sizeof(*details));
+    if (services) memset(services, 0, count * sizeof(*services));
 
     network__entry_t *entry;
     bruce_result_t result = network__begin(id, &entry);
@@ -1073,6 +1086,7 @@ bruce_result_t netif__describe_neighbors(
     }
     portEXIT_CRITICAL(&s_leases_mux);
 
+    uint32_t timeout_ms = discover_services ? 750 : 30;
     if (has_name && info.netmask != 0) {
         /* Lease names may be served by the router even if DHCP advertises
          * another resolver. Keep reverse lookups on the selected link. */
@@ -1081,11 +1095,31 @@ bruce_result_t netif__describe_neighbors(
             uint32_t server = servers[i];
             if (server == 0 || server == info.ip || (server & info.netmask) != (info.ip & info.netmask) ||
                 (i > 0 && server == servers[0])) continue;
-            neighbor_dns__lookup(interface, info.ip, server, neighbors, count, details);
+            neighbor_dns__lookup(interface, info.ip, server, neighbors, count, details, timeout_ms);
         }
     }
 
-    result = network__describe_neighbors(id, neighbors, count, NULL, details);
-    if (has_name) neighbor_dns__lookup(interface, info.ip, 0, neighbors, count, details);
+    if (discover_services) result = network__describe_neighbors(id, neighbors, count, NULL, details, services);
+    if (has_name) neighbor_dns__lookup(interface, info.ip, 0, neighbors, count, details, timeout_ms);
     return result;
+}
+
+
+bruce_result_t netif__lookup_neighbor_names(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details
+) {
+    if (count > BRUCE_NETIF_DISCOVERY_BATCH) return BRUCE_ERR_INVALID_ARGUMENT;
+    return network__lookup_neighbors(id, neighbors, count, details, NULL, false);
+}
+
+bruce_result_t netif__describe_neighbor_services(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details, uint32_t *services
+) {
+    return network__lookup_neighbors(id, neighbors, count, details, services, true);
+}
+
+bruce_result_t netif__describe_neighbors(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details
+) {
+    return netif__describe_neighbor_services(id, neighbors, count, details, NULL);
 }

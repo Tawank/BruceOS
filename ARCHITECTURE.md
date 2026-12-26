@@ -797,14 +797,19 @@ the upstream router. Turning the bridge off or removing the USB adapter
 restores the ports' prior IPv4 settings. The bridge has no spanning tree,
 so connect it between separate Ethernet segments.
 
-**Network → Network devices** lists local IPv4 neighbors by address and
-shows their MAC addresses. It shows hostnames when the local DNS server
+**Network → Network devices** lists local IPv4 neighbors as ARP batches
+return. An address can be selected while the scan is still running. Device
+information shows the MAC address. It shows hostnames when the local DNS server
 or the device answers a reverse lookup, or a recognized DNS-SD service
 provides one.
 Bruce's DHCP leases also provide names for clients that announced one.
 For devices without a name, the list can show the vendor from the built-in
 IEEE MAC prefix table. Locally administered addresses and unlisted prefixes
 have no vendor label. A recognized device type appears when available.
+Device information lists recognized DNS-SD services and checks TCP ports
+21, 22, 80, and 443 on the selected device. Printer devices also
+offer **Printer capabilities** to query the selected IPP queue for live
+status, document formats supported by BruceOS, and advertised options.
 The TCP GUI uses the same picker in Client and Port scan. `netif__discover_start()` and `netif__discover_poll()` expose
 incremental ARP discovery to apps with the network permission. Discovery
 uses one active Wi-Fi or Ethernet interface at a time and searches the

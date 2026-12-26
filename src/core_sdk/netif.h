@@ -263,8 +263,29 @@ bruce_result_t netif__describe_neighbors(
 );
 
 
+/**
+ * Resolves names for up to BRUCE_NETIF_DISCOVERY_BATCH neighbors using
+ * local leases and short reverse DNS queries. Does not query services.
+ * @permission network
+ */
+bruce_result_t netif__lookup_neighbor_names(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details
+);
+
 /** Returns a flash-backed vendor label for a known MAC prefix, or NULL. */
 const char *netif__mac_vendor(const uint8_t mac[6]);
+
+/**
+ * Same lookup as netif__describe_neighbors(), with one optional service mask
+ * per neighbor. Resolve set bits with netif__neighbor_service_name().
+ * @permission network
+ */
+bruce_result_t netif__describe_neighbor_services(
+    int id, const netif__neighbor_t *neighbors, size_t count, netif__neighbor_details_t *details, uint32_t *services
+);
+
+/** Returns the display name for a service mask bit index, or NULL. */
+const char *netif__neighbor_service_name(unsigned index);
 
 typedef struct {
     char name[64];
