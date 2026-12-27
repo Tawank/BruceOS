@@ -75,15 +75,26 @@ def generate(source: Path, destination: Path) -> None:
                     break
     if not records:
         raise ValueError("No matching MA-L assignments")
-    # Header: BE16 row count. Rows: sorted 3-byte prefix and 1-byte vendor ID.
-    # After the rows: BE16 name offsets relative to the name table, then strings.
+    destination.write_bytes(pack(records))
+
+
+def pack(records: dict[bytes, int]) -> bytes:
+    # Each valid first octet has its own bucket (the low two bits are zero).
+    # Header: 65 BE16 row indices, including the final end index.
+    # Rows: sorted 2-byte suffix and 1-byte vendor ID. Then name offsets and strings.
+    buckets = [bytearray() for _ in range(64)]
+    for prefix, index in sorted(records.items()):
+        buckets[prefix[0] >> 2].extend(prefix[1:] + bytes([index]))
+    starts = [0]
+    for bucket in buckets:
+        starts.append(starts[-1] + len(bucket) // 3)
+
     names = bytearray()
     offsets = bytearray()
     for name in VENDORS:
         offsets.extend(struct.pack(">H", len(VENDORS) * 2 + len(names)))
         names.extend(name.encode("ascii") + b"\0")
-    rows = b"".join(prefix + bytes([index]) for prefix, index in sorted(records.items()))
-    destination.write_bytes(struct.pack(">H", len(records)) + rows + offsets + names)
+    return struct.pack(">65H", *starts) + b"".join(buckets) + offsets + names
 
 
 if __name__ == "__main__":

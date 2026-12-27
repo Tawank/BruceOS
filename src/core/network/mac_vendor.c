@@ -11,18 +11,22 @@ static uint16_t mac_vendor__u16(const uint8_t *bytes) {
 const char *netif__mac_vendor(const uint8_t mac[6]) {
     /* Locally administered and multicast addresses have no reliable vendor. */
     if (mac == NULL || (mac[0] & 3u) != 0) return NULL;
-    const uint8_t *rows = mac_vendors_start + 2;
-    size_t count = mac_vendor__u16(mac_vendors_start);
-    size_t first = 0, end = count;
+    enum { BUCKET_COUNT = 64, ROW_SIZE = 3 };
+    const uint8_t *starts = mac_vendors_start;
+    const uint8_t *rows = starts + (BUCKET_COUNT + 1) * 2;
+    size_t bucket = mac[0] >> 2;
+    size_t first = mac_vendor__u16(starts + bucket * 2);
+    size_t end = mac_vendor__u16(starts + (bucket + 1) * 2);
     while (first < end) {
         size_t mid = first + (end - first) / 2;
-        const uint8_t *row = rows + mid * 4;
-        int order = memcmp(mac, row, 3);
+        const uint8_t *row = rows + mid * ROW_SIZE;
+        int order = memcmp(mac + 1, row, 2);
         if (order < 0) end = mid;
         else if (order > 0) first = mid + 1;
         else {
-            const uint8_t *names = rows + count * 4;
-            return (const char *)(names + mac_vendor__u16(names + row[3] * 2));
+            size_t count = mac_vendor__u16(starts + BUCKET_COUNT * 2);
+            const uint8_t *names = rows + count * ROW_SIZE;
+            return (const char *)(names + mac_vendor__u16(names + row[2] * 2));
         }
     }
     return NULL;
