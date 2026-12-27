@@ -142,7 +142,7 @@ static const bruce_app_descriptor_t s_default_apps[] = {
     {"zip",                  "Create a .zip archive",                                     "Storage", bnu_zip_app_main,             0,     false},
 
     /* Network - Wi-Fi, web, and remote-access tools. */
-    {"browser",              "Browse web pages",                                          "Network", browser_app_main,             16384, false},
+    {"browser",              "Browse web pages",                                          "Network", browser_app_main,              8192, false},
     {"curl",                 "Transfer data from URLs",                                   "Network", bnu_curl_app_main,            16384, false},
     {"printers",             "Discover and use network printers",                        "Network", printers_app_main,            8192,  true },
     {"speedtest",            "Measure internet speed over the current connection",        "Network", speedtest_app_main,           6144,  true },

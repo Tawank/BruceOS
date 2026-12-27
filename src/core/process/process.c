@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -712,6 +713,9 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
     }
     *out_process_id = BRUCE_PROCESS_ID_INVALID;
 
+    uint32_t stack_bytes = params->stack_bytes != 0 ? params->stack_bytes : PROCESS__DEFAULT_STACK_BYTES;
+    if (stack_bytes > SIZE_MAX - sizeof(memory__header_t)) return BRUCE_ERR_NO_MEMORY;
+
     char **argv_copy = NULL;
     if (!process__dup_argv(params->argc, params->argv, &argv_copy)) { return BRUCE_ERR_NO_MEMORY; }
 
@@ -732,14 +736,28 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
         process__free_argv(params->argc, argv_copy);
         return BRUCE_ERR_RESOURCE_LIMIT;
     }
+    /* Reserve the largest allocation while the heap still has room for it.
+     * The record, event group and inherited environment can fit smaller holes. */
+    size_t stack_total = sizeof(memory__header_t) + stack_bytes;
+    memory__header_t *stack_header = memory__stack_alloc(stack_total);
+    if (stack_header == NULL) {
+        size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        process__unlock();
+        process__free_argv(params->argc, argv_copy);
+        ESP_LOGW("process", "%s: could not allocate %zu-byte stack block (largest internal 8-bit block: %zu bytes)",
+                 name, stack_total, largest);
+        return BRUCE_ERR_NO_MEMORY;
+    }
     process__record_t *record = calloc(1, sizeof(*record));
     if (record == NULL) {
+        memory__stack_free(stack_header);
         process__unlock();
         process__free_argv(params->argc, argv_copy);
         return BRUCE_ERR_NO_MEMORY;
     }
     record->events = xEventGroupCreate();
     if (record->events == NULL) {
+        memory__stack_free(stack_header);
         free(record);
         process__unlock();
         process__free_argv(params->argc, argv_copy);
@@ -762,6 +780,7 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
     bruce_result_t environment_result =
         process__environment_inherit_locked(record, parent, params->environment, params->environment_count);
     if (environment_result != BRUCE_OK) {
+        memory__stack_free(stack_header);
         process__environment_free(&record->environment);
         record->in_use = false;
         process__dispose_if_unused_locked(record);
@@ -789,8 +808,6 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
     record->argv = argv_copy;
     record->next_resource_id = 1;
     record->configured_priority = params->priority;
-    uint32_t stack_bytes = params->stack_bytes != 0 ? params->stack_bytes : PROCESS__DEFAULT_STACK_BYTES;
-    record->stack_total_bytes = stack_bytes;
 
     /* The stack is allocated (and freed - see process__free_stack_buffers())
      * by Bruce itself rather than FreeRTOS, so it carries a Bruce tracked-
@@ -803,12 +820,9 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
      *
      * Where those bytes physically come from (general heap vs. RTC memory)
      * is memory.c's call, not this function's - see memory__stack_alloc(). */
-    size_t stack_total = sizeof(memory__header_t) + stack_bytes;
-    memory__header_t *stack_header = memory__stack_alloc(stack_total);
-    StaticTask_t *tcb_buffer = stack_header != NULL ? malloc(sizeof(StaticTask_t)) : NULL;
-    if (stack_header == NULL || tcb_buffer == NULL) {
+    StaticTask_t *tcb_buffer = heap_caps_malloc(sizeof(*tcb_buffer), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (tcb_buffer == NULL) {
         memory__stack_free(stack_header);
-        free(tcb_buffer);
         process__free_argv(record->argc, record->argv);
         process__free_argv(record->launch_argc, record->launch_argv);
         process__environment_free(&record->environment);
@@ -817,6 +831,16 @@ process_registry__create(const process_create_params_t *params, bruce_process_id
         process__unlock();
         return BRUCE_ERR_NO_MEMORY;
     }
+#if CONFIG_HEAP_POISONING_DISABLED
+    /* Reuse spare bytes in the allocated block without asking for a larger
+     * block. Heap poisoning puts its tail canary at the original request. */
+    size_t block_size = heap_caps_get_allocated_size(stack_header);
+    if (block_size > stack_total) {
+        size_t usable = (block_size - sizeof(*stack_header)) & ~(size_t)portBYTE_ALIGNMENT_MASK;
+        if (usable > stack_bytes) stack_bytes = (uint32_t)usable;
+    }
+#endif
+    record->stack_total_bytes = stack_bytes;
     stack_header->magic = MEMORY__STACK_MAGIC;
     stack_header->size = stack_bytes;
     stack_header->resource_id = record->next_resource_id++;

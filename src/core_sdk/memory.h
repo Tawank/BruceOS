@@ -18,7 +18,7 @@ extern "C" {
 typedef struct {
     size_t internal_total;
     size_t internal_free;
-    size_t internal_largest_block;
+    size_t internal_largest_block; /* Largest byte-addressable internal block. */
     size_t internal_minimum_free;
     size_t internal_free_blocks;
     size_t psram_total;

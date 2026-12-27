@@ -132,7 +132,8 @@ static void ssh_app__buffer_free(void *data, bool external) {
     else memory__free(data);
 }
 
-static bruce_result_t ssh_app__load_config(const char *alias, ssh_app__config_t *config) {
+static bruce_result_t ssh_app__read_config(char **out_buffer, bool *out_external) {
+    *out_buffer = NULL;
     void *buffer_data = NULL;
     bool buffer_external = false;
     if (ssh_app__buffer_alloc(&buffer_data, &buffer_external, SSH_APP_CONFIG_MAX_BYTES + 1u) !=
@@ -162,21 +163,36 @@ static bruce_result_t ssh_app__load_config(const char *alias, ssh_app__config_t 
         return result != BRUCE_OK ? result : BRUCE_ERR_RESOURCE_LIMIT;
     }
     buffer[size] = '\0';
+    *out_buffer = buffer;
+    *out_external = buffer_external;
+    return BRUCE_OK;
+}
+
+static bool ssh_app__config_directive(char **line, char **value) {
+    char *comment = strchr(*line, '#');
+    if (comment != NULL) *comment = '\0';
+    *line = ssh_app__trim(*line);
+    char *end = *line;
+    while (*end != '\0' && !isspace((unsigned char)*end) && *end != '=') ++end;
+    if (*end == '\0') return false;
+    *end++ = '\0';
+    while (isspace((unsigned char)*end) || *end == '=') ++end;
+    *value = ssh_app__trim(end);
+    return true;
+}
+
+static bruce_result_t ssh_app__load_config(const char *alias, ssh_app__config_t *config) {
+    char *buffer;
+    bool external;
+    bruce_result_t result = ssh_app__read_config(&buffer, &external);
+    if (result != BRUCE_OK || !buffer) return result;
 
     bool active = true;
     char *line_save = NULL;
     for (char *line = strtok_r(buffer, "\n", &line_save); line != NULL;
          line = strtok_r(NULL, "\n", &line_save)) {
-        char *comment = strchr(line, '#');
-        if (comment != NULL) *comment = '\0';
-        line = ssh_app__trim(line);
-        if (*line == '\0') continue;
-        char *value = line;
-        while (*value != '\0' && !isspace((unsigned char)*value) && *value != '=') ++value;
-        if (*value == '\0') continue;
-        *value++ = '\0';
-        while (isspace((unsigned char)*value) || *value == '=') ++value;
-        value = ssh_app__trim(value);
+        char *value;
+        if (!ssh_app__config_directive(&line, &value)) continue;
         if (strcasecmp(line, "Host") == 0) {
             active = ssh_app__host_list_matches(value, alias);
             continue;
@@ -197,7 +213,7 @@ static bruce_result_t ssh_app__load_config(const char *alias, ssh_app__config_t 
         else if (strcasecmp(line, "Port") == 0 && !config->port_set)
             config->port_set = ssh_app__parse_port(value, &config->port);
     }
-    ssh_app__buffer_free(buffer_data, buffer_external);
+    ssh_app__buffer_free(buffer, external);
     return BRUCE_OK;
 }
 
@@ -635,17 +651,105 @@ static bruce_result_t ssh_app__client(
     return result;
 }
 
+static bool ssh_app__safe_argument(const char *text) {
+    const char *safe_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-_@";
+    return text[0] != '\0' && text[0] != '-' && strspn(text, safe_chars) == strlen(text);
+}
+
+static bruce_result_t ssh_app__pick_saved_host(char *host, size_t capacity) {
+    char *buffer;
+    bool external;
+    bruce_result_t result = ssh_app__read_config(&buffer, &external);
+    if (result != BRUCE_OK || !buffer) return result == BRUCE_OK ? BRUCE_ERR_NOT_FOUND : result;
+
+    bruce_dialog_choice_t *choices = NULL;
+    size_t count = 0, allocated = 0;
+    char *line_save = NULL;
+    for (char *line = strtok_r(buffer, "\n", &line_save); line; line = strtok_r(NULL, "\n", &line_save)) {
+        char *value;
+        if (!ssh_app__config_directive(&line, &value) || strcasecmp(line, "Host") != 0) continue;
+        char *token_save = NULL;
+        for (char *token = strtok_r(value, " \t", &token_save); token; token = strtok_r(NULL, " \t", &token_save)) {
+            if (!ssh_app__safe_argument(token) || strlen(token) >= capacity) continue;
+            size_t index = 0;
+            while (index < count && strcasecmp(choices[index].label, token) != 0) ++index;
+            if (index < count) continue;
+
+            if (count + 1 >= allocated) {
+                size_t next = allocated ? allocated * 2 : 8;
+                bruce_dialog_choice_t *grown = memory__realloc(choices, next * sizeof(*choices));
+                if (!grown) {
+                    result = BRUCE_ERR_NO_MEMORY;
+                    goto cleanup;
+                }
+                choices = grown;
+                allocated = next;
+            }
+            choices[count++] = (bruce_dialog_choice_t){.label = token};
+        }
+    }
+
+    result = BRUCE_ERR_NOT_FOUND;
+    if (count) {
+        choices[count] = (bruce_dialog_choice_t){.label = "Back"};
+        size_t selected = 0;
+        result = dialog__choice_ex("SSH", "Saved hosts", choices, count + 1, &selected, BRUCE_DIALOG_WINDOW);
+        if (result == BRUCE_OK) {
+            if (selected == count) result = BRUCE_ERR_CANCELLED;
+            else snprintf(host, capacity, "%s", choices[selected].label);
+        }
+    }
+
+cleanup:
+    memory__free(choices);
+    ssh_app__buffer_free(buffer, external);
+    return result;
+}
+
+static int ssh_app__connect_saved(const char *host) {
+    ssh_app__config_t config = {0};
+    bruce_result_t result = ssh_app__load_config(host, &config);
+    if (result != BRUCE_OK) return dialog__message(BRUCE_DIALOG_ERROR, "SSH", "Could not read /.ssh/config");
+
+    char command[SSH_APP_HOST_MAX + SSH_APP_USERNAME_MAX + 32];
+    if (config.username_set && config.username[0] != '\0') {
+        snprintf(command, sizeof(command), "GUI=1 terminal ssh %s", host);
+    } else {
+        char username[SSH_APP_USERNAME_MAX];
+        result = dialog__text_input("SSH", "Username", NULL, false, username, sizeof(username));
+        if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
+        if (!ssh_app__safe_argument(username))
+            return dialog__message(BRUCE_DIALOG_ERROR, "SSH", "Enter a valid username");
+        snprintf(command, sizeof(command), "GUI=1 terminal ssh %s %u %s", host,
+                 (unsigned int)(config.port_set ? config.port : 22), username);
+    }
+    return app_runner__run_command(command, BRUCE_LAUNCH_FOREGROUND);
+}
+
 static int ssh_app__gui(void) {
     const bruce_dialog_choice_t choices[] = {
         {.label = "Enter hostname or IP"},
         {.label = "Choose local device"},
+        {.label = "Choose from .ssh/config"},
         {.label = "Back"},
     };
     size_t selected = 0;
-    bruce_result_t result = dialog__choice_ex("SSH", "Remote host", choices, 3, &selected, BRUCE_DIALOG_WINDOW);
-    if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
+    bruce_result_t result;
     char host[SSH_APP_HOST_MAX], username[SSH_APP_USERNAME_MAX], port_text[8];
-    if (selected == 2) return BRUCE_OK;
+    while (true) {
+        result = dialog__choice_ex("SSH", "Remote host", choices, sizeof(choices) / sizeof(choices[0]),
+                                   &selected, BRUCE_DIALOG_WINDOW);
+        if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
+        if (selected == 3) return BRUCE_OK;
+        if (selected != 2) break;
+
+        result = ssh_app__pick_saved_host(host, sizeof(host));
+        if (result == BRUCE_OK) return ssh_app__connect_saved(host);
+        if (result == BRUCE_ERR_CANCELLED) continue;
+        const char *message = result == BRUCE_ERR_NOT_FOUND ? "No saved hosts in /.ssh/config"
+                                                           : "Could not read saved hosts";
+        (void)dialog__message(BRUCE_DIALOG_ERROR, "SSH", message);
+    }
     result = selected == 0 ? dialog__text_input("SSH", "Remote host", NULL, false, host, sizeof(host))
                            : network_devices__pick(host, sizeof(host));
     if (result == BRUCE_OK) result = dialog__text_input("SSH", "Username", NULL, false, username, sizeof(username));
@@ -653,10 +757,7 @@ static int ssh_app__gui(void) {
     if (result != BRUCE_OK) return result == BRUCE_ERR_CANCELLED ? BRUCE_OK : result;
 
     uint16_t port;
-    const char *safe_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:-_@";
-    if (host[0] == '\0' || host[0] == '-' || strspn(host, safe_chars) != strlen(host) ||
-        username[0] == '\0' || username[0] == '-' || strspn(username, safe_chars) != strlen(username) ||
-        !ssh_app__parse_port(port_text, &port))
+    if (!ssh_app__safe_argument(host) || !ssh_app__safe_argument(username) || !ssh_app__parse_port(port_text, &port))
         return dialog__message(BRUCE_DIALOG_ERROR, "SSH", "Enter a valid host, username and port");
     char command[SSH_APP_HOST_MAX + SSH_APP_USERNAME_MAX + 32];
     snprintf(command, sizeof(command), "GUI=1 terminal ssh %s %u %s", host, (unsigned int)port, username);

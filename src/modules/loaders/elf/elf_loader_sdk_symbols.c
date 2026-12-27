@@ -2050,6 +2050,7 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(process__is_background),
     ESP_ELFSYM_EXPORT(process__clear_signal),
     ESP_ELFSYM_EXPORT(process__snapshot),
+    ESP_ELFSYM_EXPORT(process__wait_target),
     ESP_ELFSYM_EXPORT(process__list),
 
     /* Audio */

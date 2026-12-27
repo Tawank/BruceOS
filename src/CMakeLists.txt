@@ -599,6 +599,10 @@ set(WOLFSSH_COMPONENT_DIR "${CMAKE_CURRENT_LIST_DIR}/../managed_components/wolfs
 include("${CMAKE_CURRENT_LIST_DIR}/../components/wolfssl_esp_patches/patch_wolfssh_esp_idf6.cmake")
 
 idf_component_get_property(bruce_wolfssh_lib wolfssl__wolfssh COMPONENT_LIB)
+if(CONFIG_SPIRAM)
+    target_compile_options(${bruce_wolfssh_lib} PRIVATE
+        -include "${CMAKE_CURRENT_LIST_DIR}/../components/wolfssl_esp_patches/wolfssh_heap.h")
+endif()
 # wolfSSH's SFTP client (src/wolfsftp.c) is entirely `#ifdef WOLFSSH_SFTP`;
 # needed for the read-only SFTP browsing in modules/ssh/ssh_sftp_app.c
 # (via ssh__sftp_* in src/core/ssh/ssh.c).

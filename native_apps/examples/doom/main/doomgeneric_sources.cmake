@@ -54,6 +54,23 @@ if(EXISTS "${DOOMGENERIC_M_MISC}")
     endif()
 endif()
 
+# Let the embedded port try smaller zones when the preferred 4 MiB block
+# cannot be allocated. Doom caches WAD data in this zone and needs one block.
+set(DOOMGENERIC_I_SYSTEM "${DOOMGENERIC_DIR}/i_system.c")
+file(READ "${DOOMGENERIC_I_SYSTEM}" DOOMGENERIC_I_SYSTEM_CONTENTS)
+set(DOOMGENERIC_ZONE_MIN "min_ram = default_ram < 2 ? default_ram : 2;")
+if(NOT DOOMGENERIC_I_SYSTEM_CONTENTS MATCHES "min_ram = default_ram < 2")
+    string(FIND "${DOOMGENERIC_I_SYSTEM_CONTENTS}" "min_ram = default_ram;" DOOMGENERIC_ZONE_MIN_OFFSET)
+    if(DOOMGENERIC_ZONE_MIN_OFFSET EQUAL -1)
+        message(FATAL_ERROR "Could not locate Doom's zone minimum in i_system.c")
+    endif()
+    string(REPLACE "min_ram = default_ram;" "${DOOMGENERIC_ZONE_MIN}"
+        DOOMGENERIC_I_SYSTEM_CONTENTS "${DOOMGENERIC_I_SYSTEM_CONTENTS}")
+    string(REPLACE "RAM for zone\", default_ram);" "RAM for zone\", min_ram);"
+        DOOMGENERIC_I_SYSTEM_CONTENTS "${DOOMGENERIC_I_SYSTEM_CONTENTS}")
+    file(WRITE "${DOOMGENERIC_I_SYSTEM}" "${DOOMGENERIC_I_SYSTEM_CONTENTS}")
+endif()
+
 # Upstream ships several desktop platform frontends and their sound/CD-audio
 # backends alongside the portable engine; this port supplies its own
 # frontend (main.c + doom_video.c + doom_input.c, following the same

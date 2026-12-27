@@ -134,7 +134,7 @@ void memory_rtc__walk(
  * reasoning: RTC_FAST is safe, memory_rtc.c's RTC_SLOW pool is not -
  * esp_stack_ptr_is_sane() rejects it).
  *
- * Returns raw, unheadered memory sized exactly total_bytes (the caller adds
+ * Returns raw, unheadered memory of at least total_bytes (the caller adds
  * sizeof(memory__header_t) itself, same as memory__malloc()'s own total) -
  * NULL on failure. memory__stack_free() releases whatever
  * memory__stack_alloc() returned; unlike memory__free()'s RTC-pool

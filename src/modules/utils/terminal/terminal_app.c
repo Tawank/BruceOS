@@ -622,18 +622,47 @@ static void terminal__handle_selection_input(terminal__state_t *state, const bru
     }
 }
 
-/* SELECT/BTN_A opens a small actions menu -- the same entry point that used
- * to jump straight to dialog__text_input (still offered as "Type
- * command...") now also offers "Select text" (this terminal's take on
- * copy-mode, since there's no mouse to drag-select with -- see
- * terminal__handle_selection_input) and "Paste" (mirrors Ctrl+V below, for
- * boards that can't type a Ctrl chord at all). */
+static void terminal__interrupt(terminal__state_t *state);
+
+static void terminal__open_signal_menu(terminal__state_t *state) {
+    static const bruce_dialog_choice_t choices[] = {
+        {.label = "Interrupt (INT / Ctrl+C)"},
+        {.label = "Terminate (TERM)"},
+        {.label = "Force stop (KILL)"},
+        {.label = "Back"},
+    };
+    bruce_process_id_t target = process__wait_target(state->child);
+    size_t selected = 0;
+    if (dialog__choice("Send signal", NULL, choices, sizeof(choices) / sizeof(choices[0]), &selected) != BRUCE_OK)
+        return;
+
+    if (selected == 0) {
+        terminal__interrupt(state);
+    } else if (selected != 3) {
+        if (target == BRUCE_PROCESS_ID_INVALID) {
+            (void)dialog__message(BRUCE_DIALOG_INFO, "Send signal", "No foreground command");
+        } else {
+            bruce_process_signal_t signal = selected == 1 ? BRUCE_PROCESS_SIGNAL_TERM : BRUCE_PROCESS_SIGNAL_KILL;
+            if (process__signal(target, signal) != BRUCE_OK) {
+                (void)dialog__message(BRUCE_DIALOG_ERROR, "Send signal", "Could not signal the command");
+            } else if (signal == BRUCE_PROCESS_SIGNAL_KILL &&
+                       stdio__session_capture_self(state->session) == BRUCE_OK) {
+                /* A killed command cannot restore the terminal mode itself. */
+                (void)tty__set_mode(BRUCE_TTY_MODE_COOKED);
+                (void)stdio__session_release_self();
+            }
+        }
+    }
+}
+
+/* SELECT/BTN_A opens the terminal actions pop-up. */
 static void terminal__open_actions_menu(terminal__state_t *state) {
     static const bruce_dialog_choice_t choices[] = {
         {.label = "Type command...", .value = "type"   },
         {.label = "Enter",           .value = "enter"  },
         {.label = "Select text...",  .value = "select" },
         {.label = "Paste",           .value = "paste"  },
+        {.label = "Send signal...",  .value = "signal" },
         {.label = "Larger text",     .value = "larger" },
         {.label = "Smaller text",    .value = "smaller"},
         {.label = "Exit terminal",   .value = "exit"   },
@@ -654,6 +683,8 @@ static void terminal__open_actions_menu(terminal__state_t *state) {
         terminal__enter_selection(state);
     } else if (strcmp(choices[selected].value, "paste") == 0) {
         terminal__paste_clipboard(state);
+    } else if (strcmp(choices[selected].value, "signal") == 0) {
+        terminal__open_signal_menu(state);
     } else if (strcmp(choices[selected].value, "larger") == 0) {
         terminal__apply_font_scale(state, state->font_scale + TERMINAL__FONT_SCALE_STEP);
     } else if (strcmp(choices[selected].value, "smaller") == 0) {

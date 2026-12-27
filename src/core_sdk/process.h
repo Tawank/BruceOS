@@ -135,6 +135,9 @@ bruce_result_t process__list(bruce_process_snapshot_t *snapshots, size_t capacit
  */
 bruce_result_t process__snapshot(bruce_process_id_t process_id, bruce_process_snapshot_t *out_snapshot);
 
+/** Returns the live process that process_id is waiting for, or an invalid ID if idle. */
+bruce_process_id_t process__wait_target(bruce_process_id_t process_id);
+
 /**
  * @brief Switches the foreground process to the next one in launch order.
  *

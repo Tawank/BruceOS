@@ -65,16 +65,11 @@ Once the mouse has moved, A and D strafe instead of turning.
 
 ## Porting notes
 
-- **Memory.** Doom's own zone allocator (`Z_Init()`/`I_ZoneBase()` in
-  `doomgeneric/i_system.c`) wants a single large upfront allocation --
-  `main.c` requests exactly 4 MiB via `-mb 4`. `malloc()` inside a Bruce ELF
-  app always draws from PSRAM (`memory__malloc()`,
-  `src/core/memory/memory.c`), so this is a PSRAM budget, not internal RAM;
-  it needs a board with at least that much free. `manifest.json`'s
-  `heapSize` is a pre-launch reclaim hint (see
-  `elf_loader_app.c`'s `memory__reclaim()` call), not a hard cap -- it's set
-  a bit above the `-mb` request to give the reclaim step something to aim
-  for.
+- **Memory.** Doom's zone allocator needs one contiguous block in PSRAM.
+  The port tries 4 MiB, then 3 MiB and 2 MiB if larger allocations fail.
+  Smaller zones have less space for cached WAD data. The manifest's
+  `heapSize` is a pre-launch reclaim hint for the minimum zone plus other
+  allocations.
 - **Video.** `doom_video.c` passes `-gfxmode rgb565` to select
   `i_video.c`'s existing 16bpp output path (its default is 32bpp RGBA) --
   that format is already an exact match for `display__draw_rgb_bitmap()`,

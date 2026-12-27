@@ -5,14 +5,8 @@
 
 #include "doomgeneric.h"
 
-/* Doom's own memory zone (Z_Init(), z_zone.c) is sized by I_ZoneBase() in
- * i_system.c: it takes "-mb <N>" as an exact N-MiB request (falling back to
- * a 6 MiB default with no argument at all) and just fails to start if that
- * much can't be malloc'd. This project's malloc() always draws from PSRAM
- * (see memory__malloc(), src/core/memory/memory.c), so this is a PSRAM
- * budget, not internal RAM -- 4 MiB comfortably fits the smallest PSRAM
- * size this project targets while leaving Doom enough headroom for a full
- * IWAD's textures/flats without swapping its own cache.
+/* Start with a 4 MiB PSRAM zone. The port allows the engine to fall back
+ * to 3 or 2 MiB if PSRAM is fragmented (see doomgeneric_sources.cmake).
  *
  * "-gfxmode rgb565" selects doomgeneric/i_video.c's existing 16bpp output
  * path (its default is 32bpp RGBA) -- see doom_video.c's own comment for

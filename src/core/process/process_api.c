@@ -72,6 +72,16 @@ bruce_result_t process__snapshot(bruce_process_id_t process_id, bruce_process_sn
     return BRUCE_OK;
 }
 
+bruce_process_id_t process__wait_target(bruce_process_id_t process_id) {
+    process__ensure_init();
+    process__lock();
+    process__record_t *record = process__find_by_id_locked(process_id);
+    process__record_t *target = record != NULL ? record->wait_target : NULL;
+    bruce_process_id_t id = target != NULL && target->in_use ? target->id : BRUCE_PROCESS_ID_INVALID;
+    process__unlock();
+    return id;
+}
+
 static bruce_result_t process__switch_relative(int direction) {
     process__ensure_init();
     process__lock();
