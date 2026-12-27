@@ -4,7 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_netif_net_stack.h"
+#include "freertos/FreeRTOS.h"
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/tcpip.h"
@@ -18,9 +20,13 @@ typedef struct {
 static ethernet_bridge__ports_t s_ports; /* TCP/IP thread only. */
 static atomic_bool s_enabled;
 
+typedef _Atomic uint32_t ethernet_bridge__vlan_count_t;
+
+static portMUX_TYPE s_vlan_lock = portMUX_INITIALIZER_UNLOCKED;
+
 typedef struct {
-    _Atomic uint32_t untagged;
-    _Atomic uint32_t tagged[BRUCE_NETIF_VLAN_ID_COUNT];
+    ethernet_bridge__vlan_count_t untagged;
+    _Atomic(ethernet_bridge__vlan_count_t *) tagged;
 } ethernet_bridge__vlan_counts_t;
 
 static ethernet_bridge__vlan_counts_t *ethernet_bridge__vlan_port(bruce_netif_kind_t kind) {
@@ -36,6 +42,23 @@ static ethernet_bridge__vlan_counts_t *ethernet_bridge__vlan_port(bruce_netif_ki
     return NULL;
 }
 
+/* Keep the table for the port kind once allocated, as with the untagged count. */
+static ethernet_bridge__vlan_count_t *ethernet_bridge__tagged(ethernet_bridge__vlan_counts_t *port) {
+    ethernet_bridge__vlan_count_t *counts = atomic_load_explicit(&port->tagged, memory_order_acquire);
+    if (counts) return counts;
+
+    counts = heap_caps_calloc(BRUCE_NETIF_VLAN_ID_COUNT, sizeof(*counts), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!counts) counts = heap_caps_calloc(BRUCE_NETIF_VLAN_ID_COUNT, sizeof(*counts), MALLOC_CAP_8BIT);
+    if (!counts) return NULL;
+    for (size_t vid = 0; vid < BRUCE_NETIF_VLAN_ID_COUNT; ++vid) atomic_init(&counts[vid], 0);
+
+    ethernet_bridge__vlan_count_t *existing = NULL;
+    if (atomic_compare_exchange_strong_explicit(&port->tagged, &existing, counts,
+                                                memory_order_acq_rel, memory_order_acquire)) return counts;
+    heap_caps_free(counts);
+    return existing;
+}
+
 static void ethernet_bridge__count_vlan(bruce_netif_kind_t kind, const uint8_t *frame, size_t length) {
     if (length < 14) return;
     ethernet_bridge__vlan_counts_t *port = ethernet_bridge__vlan_port(kind);
@@ -45,7 +68,14 @@ static void ethernet_bridge__count_vlan(bruce_netif_kind_t kind, const uint8_t *
     if (ethertype == 0x8100 || ethertype == 0x88a8) {
         if (length < 18) return;
         uint16_t vid = ((uint16_t)(frame[14] & 0x0f) << 8) | frame[15];
-        atomic_fetch_add_explicit(&port->tagged[vid], 1, memory_order_relaxed);
+        ethernet_bridge__vlan_count_t *counts = ethernet_bridge__tagged(port);
+        if (counts) {
+            /* The table can be in PSRAM, where atomic read-modify-write is target dependent. */
+            portENTER_CRITICAL(&s_vlan_lock);
+            uint32_t previous = atomic_load_explicit(&counts[vid], memory_order_relaxed);
+            atomic_store_explicit(&counts[vid], previous + 1, memory_order_relaxed);
+            portEXIT_CRITICAL(&s_vlan_lock);
+        }
     } else {
         atomic_fetch_add_explicit(&port->untagged, 1, memory_order_relaxed);
     }
@@ -55,8 +85,13 @@ bruce_result_t ethernet_bridge__vlan_counters(bruce_netif_kind_t kind, netif__vl
     const ethernet_bridge__vlan_counts_t *port = ethernet_bridge__vlan_port(kind);
     if (port == NULL) return BRUCE_ERR_UNSUPPORTED;
     out->untagged = atomic_load_explicit(&port->untagged, memory_order_relaxed);
+    const ethernet_bridge__vlan_count_t *counts = atomic_load_explicit(&port->tagged, memory_order_acquire);
+    if (!counts) {
+        memset(out->tagged, 0, sizeof(out->tagged));
+        return BRUCE_OK;
+    }
     for (size_t vid = 0; vid < BRUCE_NETIF_VLAN_ID_COUNT; ++vid)
-        out->tagged[vid] = atomic_load_explicit(&port->tagged[vid], memory_order_relaxed);
+        out->tagged[vid] = atomic_load_explicit(&counts[vid], memory_order_relaxed);
     return BRUCE_OK;
 }
 

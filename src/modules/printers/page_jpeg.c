@@ -71,12 +71,15 @@ void printers__page_image_size(unsigned page_width, unsigned page_height, unsign
     *height = image_height ? image_height : 1;
 }
 
-static bruce_result_t page_jpeg__encode(const image_bitmap_t *bitmap, const uint8_t *gray,
+typedef bruce_result_t (*page_jpeg__gray_row_t)(void *context, unsigned y, JSAMPROW *row);
+
+static bruce_result_t page_jpeg__encode(const image_bitmap_t *bitmap,
+                                       page_jpeg__gray_row_t gray_row, void *context,
                                        unsigned width, unsigned height, unsigned scale,
                                        void *data, size_t *out_size) {
     page_jpeg_t *page = memory__calloc(1, sizeof(*page));
-    JSAMPLE *row = gray ? NULL : memory__malloc(width * 3);
-    if (!page || (!gray && !row)) {
+    JSAMPLE *row = gray_row ? NULL : memory__malloc(width * 3);
+    if (!page || (!gray_row && !row)) {
         memory__free(row);
         memory__free(page);
         return BRUCE_ERR_NO_MEMORY;
@@ -96,8 +99,8 @@ static bruce_result_t page_jpeg__encode(const image_bitmap_t *bitmap, const uint
     page->jpeg.dest = &page->destination;
     page->jpeg.image_width = width;
     page->jpeg.image_height = height;
-    page->jpeg.input_components = gray ? 1 : 3;
-    page->jpeg.in_color_space = gray ? JCS_GRAYSCALE : JCS_RGB;
+    page->jpeg.input_components = gray_row ? 1 : 3;
+    page->jpeg.in_color_space = gray_row ? JCS_GRAYSCALE : JCS_RGB;
     jpeg_set_defaults(&page->jpeg);
     jpeg_set_quality(&page->jpeg, 85, TRUE);
 
@@ -115,8 +118,10 @@ static bruce_result_t page_jpeg__encode(const image_bitmap_t *bitmap, const uint
             page->result = runtime__delay(1);
             if (page->result != BRUCE_OK) goto cleanup;
         }
-        if (gray) {
-            JSAMPROW scanline = (JSAMPROW)(gray + (size_t)y * width);
+        if (gray_row) {
+            JSAMPROW scanline;
+            page->result = gray_row(context, y, &scanline);
+            if (page->result != BRUCE_OK) goto cleanup;
             jpeg_write_scanlines(&page->jpeg, &scanline, 1);
             continue;
         }
@@ -165,7 +170,7 @@ bruce_result_t printers__page_jpeg(const char *path, const char *media, unsigned
     }
     unsigned width, height;
     printers__page_dimensions(media, &width, &height);
-    result = page_jpeg__encode(&bitmap, NULL, width, height, scale, data, out_size);
+    result = page_jpeg__encode(&bitmap, NULL, NULL, width, height, scale, data, out_size);
     image__bitmap_release(&bitmap);
     if (result == BRUCE_OK) *out_data = data;
     else memory__external_free(data);
@@ -245,56 +250,87 @@ static void page_text__glyph(uint8_t *page, unsigned stride, unsigned x, unsigne
     }
 }
 
-static int page_text__layout(page_text_reader_t *reader, int character, uint8_t *page,
-                            unsigned width, unsigned height, unsigned scale) {
-    unsigned left = width / 10;
+typedef struct {
+    page_text_reader_t *reader;
+    uint8_t *band;
+    int character;
+    unsigned width;
+    unsigned scale;
+    unsigned top;
+    unsigned left;
+    unsigned columns;
+    unsigned lines;
+    unsigned line_height;
+} page_text_layout_t;
+
+static page_text_layout_t page_text__layout(page_text_reader_t *reader, int character,
+                                           unsigned width, unsigned height, unsigned scale) {
     unsigned top = height / 20;
-    unsigned cell_width = TEXT_CELL_WIDTH * scale;
+    unsigned left = width / 10;
     unsigned line_height = TEXT_LINE_HEIGHT * scale;
-    unsigned columns = (width - 2 * left) / cell_width;
-    unsigned lines = (height - 2 * top) / line_height;
+    return (page_text_layout_t){
+        .reader = reader, .character = character, .width = width, .scale = scale,
+        .top = top, .left = left, .columns = (width - 2 * left) / (TEXT_CELL_WIDTH * scale),
+        .lines = (height - 2 * top) / line_height, .line_height = line_height,
+    };
+}
+
+/* Consume one wrapped line. A pending word stays in the reader when it wraps. */
+static void page_text__line(page_text_layout_t *layout, uint8_t *band) {
+    page_text_reader_t *reader = layout->reader;
+    unsigned columns = layout->columns;
     unsigned column = 0;
-    unsigned line = 0;
-    memset(page, 255, (size_t)width * height);
-    while (line < lines && reader->result == BRUCE_OK) {
+    while (columns && reader->result == BRUCE_OK) {
         if (reader->word_index < reader->word_count) {
             unsigned remaining = reader->word_count - reader->word_index;
-            if (column && remaining > columns - column) {
-                ++line;
-                column = 0;
-                continue;
-            }
+            if (column && remaining > columns - column) return;
 
             while (reader->word_index < reader->word_count) {
                 uint32_t codepoint = reader->word[reader->word_index++];
-                page_text__glyph(page, width, left + column * cell_width, top + line * line_height,
-                                 scale, codepoint);
+                unsigned x = layout->left + column * TEXT_CELL_WIDTH * layout->scale;
+                page_text__glyph(band, layout->width, x, 0, layout->scale, codepoint);
                 ++column;
             }
-        } else if (character < 0) {
-            break;
-        } else if (character == '\n') {
-            character = page_text__next(reader);
-            ++line;
-            column = 0;
-        } else if (character == ' ' || character == '\t') {
+        } else if (layout->character < 0) {
+            return;
+        } else if (layout->character == '\n') {
+            layout->character = page_text__next(reader);
+            return;
+        } else if (layout->character == ' ' || layout->character == '\t') {
             if (column < columns) {
-                column = character == '\t' ? (column / 4 + 1) * 4 : column + 1;
+                column = layout->character == '\t' ? (column / 4 + 1) * 4 : column + 1;
                 if (column > columns) column = columns;
             }
-            character = page_text__next(reader);
+            layout->character = page_text__next(reader);
         } else {
             reader->word_index = 0;
             reader->word_count = 0;
             // Keep a complete word together when it fits. Split longer tokens at the page width.
-            while (reader->word_count < columns && character >= 0 &&
-                   character != ' ' && character != '\t' && character != '\n') {
-                reader->word[reader->word_count++] = (uint32_t)character;
-                character = page_text__next(reader);
+            while (reader->word_count < columns && layout->character >= 0 &&
+                   layout->character != ' ' && layout->character != '\t' && layout->character != '\n') {
+                reader->word[reader->word_count++] = (uint32_t)layout->character;
+                layout->character = page_text__next(reader);
             }
         }
     }
-    return character;
+}
+
+static bruce_result_t page_text__row(void *context, unsigned y, JSAMPROW *row) {
+    page_text_layout_t *layout = context;
+    unsigned end = layout->top + layout->lines * layout->line_height;
+    if (y < layout->top || y >= end) {
+        if (y == 0 || y == end) memset(layout->band, 255, layout->width);
+        *row = layout->band;
+        return BRUCE_OK;
+    }
+
+    unsigned offset = (y - layout->top) % layout->line_height;
+    if (offset == 0) {
+        memset(layout->band, 255, (size_t)layout->width * layout->line_height);
+        page_text__line(layout, layout->band);
+    }
+    *row = layout->band + (size_t)offset * layout->width;
+    return layout->reader->result;
 }
 
 static bruce_result_t page_text__open(const char *path, page_text_reader_t **out_reader, int *out_character) {
@@ -325,7 +361,11 @@ bruce_result_t printers__text_preview_page(const char *path, unsigned width, uns
     int character;
     bruce_result_t result = page_text__open(path, &reader, &character);
     if (result != BRUCE_OK) return result;
-    (void)page_text__layout(reader, character, page, width, height, scale);
+    page_text_layout_t layout = page_text__layout(reader, character, width, height, scale);
+    memset(page, 255, (size_t)width * height);
+    for (unsigned line = 0; line < layout.lines && reader->result == BRUCE_OK; ++line) {
+        page_text__line(&layout, page + (size_t)(layout.top + line * layout.line_height) * width);
+    }
     result = reader->result;
     (void)storage__close(reader->file);
     memory__free(reader);
@@ -342,24 +382,22 @@ bruce_result_t printers__text_jpeg(const char *path, const char *media, unsigned
     bruce_result_t result = page_text__open(path, &reader, &character);
     if (result != BRUCE_OK) return result;
 
-    uint8_t *page = (uint8_t *)memory__external_malloc_writable((size_t)width * height);
+    page_text_layout_t layout = page_text__layout(reader, character, width, height, scale);
+    layout.band = (uint8_t *)memory__external_malloc_writable((size_t)width * layout.line_height);
     void *jpeg = (void *)memory__external_malloc_writable(PAGE_JPEG_CAPACITY);
-    if (!page || !jpeg) {
+    if (!layout.band || !jpeg) {
         result = BRUCE_ERR_NO_MEMORY;
         goto cleanup;
     }
 
-    while ((character >= 0 || reader->word_index < reader->word_count) && result == BRUCE_OK) {
-        character = page_text__layout(reader, character, page, width, height, scale);
-        result = reader->result;
-        if (result != BRUCE_OK) break;
+    while ((layout.character >= 0 || reader->word_index < reader->word_count) && result == BRUCE_OK) {
         size_t size = 0;
-        result = page_jpeg__encode(NULL, page, width, height, 0, jpeg, &size);
+        result = page_jpeg__encode(NULL, page_text__row, &layout, width, height, 0, jpeg, &size);
         if (result == BRUCE_OK) result = send_page(jpeg, size, context);
     }
 
 cleanup:
-    (void)memory__external_free(page);
+    (void)memory__external_free(layout.band);
     (void)memory__external_free(jpeg);
     (void)storage__close(reader->file);
     memory__free(reader);

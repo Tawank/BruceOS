@@ -2,10 +2,10 @@
 
 #include <inttypes.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "core_sdk/dialog.h"
+#include "core_sdk/memory.h"
 #include "core_sdk/runtime.h"
 #include "core_sdk/stdio.h"
 
@@ -121,7 +121,7 @@ bruce_result_t network_app__vlan(bool gui, const char *name) {
     }
 
     const netif__info_t *port = &ports[indices[selected]];
-    netif__vlan_counters_t *counters = malloc(sizeof(*counters));
+    netif__vlan_counters_t *counters = (netif__vlan_counters_t *)memory__external_malloc_writable(sizeof(*counters));
     if (counters == NULL) return BRUCE_ERR_NO_MEMORY;
 
     bruce_result_t result = netif__vlan_counters(port->id, counters);
@@ -138,7 +138,7 @@ bruce_result_t network_app__vlan(bool gui, const char *name) {
                 stdio__printf("VID %u: %" PRIu32 "\n", vid, counters->tagged[vid]);
         }
     }
-    free(counters);
+    (void)memory__external_free(counters);
     if (result == BRUCE_ERR_NOT_FOUND || result == BRUCE_ERR_UNSUPPORTED) {
         const char *message = "Ethernet port unavailable";
         if (gui) dialog__message(BRUCE_DIALOG_ERROR, "VLAN Monitor", message);
