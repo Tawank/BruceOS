@@ -781,6 +781,32 @@ bruce_result_t wifi__setup_ap(void) {
     return started ? BRUCE_OK : BRUCE_ERR_IO;
 }
 
+bruce_result_t wifi__tx_raw(const void *frame, size_t length, uint8_t channel) {
+    bruce_result_t result = permission__check(BRUCE_PERMISSION_WIFI);
+    if (result != BRUCE_OK) return result;
+    if (frame == NULL || length == 0) return BRUCE_ERR_INVALID_ARGUMENT;
+    result = wifi__init();
+    if (result != BRUCE_OK) return result;
+
+    xSemaphoreTake(s_wifi_mutex, portMAX_DELAY);
+    if (!s_initialized) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_CANCELLED;
+    }
+    /* Raw frames go out over whatever interface is up: keep an existing AP
+     * (or AP+STA) mode, otherwise bring the radio up as a plain station. */
+    wifi_mode_t mode = wifi__mode_has_ap(s_mode) ? s_mode : WIFI_MODE_STA;
+    if (!wifi__select_mode_locked(mode) || !wifi__start_locked()) {
+        xSemaphoreGive(s_wifi_mutex);
+        return BRUCE_ERR_IO;
+    }
+    wifi_interface_t iface = wifi__mode_has_ap(s_mode) ? WIFI_IF_AP : WIFI_IF_STA;
+    if (channel != 0) (void)esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+    esp_err_t err = esp_wifi_80211_tx(iface, frame, length, false);
+    xSemaphoreGive(s_wifi_mutex);
+    return err == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
+}
+
 bool wifi__is_connected(void) {
     if (permission__check(BRUCE_PERMISSION_WIFI) != BRUCE_OK) return false;
     return wifi__is_connected_internal();

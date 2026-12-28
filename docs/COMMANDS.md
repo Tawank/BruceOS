@@ -1692,6 +1692,10 @@ Commands:
 
     scan      List nearby Wi-Fi networks (interactive picker in GUI mode).
 
+    beacon [ssid ...]
+              Broadcast fake Wi-Fi beacons for the given SSIDs (a built-in
+              set if none), until stopped.
+
     connect [ssid] [password]
               Connect saved credentials or provide a network and password.
 

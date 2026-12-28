@@ -118,6 +118,28 @@ int wifi__scan_poll(wifi__network_t *networks, size_t capacity, uint32_t timeout
 bruce_result_t wifi__scan_cancel(void);
 
 /**
+ * @brief Transmits one raw 802.11 frame, bringing the radio up if needed.
+ *
+ * Ensures the Wi-Fi radio is running (keeping an existing access-point mode,
+ * otherwise starting as a station), optionally parks it on `channel`, and
+ * sends `frame` verbatim as a single 802.11 packet. The caller builds the
+ * whole frame, including its header; the driver fills only the sequence
+ * number. Intended for tools that craft their own management frames (e.g. a
+ * beacon broadcast) and drive the timing themselves from the calling app's
+ * own task -- Core keeps no task or state for them.
+ *
+ * Setting a channel moves the whole radio, so an active station connection
+ * or access point may be disrupted.
+ *
+ * @param frame Complete 802.11 frame to transmit.
+ * @param length Frame length in bytes (1..1500).
+ * @param channel 2.4/5 GHz channel to transmit on, or 0 to leave the radio
+ *                on its current channel.
+ * @permission wifi
+ */
+bruce_result_t wifi__tx_raw(const void *frame, size_t length, uint8_t channel);
+
+/**
  * @brief Keeps the Wi-Fi radio awake (no modem sleep) while held.
  *
  * By default the radio sleeps between the access point's beacons, which

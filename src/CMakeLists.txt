@@ -416,6 +416,9 @@ idf_component_register(SRCS
                     "modules/bparted/bparted_gui.c"
                     "modules/bparted/bparted_common.c"
                     "modules/wifi/wifi_app.c"
+                    "modules/wifi/wifi_app_common.c"
+                    "modules/wifi/wifi_scan.c"
+                    "modules/wifi/wifi_beacon.c"
                     "modules/speedtest/speedtest_app.c"
                     "modules/printers/printers_app.c"
                     "modules/printers/ipp.c"
@@ -797,7 +800,11 @@ target_include_directories(bruce_sdk_builtin_network_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/network")
 
-add_library(bruce_sdk_builtin_wifi_check OBJECT "modules/wifi/wifi_app.c")
+add_library(bruce_sdk_builtin_wifi_check OBJECT
+           "modules/wifi/wifi_app.c"
+           "modules/wifi/wifi_app_common.c"
+           "modules/wifi/wifi_scan.c"
+           "modules/wifi/wifi_beacon.c")
 target_include_directories(bruce_sdk_builtin_wifi_check PRIVATE
                            "${CMAKE_CURRENT_LIST_DIR}"
                            "${CMAKE_CURRENT_LIST_DIR}/modules/wifi")
