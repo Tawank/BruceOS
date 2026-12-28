@@ -12,6 +12,9 @@
 
 #define BRUCE_BLUETOOTH_NAME_MAX 63
 #define BRUCE_BLUETOOTH_ADDRESS_LEN 6
+/* Most bytes of advertising payload bluetooth__advertise_raw() accepts -- one
+ * legacy advertising PDU. */
+#define BRUCE_BLUETOOTH_ADV_DATA_MAX 31
 
 typedef struct {
     uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN];
@@ -79,6 +82,62 @@ int bluetooth__scan_poll(bluetooth__device_t *devices, size_t capacity, uint32_t
  * Best-effort and safe to call with no scan in flight.
  */
 bruce_result_t bluetooth__scan_cancel(void);
+
+/**
+ * @brief Broadcasts one raw BLE advertisement from a given random address.
+ *
+ * Brings the Bluetooth stack up if needed, (re)configures non-connectable
+ * advertising to use `address` as a static random address with `adv_data` as
+ * the raw advertising payload, and starts advertising. The controller keeps
+ * broadcasting it until the next bluetooth__advertise_raw() or a
+ * bluetooth__advertise_stop(). Intended for a tool that cycles through many
+ * fake identities from its own task (e.g. an advertisement broadcast) -- Core
+ * keeps no advertising task or identity list for it.
+ *
+ * For authorized security testing only.
+ *
+ * @param address Six address bytes in display (MAC) order; the backend sets
+ *                the static-random top bits itself.
+ * @param adv_data Raw advertising payload (AD structures), or NULL when empty.
+ * @param adv_len Payload length, at most BRUCE_BLUETOOTH_ADV_DATA_MAX bytes.
+ * @param connectable Advertise connectable (ADV_IND) rather than
+ *                    non-connectable (ADV_NONCONN_IND). Device-pairing
+ *                    pop-ups (Fast Pair, SwiftPair, ...) only react to
+ *                    connectable advertisements; any connection a central
+ *                    opens is dropped immediately, since no service backs it.
+ * @permission bt
+ */
+bruce_result_t bluetooth__advertise_raw(
+    const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], const void *adv_data, size_t adv_len, bool connectable
+);
+
+/**
+ * @brief Stops advertising started by bluetooth__advertise_raw().
+ *
+ * Safe (BRUCE_OK) when no advertising is running.
+ *
+ * @permission bt
+ */
+bruce_result_t bluetooth__advertise_stop(void);
+
+/** Advertising transmit-power levels, mapped per chip to the strongest it has. */
+typedef enum {
+    BRUCE_BLUETOOTH_TX_POWER_LOW,
+    BRUCE_BLUETOOTH_TX_POWER_MEDIUM,
+    BRUCE_BLUETOOTH_TX_POWER_HIGH,
+    BRUCE_BLUETOOTH_TX_POWER_MAX,
+} bruce_bluetooth_tx_power_t;
+
+/**
+ * @brief Sets the transmit power used for advertising.
+ *
+ * Takes effect on the next advertisement. Requires the Bluetooth controller to
+ * be up (e.g. after a bluetooth__advertise_raw()); otherwise returns an error.
+ *
+ * @param level One of the bruce_bluetooth_tx_power_t levels.
+ * @permission bt
+ */
+bruce_result_t bluetooth__set_adv_tx_power(bruce_bluetooth_tx_power_t level);
 
 typedef enum {
     BLUETOOTH_LINK_CONNECT,  /**< Discover HID and enable compatible keyboard and gamepad input when permitted. */

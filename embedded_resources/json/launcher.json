@@ -9,7 +9,7 @@
       "Wifi Atks@wifi-strength-alert": {
         "Target Atks@crosshairs": "wifiatks target",
         "Karma Attack@wifi-strength-alert": "wifiatks karma",
-        "Beacon SPAM@antenna": "wifiatks beacon"
+        "Beacon SPAM@antenna": "wifi beacon"
       }
     },
     "Ethernet@ethernet": {
@@ -34,6 +34,7 @@
     "BLE scan@magnify": "bluetooth scan",
     "BLE remote@remote-tv": "bluetooth remote",
     "HID Device@keyboard": "input_bridge bt",
+    "Beacon SPAM@antenna": "bluetooth beacon",
     "Media commands@playlist-music": "input_bridge bt --keys media"
   },
   "Infrared@infrared": {

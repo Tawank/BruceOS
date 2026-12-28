@@ -1,5 +1,6 @@
 #include "bluetooth_app.h"
 
+#include "bluetooth_beacon.h"
 #include "bluetooth_explorer.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -448,7 +449,8 @@ int bluetooth_app_main(int argc, char **argv) {
     ArgParser *monitor = ap_new_cmd(root, "monitor");
     ArgParser *desk = ap_new_cmd(root, "desk");
     ArgParser *remote = ap_new_cmd(root, "remote");
-    if (!desk || !explore || !monitor || !remote || !scan || !links[0] || !links[1] || !links[2] || !links[3] || !bonded || !status_cmd || !disconnect) {
+    ArgParser *beacon = ap_new_cmd(root, "beacon");
+    if (!beacon || !desk || !explore || !monitor || !remote || !scan || !links[0] || !links[1] || !links[2] || !links[3] || !bonded || !status_cmd || !disconnect) {
         ap_free(root);
         return BRUCE_ERR_NO_MEMORY;
     }
@@ -459,6 +461,17 @@ int bluetooth_app_main(int argc, char **argv) {
     ap_add_required_arg(desk, "action", "height, up, down or stop");
     ap_set_helptext(desk, "Read IDASEN height or request a short movement.");
     ap_set_helptext(remote, "Show saved BLE readouts.");
+    ap_set_helptext(
+        beacon,
+        "Broadcast fake BLE pairing pop-ups until stopped. Type: all (default), apple, apple-action, "
+        "apple-lost, windows, android, samsung, speakers, ibeacon, or custom <name...>. Options: --tx "
+        "low|medium|high|max, --interval <ms>, --mac-every <n> (0 = fixed address)."
+    );
+    ap_allow_extra_args(beacon);
+    ap_unknown_options_as_args(beacon);
+    ap_add_str_opt(beacon, "tx", "");       /* low | medium | high | max (default) */
+    ap_add_int_opt(beacon, "interval", 0);  /* ms between devices (default 100) */
+    ap_add_int_opt(beacon, "mac-every", 1); /* new random address every N (0 = fixed) */
     ap_set_helptext(scan, "List nearby BLE advertisements.");
     ap_set_helptext(links[0], "Connect and enable compatible keyboards and gamepads automatically.");
     ap_set_helptext(links[1], "Connect and request pairing.");
@@ -484,7 +497,8 @@ int bluetooth_app_main(int argc, char **argv) {
 
     ArgParser *command = ap_get_cmd_parser(root);
     int result;
-    if (command == remote && runtime__is_gui_requested()) result = bluetooth_app__remote();
+    if (command == beacon) result = bluetooth_beacon__run(beacon);
+    else if (command == remote && runtime__is_gui_requested()) result = bluetooth_app__remote();
     else if (command == desk) result = bluetooth_explorer__desk(ap_get_arg(command, "action"));
     else if (command == explore || command == monitor || command == remote) {
         const char *arg = command == remote ? NULL : ap_get_arg(command, "index");

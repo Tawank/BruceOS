@@ -26,9 +26,14 @@
 
 #define BLUETOOTH__SCAN_DONE_BIT BIT0
 #define BLUETOOTH__SCAN_STOPPED_BIT BIT1
+#define BLUETOOTH__ADV_DATA_BIT BIT2
+#define BLUETOOTH__ADV_START_BIT BIT3
+#define BLUETOOTH__ADV_STOP_BIT BIT4
 #define BLUETOOTH__DEFAULT_SCAN_MS 5000
 #define BLUETOOTH__MAX_SCAN_MS 30000
 #define BLUETOOTH__MAX_RESULTS 64
+/* How long to wait for one async advertising step's completion event. */
+#define BLUETOOTH__ADV_STEP_MS 1000
 
 static const char *const TAG = "bruce_bt";
 static StaticSemaphore_t s_mutex_storage;
@@ -40,6 +45,8 @@ static bool s_gap_registered;
 static uint32_t s_scan_seconds;
 static esp_err_t s_scan_start_error;
 static bool s_scanning;
+static bool s_advertising;
+static esp_err_t s_adv_start_error;
 
 /* Only one scan can be in flight on the radio; concurrent
  * bluetooth__scan_start() callers join the same round rather than
@@ -156,6 +163,13 @@ static void bluetooth__ble_gap_callback(esp_gap_ble_cb_event_t event, esp_ble_ga
         bluetooth__unlock();
     } else if (event == ESP_GAP_BLE_SCAN_STOP_COMPLETE_EVT) {
         xEventGroupSetBits(s_events, BLUETOOTH__SCAN_STOPPED_BIT);
+    } else if (event == ESP_GAP_BLE_ADV_DATA_RAW_SET_COMPLETE_EVT) {
+        xEventGroupSetBits(s_events, BLUETOOTH__ADV_DATA_BIT);
+    } else if (event == ESP_GAP_BLE_ADV_START_COMPLETE_EVT) {
+        s_adv_start_error = parameter->adv_start_cmpl.status == ESP_BT_STATUS_SUCCESS ? ESP_OK : ESP_FAIL;
+        xEventGroupSetBits(s_events, BLUETOOTH__ADV_START_BIT);
+    } else if (event == ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT) {
+        xEventGroupSetBits(s_events, BLUETOOTH__ADV_STOP_BIT);
     } else if (event == ESP_GAP_BLE_SCAN_RESULT_EVT) {
         if (parameter->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT) {
             bluetooth__collect_scan_result(&parameter->scan_rst);
@@ -359,4 +373,94 @@ int bluetooth__scan_ble(bluetooth__device_t *devices, size_t capacity, uint32_t 
     int result = bluetooth__scan_poll(devices, capacity, timeout_ms + 1500);
     if (result == BRUCE_ERR_TIMEOUT) { (void)bluetooth__scan_cancel(); }
     return result;
+}
+
+/* Waits for one advertising step's completion event (pdTRUE clear-on-exit:
+ * single advertiser, so no shared-waiter concern as with the scan bits). */
+static bool bluetooth__adv_wait(EventBits_t bit) {
+    TickType_t timeout = pdMS_TO_TICKS(BLUETOOTH__ADV_STEP_MS);
+    EventBits_t bits = xEventGroupWaitBits(s_events, bit, pdTRUE, pdFALSE, timeout);
+    return (bits & bit) != 0;
+}
+
+bruce_result_t bluetooth__advertise_raw(
+    const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], const void *adv_data, size_t adv_len, bool connectable
+) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
+    if (permission != BRUCE_OK) return permission;
+    if (address == NULL || (adv_len != 0 && adv_data == NULL) || adv_len > BRUCE_BLUETOOTH_ADV_DATA_MAX) {
+        return BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    bruce_result_t initialized = bluetooth__stack_init();
+    if (initialized != BRUCE_OK) return initialized;
+
+    /* esp_bd_addr_t is already display (MAC) order, so the caller's bytes
+     * copy straight across; a static random address needs its two
+     * most-significant bits (the top of the first byte) set. */
+    esp_bd_addr_t rnd;
+    memcpy(rnd, address, BRUCE_BLUETOOTH_ADDRESS_LEN);
+    rnd[0] |= 0xC0;
+
+    bluetooth__lock();
+    bool was_advertising = s_advertising;
+    bluetooth__unlock();
+    if (was_advertising) {
+        xEventGroupClearBits(s_events, BLUETOOTH__ADV_STOP_BIT);
+        if (esp_ble_gap_stop_advertising() == ESP_OK) (void)bluetooth__adv_wait(BLUETOOTH__ADV_STOP_BIT);
+    }
+
+    if (esp_ble_gap_set_rand_addr(rnd) != ESP_OK) return BRUCE_ERR_IO;
+
+    xEventGroupClearBits(s_events, BLUETOOTH__ADV_DATA_BIT);
+    if (esp_ble_gap_config_adv_data_raw((uint8_t *)adv_data, (uint32_t)adv_len) != ESP_OK) {
+        return BRUCE_ERR_IO;
+    }
+    if (!bluetooth__adv_wait(BLUETOOTH__ADV_DATA_BIT)) return BRUCE_ERR_TIMEOUT;
+
+    esp_ble_adv_params_t parameters = {
+        .adv_int_min = 0x20,
+        .adv_int_max = 0x40,
+        .adv_type = connectable ? ADV_TYPE_IND : ADV_TYPE_NONCONN_IND,
+        .own_addr_type = BLE_ADDR_TYPE_RANDOM,
+        .channel_map = ADV_CHNL_ALL,
+        .adv_filter_policy = ADV_FILTER_ALLOW_SCAN_ANY_CON_ANY,
+    };
+    s_adv_start_error = ESP_FAIL;
+    xEventGroupClearBits(s_events, BLUETOOTH__ADV_START_BIT);
+    if (esp_ble_gap_start_advertising(&parameters) != ESP_OK) return BRUCE_ERR_IO;
+    if (!bluetooth__adv_wait(BLUETOOTH__ADV_START_BIT)) return BRUCE_ERR_TIMEOUT;
+
+    bluetooth__lock();
+    s_advertising = s_adv_start_error == ESP_OK;
+    bluetooth__unlock();
+    return s_adv_start_error == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
+}
+
+bruce_result_t bluetooth__advertise_stop(void) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
+    if (permission != BRUCE_OK) return permission;
+    if (s_events == NULL) return BRUCE_OK;
+    bluetooth__lock();
+    bool was_advertising = s_advertising;
+    s_advertising = false;
+    bluetooth__unlock();
+    if (was_advertising) {
+        xEventGroupClearBits(s_events, BLUETOOTH__ADV_STOP_BIT);
+        if (esp_ble_gap_stop_advertising() == ESP_OK) (void)bluetooth__adv_wait(BLUETOOTH__ADV_STOP_BIT);
+    }
+    return BRUCE_OK;
+}
+
+bruce_result_t bluetooth__set_adv_tx_power(bruce_bluetooth_tx_power_t level) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
+    if (permission != BRUCE_OK) return permission;
+    esp_power_level_t esp_level;
+    switch (level) {
+        case BRUCE_BLUETOOTH_TX_POWER_LOW: esp_level = ESP_PWR_LVL_N0; break;
+        case BRUCE_BLUETOOTH_TX_POWER_MEDIUM: esp_level = ESP_PWR_LVL_P3; break;
+        case BRUCE_BLUETOOTH_TX_POWER_HIGH: esp_level = ESP_PWR_LVL_P6; break;
+        case BRUCE_BLUETOOTH_TX_POWER_MAX:
+        default: esp_level = ESP_PWR_LVL_P9; break;
+    }
+    return esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, esp_level) == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
 }

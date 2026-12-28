@@ -1754,6 +1754,17 @@ Commands:
 
     remote    Show saved BLE readouts.
 
+    beacon [type] [name ...] [--tx L] [--interval MS] [--mac-every N]
+              Broadcast fake BLE pairing pop-ups until stopped. type is all
+              (default), apple, apple-action, apple-lost, windows, android,
+              samsung, speakers (named JBL speakers like JBL Flip 7),
+              ibeacon, or custom (with the names to advertise).
+              --tx sets power (low|medium|high|max), --interval the delay in
+              ms between devices, --mac-every the address-rotation period in
+              packets (0 keeps one address). GUI mode shows a type picker,
+              a live Settings menu for those three, and a Minimise action
+              that keeps it running in the background.
+
 Options:
     -h, --help
               Show this help

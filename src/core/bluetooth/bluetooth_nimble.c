@@ -19,6 +19,7 @@
 #include "core_sdk/bluetooth.h"
 #include "core_sdk/permission.h"
 
+#include "esp_bt.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
@@ -50,6 +51,7 @@ static portMUX_TYPE s_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_initialized;
 static uint8_t s_own_addr_type;
 static bool s_scanning;
+static bool s_advertising;
 
 /* Only one scan can be in flight on the radio; concurrent
  * bluetooth__scan_start() callers join the same round rather than
@@ -364,4 +366,84 @@ int bluetooth__scan_ble(bluetooth__device_t *devices, size_t capacity, uint32_t 
     int result = bluetooth__scan_poll(devices, capacity, timeout_ms + 1500);
     if (result == BRUCE_ERR_TIMEOUT) { (void)bluetooth__scan_cancel(); }
     return result;
+}
+
+/* A central may connect to a connectable spam advert; no service backs it, so
+ * drop it right away to free the slot and let the next round keep advertising. */
+static int bluetooth__adv_event(struct ble_gap_event *event, void *argument) {
+    (void)argument;
+    if (event->type == BLE_GAP_EVENT_CONNECT && event->connect.status == 0) {
+        (void)ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    return 0;
+}
+
+bruce_result_t bluetooth__advertise_raw(
+    const uint8_t address[BRUCE_BLUETOOTH_ADDRESS_LEN], const void *adv_data, size_t adv_len, bool connectable
+) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
+    if (permission != BRUCE_OK) return permission;
+    if (address == NULL || (adv_len != 0 && adv_data == NULL) || adv_len > BRUCE_BLUETOOTH_ADV_DATA_MAX) {
+        return BRUCE_ERR_INVALID_ARGUMENT;
+    }
+    bruce_result_t initialized = bluetooth__stack_init();
+    if (initialized != BRUCE_OK) return initialized;
+
+    /* NimBLE wants the address on-air (little-endian), reversed from the
+     * display MAC order callers pass -- the mirror of bluetooth__copy_address()
+     * above. A static random address needs its two most-significant bits set,
+     * i.e. the top bits of the last on-air byte. */
+    uint8_t rnd[BRUCE_BLUETOOTH_ADDRESS_LEN];
+    for (size_t i = 0; i < BRUCE_BLUETOOTH_ADDRESS_LEN; ++i) {
+        rnd[i] = address[BRUCE_BLUETOOTH_ADDRESS_LEN - 1 - i];
+    }
+    rnd[BRUCE_BLUETOOTH_ADDRESS_LEN - 1] |= 0xC0;
+
+    bluetooth__lock();
+    /* Stop whatever is advertising first (our own previous identity, or the
+     * HID keyboard's advert) so the single legacy advertising instance is
+     * free to reconfigure. */
+    (void)ble_gap_adv_stop();
+    s_advertising = false;
+    int rc = ble_hs_id_set_rnd(rnd);
+    if (rc == 0) rc = ble_gap_adv_set_data(adv_data, (int)adv_len);
+    if (rc == 0) {
+        struct ble_gap_adv_params params = {
+            .conn_mode = connectable ? BLE_GAP_CONN_MODE_UND : BLE_GAP_CONN_MODE_NON,
+            .disc_mode = BLE_GAP_DISC_MODE_GEN,
+        };
+        rc = ble_gap_adv_start(
+            BLE_OWN_ADDR_RANDOM, NULL, BLE_HS_FOREVER, &params, bluetooth__adv_event, NULL
+        );
+    }
+    if (rc == 0) s_advertising = true;
+    bluetooth__unlock();
+    return rc == 0 ? BRUCE_OK : BRUCE_ERR_IO;
+}
+
+bruce_result_t bluetooth__advertise_stop(void) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
+    if (permission != BRUCE_OK) return permission;
+    if (s_mutex == NULL || !s_initialized) return BRUCE_OK;
+    bluetooth__lock();
+    if (s_advertising) {
+        (void)ble_gap_adv_stop();
+        s_advertising = false;
+    }
+    bluetooth__unlock();
+    return BRUCE_OK;
+}
+
+bruce_result_t bluetooth__set_adv_tx_power(bruce_bluetooth_tx_power_t level) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_BT);
+    if (permission != BRUCE_OK) return permission;
+    esp_power_level_t esp_level;
+    switch (level) {
+        case BRUCE_BLUETOOTH_TX_POWER_LOW: esp_level = ESP_PWR_LVL_N0; break;
+        case BRUCE_BLUETOOTH_TX_POWER_MEDIUM: esp_level = ESP_PWR_LVL_P3; break;
+        case BRUCE_BLUETOOTH_TX_POWER_HIGH: esp_level = ESP_PWR_LVL_P6; break;
+        case BRUCE_BLUETOOTH_TX_POWER_MAX:
+        default: esp_level = ESP_PWR_LVL_P9; break;
+    }
+    return esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, esp_level) == ESP_OK ? BRUCE_OK : BRUCE_ERR_IO;
 }
