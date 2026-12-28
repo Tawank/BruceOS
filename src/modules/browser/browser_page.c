@@ -476,8 +476,9 @@ browser_page__load_start(const char *url, browser_document_t *doc, browser_page_
         load->sheet_bytes = psram ? BROWSER_PAGE_PSRAM_SHEET_BYTES : BROWSER_PAGE_SMALL_SHEET_BYTES;
         load->css_left = psram ? BROWSER_PAGE_PSRAM_CSS_BYTES : BROWSER_PAGE_SMALL_CSS_BYTES;
         load->hold_max = psram ? BROWSER_PAGE_PSRAM_HOLD_BYTES : BROWSER_PAGE_SMALL_HOLD_BYTES;
-        /* Without CSS the page still loads, just unstyled. */
-        if (browser_css__create(display__width(), display__height(), &load->state.css) == BRUCE_OK &&
+        /* Without external storage, leave the internal heap for text and
+         * networking. Semantic HTML formatting still works without CSS. */
+        if ((psram || stats.swap_total > 0) && browser_css__create(display__width(), display__height(), &load->state.css) == BRUCE_OK &&
             browser_style__create(load->state.css, &load->state.style) == BRUCE_OK) {
             html__parser_report_elements(load->state.parser, true);
             browser_page__set_theme(&load->state);

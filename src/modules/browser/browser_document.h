@@ -154,9 +154,10 @@ typedef struct {
     browser_item_t *items;
     size_t item_count;
     size_t item_cap;
-    size_t item_max;     /* BROWSER_MAX_ITEMS, or BROWSER_MAX_ITEMS_PSRAM. */
+    size_t item_max;     /* Limit for this device's memory. */
     bool items_external; /* items is in PSRAM (memory__external_malloc_writable()). */
-    size_t link_max;     /* BROWSER_MAX_LINKS, or BROWSER_MAX_LINKS_PSRAM. */
+    size_t link_max;
+    size_t text_pool_max;
 
     /* Read on every draw like items, so also on the internal heap. styles[0]
      * is the default look. */

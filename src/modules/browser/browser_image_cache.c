@@ -20,6 +20,7 @@
  * fragmentation picture shifts constantly as other things allocate and free.
  * One retry a moment later costs little and recovers the common case. */
 #define BROWSER_IMAGE_FETCH_ATTEMPTS 2
+#define BROWSER_IMAGE_INTERNAL_MAX_BYTES (32u * 1024u)
 
 typedef struct {
     char url[BROWSER_URL_MAX];
@@ -60,7 +61,8 @@ bruce_result_t browser_image_cache__create(browser_image_cache_t **out_cache) {
     memset(cache, 0, sizeof(*cache));
     bruce_memory_stats_t stats = {0};
     bool psram = memory__get_stats(&stats) == BRUCE_OK && stats.psram_total > 0;
-    cache->max_bytes = psram ? BROWSER_IMAGE_PSRAM_MAX_BYTES : BROWSER_IMAGE_MAX_BYTES;
+    cache->max_bytes = psram ? BROWSER_IMAGE_PSRAM_MAX_BYTES
+                             : stats.swap_total > 0 ? BROWSER_IMAGE_MAX_BYTES : BROWSER_IMAGE_INTERNAL_MAX_BYTES;
     *out_cache = cache;
     return BRUCE_OK;
 }
@@ -80,6 +82,7 @@ static void browser_image_cache__release_bitmap(browser_image_cache_slot_t *slot
 static void browser_image_cache__release_slot(browser_image_cache_slot_t *slot) {
     browser_image_cache__release_bitmap(slot);
     http__response_free(&slot->response);
+    slot->valid = false;
 }
 
 void browser_image_cache__destroy(browser_image_cache_t *cache) {
@@ -118,6 +121,26 @@ static bruce_result_t browser_image_cache__start_fetch(browser_image_cache_t *ca
     return result;
 }
 
+/* Use one download's worth of space for all retained originals combined.
+ * Retiring a slot also drops its fitted bitmap and any GIF state. */
+static void browser_image_cache__make_room(browser_image_cache_t *cache, size_t incoming) {
+    size_t retained = incoming;
+    for (size_t i = 0; i < BROWSER_IMAGE_CACHE_SLOTS; ++i) {
+        if (cache->slots[i].valid) retained += cache->slots[i].response.body_len;
+    }
+    while (retained > cache->max_bytes) {
+        browser_image_cache_slot_t *oldest = NULL;
+        for (size_t i = 0; i < BROWSER_IMAGE_CACHE_SLOTS; ++i) {
+            browser_image_cache_slot_t *slot = &cache->slots[i];
+            if (slot->valid && slot->response.body != NULL &&
+                (oldest == NULL || slot->last_used < oldest->last_used)) oldest = slot;
+        }
+        if (oldest == NULL) break;
+        retained -= oldest->response.body_len;
+        browser_image_cache__release_slot(oldest);
+    }
+}
+
 /* Stores a fetch outcome in `url`'s slot: the bytes, or a failure remembered
  * for BROWSER_IMAGE_FAIL_COOLDOWN_MS. */
 static void browser_image_cache__store(
@@ -128,6 +151,7 @@ static void browser_image_cache__store(
     browser_image_cache_slot_t *slot = browser_image_cache__find(cache, url);
     if (slot == NULL) slot = browser_image_cache__slot_to_reuse(cache);
     if (slot->valid) browser_image_cache__release_slot(slot);
+    if (result == BRUCE_OK) browser_image_cache__make_room(cache, response->body_len);
     snprintf(slot->url, sizeof(slot->url), "%s", url);
     slot->last_used = ++cache->clock;
     slot->valid = true;
@@ -170,8 +194,9 @@ bool browser_image_cache__poll(browser_image_cache_t *cache, const char **out_ur
 const char *browser_image_cache__error(browser_image_cache_t *cache, const char *url, bruce_result_t result) {
     browser_image_cache_slot_t *slot = browser_image_cache__find(cache, url);
     if (slot && slot->oversized) {
-        return cache->max_bytes == BROWSER_IMAGE_PSRAM_MAX_BYTES ? "Image exceeds 2 MiB download limit"
-                                                                : "Image exceeds 256 KiB download limit";
+        if (cache->max_bytes == BROWSER_IMAGE_PSRAM_MAX_BYTES) return "Image exceeds 2 MiB download limit";
+        if (cache->max_bytes == BROWSER_IMAGE_MAX_BYTES) return "Image exceeds 256 KiB download limit";
+        return "Image exceeds 32 KiB download limit";
     }
     if (result == BRUCE_ERR_NO_MEMORY) return "Not enough memory to load image";
     if (slot && slot->bitmap_failed) {

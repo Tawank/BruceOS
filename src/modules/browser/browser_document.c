@@ -32,8 +32,10 @@ bruce_result_t browser_document__create(browser_document_t **out_doc) {
     doc->item_cap = BROWSER_INITIAL_ITEM_CAP;
     bruce_memory_stats_t stats = {0};
     bool psram = memory__get_stats(&stats) == BRUCE_OK && stats.psram_total > 0;
-    doc->item_max = psram ? BROWSER_MAX_ITEMS_PSRAM : BROWSER_MAX_ITEMS;
-    doc->link_max = psram ? BROWSER_MAX_LINKS_PSRAM : BROWSER_MAX_LINKS;
+    bool external = psram || stats.swap_total > 0;
+    doc->item_max = psram ? BROWSER_MAX_ITEMS_PSRAM : external ? BROWSER_MAX_ITEMS : 512u;
+    doc->link_max = psram ? BROWSER_MAX_LINKS_PSRAM : external ? BROWSER_MAX_LINKS : 64u;
+    doc->text_pool_max = external ? BROWSER_MAX_TEXT_BYTES : 16u * 1024u;
     doc->styles = memory__calloc(BROWSER_INITIAL_STYLE_CAP, sizeof(*doc->styles));
     if (doc->styles == NULL) {
         browser_document__destroy(doc);
@@ -168,8 +170,9 @@ static browser_item_t *browser_document__new_item(browser_document_t *doc) {
         doc->truncated = true;
         return NULL;
     }
+    size_t internal_max = doc->item_max < BROWSER_MAX_ITEMS ? doc->item_max : BROWSER_MAX_ITEMS;
     if (doc->item_count >= doc->item_cap &&
-        !browser_document__grow((void **)&doc->items, &doc->item_cap, sizeof(*doc->items), BROWSER_MAX_ITEMS)) {
+        !browser_document__grow((void **)&doc->items, &doc->item_cap, sizeof(*doc->items), internal_max)) {
         doc->truncated = true;
         return NULL;
     }
@@ -286,7 +289,7 @@ void browser_document__add_text(
     }
     if (!browser_ext__reserve(
             (const void **)&doc->text_pool, &doc->text_pool_cap, doc->text_pool_len, len,
-            BROWSER_INITIAL_TEXT_CAP, BROWSER_MAX_TEXT_BYTES
+            BROWSER_INITIAL_TEXT_CAP, doc->text_pool_max
         )) {
         doc->truncated = true;
         /* Fit whatever still fits rather than dropping the whole run. */
