@@ -23,12 +23,12 @@
     },
     "Connections@ip-network": "network",
     "Network devices@lan-connect": "network devices",
-    "Printers@printer": "printers",
     "Speed test@speedometer": "speedtest",
     "WebUI@web": "webui",
     "TCP@lan-connect": "nc",
+    "SSH@lock": "ssh",
     "Telnet@console": "telnet",
-    "SSH@lock": "ssh"
+    "Printers@printer": "printers"
   },
   "Bluetooth@bluetooth": {
     "BLE scan@magnify": "bluetooth scan",

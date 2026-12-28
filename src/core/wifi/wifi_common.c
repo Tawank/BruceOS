@@ -102,6 +102,10 @@ static bool wifi__mode_has_ap(wifi_mode_t mode) {
     return mode == WIFI_MODE_AP || mode == WIFI_MODE_APSTA;
 }
 
+static bool wifi__is_ap_running_internal(void) {
+    return s_wifi_events != NULL && (xEventGroupGetBits(s_wifi_events) & WIFI__AP_BIT) != 0;
+}
+
 static void wifi__set_ap_running(bool running) {
     if (running) {
         xEventGroupSetBits(s_wifi_events, WIFI__AP_BIT);
@@ -247,7 +251,7 @@ bruce_result_t wifi__init(void) {
         network_result = BRUCE_ERR_NO_MEMORY;
         goto fail_netifs;
     }
-    (void)network__register(s_ap_netif, BRUCE_NETIF_WIFI_AP, "ap0", NULL);
+    (void)network__register(s_ap_netif, BRUCE_NETIF_WIFI_AP, "ap0", wifi__is_ap_running_internal);
     /* Wi-Fi uses the coprocessor on boards without a local radio. Keep it
      * powered until both roles stop. */
     const hal_device_t *coprocessor = hal_device_find("coprocessor");
@@ -788,7 +792,7 @@ bool wifi__is_connected_internal(void) {
 
 bool wifi__is_ap_running(void) {
     if (permission__check(BRUCE_PERMISSION_WIFI) != BRUCE_OK) return false;
-    return s_wifi_events != NULL && (xEventGroupGetBits(s_wifi_events) & WIFI__AP_BIT) != 0;
+    return wifi__is_ap_running_internal();
 }
 
 static const char *wifi__ssid(bool ap_only) {
