@@ -427,6 +427,35 @@ static uint32_t bluetooth_beacon__cycle(uint32_t value, const uint32_t *set, siz
     return set[0];
 }
 
+/* TX-power sub-menu, as in legacy Bruce's Config > TX Power: a Max/High/Medium/
+ * Low list, starting on the current level. Applies the pick on confirm; a
+ * cancel leaves the level unchanged. */
+static void bluetooth_beacon__pick_power(bluetooth_beacon_t *beacon) {
+    static const bruce_bluetooth_tx_power_t levels[] = {
+        BRUCE_BLUETOOTH_TX_POWER_MAX, BRUCE_BLUETOOTH_TX_POWER_HIGH, BRUCE_BLUETOOTH_TX_POWER_MEDIUM,
+        BRUCE_BLUETOOTH_TX_POWER_LOW,
+    };
+    const bruce_dialog_choice_t choices[] = {
+        {.label = "Max",    .value = "max"   },
+        {.label = "High",   .value = "high"  },
+        {.label = "Medium", .value = "medium"},
+        {.label = "Low",    .value = "low"   },
+    };
+    size_t count = sizeof(levels) / sizeof(levels[0]);
+    size_t selected = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (levels[i] == beacon->tx_power) selected = i; /* start on the current level */
+    }
+    bruce_result_t result;
+    do {
+        result =
+            dialog__choice_ex("TX power", "Select power", choices, count, &selected, BRUCE_DIALOG_WINDOW);
+    } while (result == BRUCE_ERR_CANCELLED && display__await_redraw());
+    if (result != BRUCE_OK) return;
+    beacon->tx_power = levels[selected];
+    (void)bluetooth__set_adv_tx_power(beacon->tx_power);
+}
+
 /* Live settings menu reached from the running screen: each row cycles its
  * value on select; "Back" returns. Advertising pauses only while this dialog
  * is open. */
@@ -463,8 +492,8 @@ static void bluetooth_beacon__settings(bluetooth_beacon_t *beacon) {
         if (strcmp(value, "back") == 0) {
             return;
         } else if (strcmp(value, "tx") == 0) {
-            beacon->tx_power = (bruce_bluetooth_tx_power_t)((beacon->tx_power + 1) % 4);
-            (void)bluetooth__set_adv_tx_power(beacon->tx_power);
+            bluetooth_beacon__pick_power(beacon);
+            (void)input__flush();
         } else if (strcmp(value, "iv") == 0) {
             size_t n = sizeof(intervals) / sizeof(intervals[0]);
             beacon->interval_ms = bluetooth_beacon__cycle(beacon->interval_ms, intervals, n);

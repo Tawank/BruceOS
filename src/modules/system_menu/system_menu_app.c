@@ -39,6 +39,14 @@ static int s_scale = 1;
 #define SM_BAR_X (SYSTEM_MENU__BAR_X * s_scale)
 #define SM_BAR_RIGHT (SYSTEM_MENU__BAR_RIGHT * s_scale)
 
+/* A menu item carrying an "items" array opens it as a page in the same overlay;
+ * a Back entry is appended automatically. This is the Power button's submenu. */
+#define SYSTEM_MENU__POWER_ITEM                                                    \
+    "{\"icon\":\"power\",\"label\":\"Power\",\"items\":["                          \
+    "{\"icon\":\"power\",\"label\":\"Power off\",\"action\":\"shutdown now\"},"     \
+    "{\"icon\":\"sleep\",\"label\":\"Sleep\",\"action\":\"suspend\"},"             \
+    "{\"icon\":\"rotate\",\"label\":\"Restart\",\"action\":\"reboot\"}]}"
+
 /* Items whose action is "volume" or "brightness" are drawn as a slider filling
  * a row of its own; every run of other items shares one row of buttons. */
 #if !CONFIG_BRUCE_TOUCH_EDGE_GESTURES
@@ -48,8 +56,7 @@ static const char *const SYSTEM_MENU__DEFAULT_ITEMS_JSON =
     "{\"icon\":\"keyboard-esc\",\"label\":\"Esc\",\"action\":\"input.esc\"},"
     "{\"icon\":\"keyboard-return\",\"label\":\"Enter\",\"action\":\"input.enter\"},"
     "{\"icon\":\"arrange-bring-forward\",\"label\":\"Switch\",\"action\":\"process.preview\"},"
-    "{\"icon\":\"apps\",\"label\":\"Launcher\",\"action\":\"launcher\"},"
-    "{\"icon\":\"power\",\"label\":\"Off\",\"action\":\"shutdown now\"}"
+    "{\"icon\":\"apps\",\"label\":\"Launcher\",\"action\":\"launcher\"}," SYSTEM_MENU__POWER_ITEM
     "]";
 #endif
 
@@ -58,9 +65,7 @@ static const char *const SYSTEM_MENU__DEFAULT_EPAPER_ITEMS_JSON =
     "{\"icon\":\"volume-high\",\"action\":\"volume\"},"
     "{\"icon\":\"brightness\",\"action\":\"brightness\"},"
     "{\"icon\":\"dither\",\"label\":\"Dither\",\"action\":\"display.dither\"},"
-    "{\"icon\":\"rotate\",\"label\":\"Rotate\",\"action\":\"display.rotate\"},"
-    "{\"icon\":\"sleep\",\"label\":\"Sleep\",\"action\":\"suspend\"},"
-    "{\"icon\":\"power\",\"label\":\"Off\",\"action\":\"shutdown now\"}"
+    "{\"icon\":\"rotate\",\"label\":\"Rotate\",\"action\":\"display.rotate\"}," SYSTEM_MENU__POWER_ITEM
     "]";
 
 #if CONFIG_BRUCE_TOUCH_EDGE_GESTURES
@@ -71,9 +76,7 @@ static const char *const SYSTEM_MENU__DEFAULT_TOUCH_ITEMS_JSON =
     "["
     "{\"icon\":\"volume-high\",\"action\":\"volume\"},"
     "{\"icon\":\"brightness\",\"action\":\"brightness\"},"
-    "{\"icon\":\"rotate\",\"label\":\"Rotate\",\"action\":\"display.rotate\"},"
-    "{\"icon\":\"sleep\",\"label\":\"Sleep\",\"action\":\"suspend\"},"
-    "{\"icon\":\"power\",\"label\":\"Off\",\"action\":\"shutdown now\"}"
+    "{\"icon\":\"rotate\",\"label\":\"Rotate\",\"action\":\"display.rotate\"}," SYSTEM_MENU__POWER_ITEM
     "]";
 #endif
 
@@ -84,6 +87,7 @@ typedef struct {
     char icon[SYSTEM_MENU__TEXT_MAX];
     char label[SYSTEM_MENU__TEXT_MAX];
     char action[SYSTEM_MENU__ACTION_MAX];
+    char *submenu; /* If set, the item opens a page built from this JSON array. */
     bool bar;
     int value; /* A bar's 0..100. */
     int row;
@@ -95,6 +99,60 @@ static void system_menu__copy_json_string(cJSON *object, const char *key, char *
     cJSON *value = cJSON_GetObjectItemCaseSensitive(object, key);
     const char *text = cJSON_IsString(value) && value->valuestring != NULL ? value->valuestring : "";
     snprintf(out, capacity, "%s", text);
+}
+
+/* Turns a parsed JSON array of item objects into laid-out item structs. */
+static size_t system_menu__fill(cJSON *root, system_menu__item_t *items, size_t capacity) {
+    size_t count = 0;
+    cJSON *item;
+    cJSON_ArrayForEach(item, root) {
+        if (count >= capacity) break;
+        if (!cJSON_IsObject(item)) continue;
+        system_menu__item_t *entry = &items[count];
+        entry->submenu = NULL;
+        system_menu__copy_json_string(item, "icon", entry->icon, sizeof(entry->icon));
+        system_menu__copy_json_string(item, "label", entry->label, sizeof(entry->label));
+        system_menu__copy_json_string(item, "action", entry->action, sizeof(entry->action));
+        /* An item with an "items" array opens that array as a submenu page. */
+        cJSON *children = cJSON_GetObjectItemCaseSensitive(item, "items");
+        if (cJSON_IsArray(children)) {
+            if (entry->label[0] == '\0') continue; /* a submenu still needs a label */
+            entry->submenu = cJSON_PrintUnformatted(children);
+            if (entry->submenu == NULL) continue;
+            ++count;
+            continue;
+        }
+        if (entry->action[0] == '\0') continue;
+        if (strcmp(entry->action, "volume") == 0) {
+            entry->bar = true;
+            entry->value = config__get_sound_volume();
+        } else if (strcmp(entry->action, "brightness") == 0) {
+            entry->bar = true;
+            entry->value = config__get_display_brightness();
+        } else if (entry->label[0] == '\0') {
+            continue;
+        }
+        ++count;
+    }
+    return count;
+}
+
+/* Parses a JSON array string into items (used for submenu pages). */
+static size_t system_menu__load_json(const char *json, system_menu__item_t *items, size_t capacity) {
+    cJSON *root = cJSON_Parse(json);
+    size_t count = cJSON_IsArray(root) ? system_menu__fill(root, items, capacity) : 0;
+    cJSON_Delete(root);
+    return count;
+}
+
+/* Releases the serialized submenu JSON each item may own. */
+static void system_menu__free_items(system_menu__item_t *items, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        if (items[i].submenu != NULL) {
+            cJSON_free(items[i].submenu);
+            items[i].submenu = NULL;
+        }
+    }
 }
 
 static size_t system_menu__load_items(system_menu__item_t *items, size_t capacity) {
@@ -117,27 +175,7 @@ static size_t system_menu__load_items(system_menu__item_t *items, size_t capacit
         root = cJSON_Parse(defaults);
     }
 
-    size_t count = 0;
-    cJSON *item;
-    cJSON_ArrayForEach(item, root) {
-        if (count >= capacity) break;
-        if (!cJSON_IsObject(item)) continue;
-        system_menu__item_t *entry = &items[count];
-        system_menu__copy_json_string(item, "icon", entry->icon, sizeof(entry->icon));
-        system_menu__copy_json_string(item, "label", entry->label, sizeof(entry->label));
-        system_menu__copy_json_string(item, "action", entry->action, sizeof(entry->action));
-        if (entry->action[0] == '\0') continue;
-        if (strcmp(entry->action, "volume") == 0) {
-            entry->bar = true;
-            entry->value = config__get_sound_volume();
-        } else if (strcmp(entry->action, "brightness") == 0) {
-            entry->bar = true;
-            entry->value = config__get_display_brightness();
-        } else if (entry->label[0] == '\0') {
-            continue;
-        }
-        ++count;
-    }
+    size_t count = system_menu__fill(root, items, capacity);
     cJSON_Delete(root);
     return count;
 }
@@ -328,21 +366,40 @@ int system_menu_app_main(int argc, char **argv) {
         return BRUCE_OK;
     }
 
-    system_menu__item_t *items = memory__calloc(SYSTEM_MENU__MAX_ITEMS, sizeof(*items));
-    if (items == NULL) return BRUCE_ERR_NO_MEMORY;
-    size_t count = system_menu__load_items(items, SYSTEM_MENU__MAX_ITEMS);
-    if (count == 0) {
-        memory__free(items);
+    /* Two pages that share one overlay: the main menu and the power submenu.
+     * The loop draws whichever is active through items/count/rows/height. */
+    system_menu__item_t *main_items = memory__calloc(SYSTEM_MENU__MAX_ITEMS, sizeof(*main_items));
+    system_menu__item_t *sub_items = memory__calloc(SYSTEM_MENU__MAX_ITEMS, sizeof(*sub_items));
+    if (main_items == NULL || sub_items == NULL) {
+        memory__free(main_items);
+        memory__free(sub_items);
+        return BRUCE_ERR_NO_MEMORY;
+    }
+    size_t main_count = system_menu__load_items(main_items, SYSTEM_MENU__MAX_ITEMS);
+    if (main_count == 0) {
+        memory__free(main_items);
+        memory__free(sub_items);
         return BRUCE_ERR_NOT_FOUND;
     }
     s_scale = display__ui_scale();
-    int rows = system_menu__layout(items, count, display__screen_width());
-    int height = rows * SM_ROW_H;
+    int width = display__screen_width();
+    int main_rows = system_menu__layout(main_items, main_count, width);
+    int main_height = main_rows * SM_ROW_H;
+    size_t sub_count = 0; /* The submenu page is built on demand from an item. */
+
+    /* The active page. A submenu is a single row of buttons, never taller than
+     * the main menu, so the overlay is created at the main height. */
+    system_menu__item_t *items = main_items;
+    size_t count = main_count;
+    int rows = main_rows;
+    int height = main_height;
 
     bruce_display_overlay_id_t overlay = BRUCE_DISPLAY_OVERLAY_ID_INVALID;
-    bruce_result_t overlay_result = display__overlay_create(0, 0, display__screen_width(), height, &overlay);
+    bruce_result_t overlay_result = display__overlay_create(0, 0, width, main_height, &overlay);
     if (overlay_result != BRUCE_OK) {
-        memory__free(items);
+        system_menu__free_items(main_items, main_count);
+        memory__free(main_items);
+        memory__free(sub_items);
         return overlay_result;
     }
 
@@ -409,6 +466,16 @@ int system_menu_app_main(int argc, char **argv) {
             bool on_bar = selected >= 0 && items[selected].bar;
             if (event.code == BRUCE_INPUT_CODE_BACK || event.code == BRUCE_INPUT_CODE_BUTTON_B ||
                 event.code == BRUCE_INPUT_CODE_MENU) {
+                if (items == sub_items) {
+                    /* Back on the submenu returns to the main page. */
+                    items = main_items;
+                    count = main_count;
+                    rows = main_rows;
+                    height = main_height;
+                    selected = 0;
+                    redraw = true;
+                    continue;
+                }
                 break;
             }
             if (on_bar && (event.code == BRUCE_INPUT_CODE_LEFT || event.code == BRUCE_INPUT_CODE_RIGHT)) {
@@ -429,12 +496,47 @@ int system_menu_app_main(int argc, char **argv) {
         }
         if (run < 0) continue;
 
-        const char *action = items[run].action;
+        system_menu__item_t *chosen = &items[run];
+        const char *action = chosen->action;
         run = -1;
         redraw = true;
+        /* An item with inline "items" opens them as a page in the same overlay,
+         * with an automatic Back entry; no overlay hide. */
+        if (chosen->submenu != NULL) {
+            /* Copy the JSON first: rebuilding sub_items frees this string when
+             * the chosen item already lives on the submenu page. */
+            size_t len = strlen(chosen->submenu) + 1;
+            char *json = memory__malloc(len);
+            if (json == NULL) continue;
+            memcpy(json, chosen->submenu, len);
+            system_menu__free_items(sub_items, sub_count);
+            sub_count = system_menu__load_json(json, sub_items, SYSTEM_MENU__MAX_ITEMS - 1);
+            memory__free(json);
+            system_menu__item_t *back = &sub_items[sub_count];
+            memset(back, 0, sizeof(*back));
+            snprintf(back->icon, sizeof(back->icon), "arrow-left");
+            snprintf(back->label, sizeof(back->label), "Back");
+            snprintf(back->action, sizeof(back->action), "menu.back");
+            ++sub_count;
+            items = sub_items;
+            count = sub_count;
+            rows = system_menu__layout(sub_items, sub_count, width);
+            height = rows * SM_ROW_H;
+            selected = input__has_touch() ? -1 : 0;
+            continue;
+        }
         if (strcmp(action, "display.dither") == 0) {
             /* Stays open, so the effect can be watched. */
             (void)config__set_display_dither((config__get_display_dither() + 1) % BRUCE_DISPLAY_DITHER_COUNT);
+            continue;
+        }
+        /* Return to the main page from a submenu (no overlay hide). */
+        if (strcmp(action, "menu.back") == 0) {
+            items = main_items;
+            count = main_count;
+            rows = main_rows;
+            height = main_height;
+            selected = input__has_touch() ? -1 : 0;
             continue;
         }
         /* Actions may open a full-screen dialog. The menu's overlay sits
@@ -453,6 +555,9 @@ int system_menu_app_main(int argc, char **argv) {
     }
     if (dragging >= 0) system_menu__set_bar(&items[dragging], items[dragging].value, true);
     (void)display__overlay_destroy(overlay);
-    memory__free(items);
+    system_menu__free_items(main_items, main_count);
+    system_menu__free_items(sub_items, sub_count);
+    memory__free(main_items);
+    memory__free(sub_items);
     return result;
 }

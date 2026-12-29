@@ -83,7 +83,11 @@
         "Factory reset@rotate": "config system reset_defaults confirm"
       }
     },
-    "Power@power": "config power",
+    "Power@power": {
+      "Sleep@sleep": "suspend",
+      "Restart@rotate": "reboot",
+      "Power off@power": "shutdown"
+    },
     "Install App Store@plus": "appstore install",
     "App Settings@file-cog": "appsettings",
     "Partitions@sd": "bparted",
