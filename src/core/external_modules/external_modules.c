@@ -11,11 +11,15 @@
 
 /* UART controllers are a limited, pooled resource (the console's is reserved).
  * Each active UART-family device (gps/uart/ch9329) claims one at init, so a
- * second UART lands on a free controller instead of colliding with the first. */
+ * second UART lands on a free controller instead of colliding with the first.
+ * Once the hardware controllers run out, further UARTs overflow onto software
+ * (RMT bit-bang) ports, whose ids run past UART_NUM_MAX (see HAL_SOFT_UART). */
 static bool s_uart_claimed[UART_NUM_MAX];
+static bool s_uart_soft_claimed[HAL_SOFT_UART_MAX];
 
 void external_modules__uart_pool_reset(void) {
     for (int i = 0; i < UART_NUM_MAX; ++i) s_uart_claimed[i] = false;
+    for (int i = 0; i < HAL_SOFT_UART_MAX; ++i) s_uart_soft_claimed[i] = false;
 #if defined(CONFIG_ESP_CONSOLE_UART_NUM) && CONFIG_ESP_CONSOLE_UART_NUM >= 0
     if (CONFIG_ESP_CONSOLE_UART_NUM < UART_NUM_MAX) s_uart_claimed[CONFIG_ESP_CONSOLE_UART_NUM] = true;
 #endif
@@ -30,6 +34,11 @@ int external_modules__uart_claim(int preferred) {
         if (!s_uart_claimed[i]) {
             s_uart_claimed[i] = true;
             return i;
+        }
+    for (int i = 0; i < HAL_SOFT_UART_MAX; ++i)
+        if (!s_uart_soft_claimed[i]) {
+            s_uart_soft_claimed[i] = true;
+            return HAL_SOFT_UART_BASE + i;
         }
     return -1;
 }

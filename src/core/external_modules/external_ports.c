@@ -226,7 +226,10 @@ void external_modules__ports_init(void) {
         slot->pins[0] = (hal_pin_map_t){.role = "rx", .pin = HAL_SOC_PIN(wiring.rx)};
         slot->pins[1] = (hal_pin_map_t){.role = "tx", .pin = HAL_SOC_PIN(wiring.tx)};
         slot->uart = (hal_uart_config_t){
-            .port = controller, .baud = wiring.baud, .reset_pins_on_close = true,
+            .port = controller,
+            .baud = wiring.baud,
+            .reset_pins_on_close = true,
+            .software = HAL_UART_IS_SOFT(controller),
         };
         slot->device = (hal_device_t){
             .name = name, .pins = slot->pins, .pin_count = 2, .config = &slot->uart, .state = &slot->state,
@@ -238,15 +241,15 @@ void external_modules__ports_init(void) {
 static bruce_result_t external_ports__ch9329_query(uart_port_t port) {
     /* CMD_GET_INFO, address 0. Adds the low byte of the preceding bytes as the checksum. */
     const uint8_t request[] = {0x57, 0xab, 0x00, 0x01, 0x00, 0x03};
-    if (uart_write_bytes(port, request, sizeof(request)) != sizeof(request) ||
-        uart_wait_tx_done(port, pdMS_TO_TICKS(100)) != ESP_OK) return BRUCE_ERR_IO;
+    if (hal_uart_write(port, request, sizeof(request)) != (int)sizeof(request) ||
+        !hal_uart_wait_tx_done(port, pdMS_TO_TICKS(100))) return BRUCE_ERR_IO;
 
     uint8_t reply[5 + UINT8_MAX + 1];
     size_t length = 0;
     int64_t deadline = esp_timer_get_time() + 500000;
     while (esp_timer_get_time() < deadline) {
         uint8_t byte;
-        int count = uart_read_bytes(port, &byte, 1, pdMS_TO_TICKS(20));
+        int count = hal_uart_read(port, &byte, 1, pdMS_TO_TICKS(20));
         if (count < 0) return BRUCE_ERR_IO;
         if (count == 0) continue;
         if (length == 0 && byte != 0x57) continue;

@@ -37,6 +37,7 @@ static void external_modules__describe_gps(gps_external_device_t *external, cons
     external->uart.port = controller;
     external->uart.baud = wiring->baud;
     external->uart.reset_pins_on_close = true;
+    external->uart.software = HAL_UART_IS_SOFT(controller);
     external->pins[0] = (hal_pin_map_t){.role = "rx", .pin = HAL_SOC_PIN(wiring->rx)};
     if (wiring->tx >= 0)
         external->pins[1] = (hal_pin_map_t){.role = "tx", .pin = HAL_SOC_PIN(wiring->tx)};
@@ -134,7 +135,7 @@ bruce_result_t external_modules__gps_test(const bruce_gps_wiring_t *wiring) {
     int64_t deadline = esp_timer_get_time() + 4000000;
     while (!receiving && esp_timer_get_time() < deadline) {
         uint8_t bytes[128];
-        int count = uart_read_bytes(candidate.uart.port, bytes, sizeof(bytes), pdMS_TO_TICKS(100));
+        int count = hal_uart_read(candidate.uart.port, bytes, sizeof(bytes), pdMS_TO_TICKS(100));
         for (int i = 0; i < count && !receiving; ++i) {
             bool position;
             receiving = gps__frame(&frame, (char)bytes[i]) &&

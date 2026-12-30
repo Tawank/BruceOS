@@ -207,10 +207,10 @@ static void gps__receive(const hal_uart_config_t *uart) {
         if (idle) return;
         if (uart->fallback_baud != 0 && now - baud_at > GPS__BAUD_SWITCH_MS && now - data_at > GPS__BAUD_SWITCH_MS) {
             baud = baud == uart->baud ? uart->fallback_baud : uart->baud;
-            uart_set_baudrate(port, baud);
+            hal_uart_set_baudrate(port, baud);
             baud_at = now;
         }
-        int count = uart_read_bytes(port, buffer, sizeof(buffer), pdMS_TO_TICKS(100));
+        int count = hal_uart_read(port, buffer, sizeof(buffer), pdMS_TO_TICKS(100));
         for (int i = 0; i < count; ++i) {
             if (gps__frame(&frame, (char)buffer[i])) gps__line(frame.line);
         }
