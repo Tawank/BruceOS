@@ -82,6 +82,7 @@
 #include "core_sdk/pubsub.h"
 #include "core_sdk/runtime.h"
 #include "core_sdk/spi.h"
+#include "core_sdk/uart.h"
 #include "core_sdk/ssh.h"
 #include "core_sdk/status_icon.h"
 #include "core_sdk/stdio.h"
@@ -2577,6 +2578,14 @@ const struct esp_elfsym g_bruce_sdk_elfsyms[] = {
     ESP_ELFSYM_EXPORT(spi__open),
     ESP_ELFSYM_EXPORT(spi__transfer),
     ESP_ELFSYM_EXPORT(spi__close),
+    ESP_ELFSYM_EXPORT(uart__open),
+    ESP_ELFSYM_EXPORT(uart__write),
+    ESP_ELFSYM_EXPORT(uart__read),
+    ESP_ELFSYM_EXPORT(uart__flush),
+    ESP_ELFSYM_EXPORT(uart__set_baud),
+    ESP_ELFSYM_EXPORT(uart__acquire),
+    ESP_ELFSYM_EXPORT(uart__release),
+    ESP_ELFSYM_EXPORT(uart__close),
 
     /* The radio coprocessor's ROM loader, to flash it */
     ESP_ELFSYM_EXPORT(coprocessor__claim),

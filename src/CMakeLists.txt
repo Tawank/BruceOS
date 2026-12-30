@@ -166,6 +166,7 @@ idf_component_register(SRCS
                     "core/image/reader.c"
                     "core/image/render.c"
                     "core/i2c/i2c.c"
+                    "core/uart/uart.c"
                     "core/event_loop/event_loop.c"
                      "core/ir/ir.c"
                     "core/ext_mem_loader/ext_mem_loader.c"

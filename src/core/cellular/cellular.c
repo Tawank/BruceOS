@@ -34,6 +34,8 @@
 
 #include "cmux.h"
 #include "core/network/network.h"
+#include "core/uart/uart.h"
+#include "core_sdk/uart.h"
 #include "core/wifi/wifi_common.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
@@ -550,7 +552,7 @@ size_t cellular__sms_ucs2(const char *text, size_t max_chars, char *out, size_t 
 
 /* board.c's "modem": its UART, set by cellular__open(), pins and supply. */
 static const hal_uart_config_t *s_uart;
-#define CELLULAR__PORT ((uart_port_t)s_uart->port)
+static bruce_uart_id_t s_uart_id = BRUCE_UART_ID_INVALID;
 /* An AT+CMGR body is up to about 300 characters of hex. */
 #define CELLULAR__LINE_MAX 400
 #define CELLULAR__POLL_IDLE_MS 20000
@@ -659,14 +661,15 @@ void cellular__power_off(void) {
 
 static bool cellular__read_byte(uint8_t *c, uint32_t timeout_ms) {
     if (s_mux) return xStreamBufferReceive(s_at_stream, c, 1, pdMS_TO_TICKS(timeout_ms)) == 1;
-    return uart_read_bytes(CELLULAR__PORT, c, 1, pdMS_TO_TICKS(timeout_ms)) == 1;
+    size_t count = 0;
+    return uart__read(s_uart_id, c, 1, timeout_ms, &count) == BRUCE_OK && count == 1;
 }
 
 static void cellular__mux_send(uint8_t dlci, uint8_t control, const void *data, size_t length) {
     static uint8_t s_frame[CMUX_FRAME_MAX];
     xSemaphoreTake(s_tx_lock, portMAX_DELAY);
     size_t size = cmux__frame(dlci, control, data, length, s_frame);
-    uart_write_bytes(CELLULAR__PORT, s_frame, size);
+    uart__write(s_uart_id, s_frame, size, NULL);
     xSemaphoreGive(s_tx_lock);
 }
 
@@ -684,7 +687,7 @@ static void cellular__send(const void *data, size_t length) {
     if (s_mux) {
         cellular__mux_write(CELLULAR__DLC_AT, data, length);
     } else {
-        uart_write_bytes(CELLULAR__PORT, data, length);
+        uart__write(s_uart_id, data, length, NULL);
     }
 }
 
@@ -758,7 +761,7 @@ static bool cellular__command(const char *command, uint32_t timeout_ms) {
 
 static bool cellular__open(void) {
     const hal_device_t *modem = hal_device_find("modem");
-    if (!hal_uart_open(modem, 4096)) return false;
+    if (uart__bind_device(modem, 4096, &s_uart_id) != BRUCE_OK) return false;
     s_uart = modem->config;
     return true;
 }
@@ -787,9 +790,9 @@ static bool cellular__fast_rate_allowed(uint32_t baud) {
 
 /* A few tries: the first AT after a rate change can arrive garbled. */
 static bool cellular__answers_at(uint32_t baud) {
-    uart_set_baudrate(CELLULAR__PORT, baud);
+    uart__set_baud(s_uart_id, baud);
     for (int attempt = 0; attempt < 3; ++attempt) {
-        uart_flush_input(CELLULAR__PORT);
+        uart__flush(s_uart_id);
         if (cellular__command("AT", 500)) return true;
     }
     return false;
@@ -806,7 +809,7 @@ static bool cellular__switch_rate(uint32_t from, uint32_t to) {
     ESP_LOGW(TAG, "modem did not answer at %lu baud", (unsigned long)to);
     snprintf(command, sizeof(command), "AT+IPR=%lu\r", (unsigned long)from);
     for (int attempt = 0; attempt < 3; ++attempt) {
-        uart_write_bytes(CELLULAR__PORT, command, strlen(command));
+        uart__write(s_uart_id, command, strlen(command), NULL);
         vTaskDelay(pdMS_TO_TICKS(200));
     }
     if (!cellular__answers_at(from)) ESP_LOGE(TAG, "modem lost after a rate change");
@@ -837,8 +840,8 @@ static bool cellular__find_modem(void) {
     for (int closed = 0; closed < 2; ++closed) {
         for (size_t i = 0; i < rate_count; ++i) {
             if (closed) {
-                uart_set_baudrate(CELLULAR__PORT, rates[i]);
-                uart_write_bytes(CELLULAR__PORT, close_down, sizeof(close_down));
+                uart__set_baud(s_uart_id, rates[i]);
+                uart__write(s_uart_id, close_down, sizeof(close_down), NULL);
                 vTaskDelay(pdMS_TO_TICKS(500));
             }
             if (!cellular__answers_at(rates[i])) continue;
@@ -846,7 +849,7 @@ static bool cellular__find_modem(void) {
             return cellular__switch_rate(rates[i], s_uart->baud);
         }
     }
-    uart_set_baudrate(CELLULAR__PORT, s_uart->baud);
+    uart__set_baud(s_uart_id, s_uart->baud);
     return false;
 }
 
@@ -1136,7 +1139,7 @@ static void cellular__resync(void) {
     if (s_mux) {
         (void)xStreamBufferReset(s_at_stream);
     } else {
-        uart_flush_input(CELLULAR__PORT);
+        uart__flush(s_uart_id);
     }
     s_line_length = 0;
     /* DTR is low again; the modem takes a moment to wake from its own sleep. */
@@ -1268,8 +1271,9 @@ static void cellular__mux_task(void *context) {
     uint8_t bytes[256];
     cmux__reset(&s_parser);
     while (s_mux_run) {
-        int count = uart_read_bytes(CELLULAR__PORT, bytes, sizeof(bytes), pdMS_TO_TICKS(20));
-        for (int i = 0; i < count; ++i) {
+        size_t count = 0;
+        uart__read(s_uart_id, bytes, sizeof(bytes), 20, &count);
+        for (size_t i = 0; i < count; ++i) {
             cmux_frame_t frame;
             if (cmux__feed(&s_parser, bytes[i], &frame)) cellular__mux_frame(&frame);
         }
@@ -1324,7 +1328,7 @@ static bool cellular__mux_start(void) {
         cellular__mux_send(0, CMUX_UIH, close_down, sizeof(close_down));
         cellular__mux_stop();
         vTaskDelay(pdMS_TO_TICKS(500));
-        uart_flush_input(CELLULAR__PORT);
+        uart__flush(s_uart_id);
         if (!cellular__command("AT", 1500)) s_restart = true;
     }
     return false;
@@ -1595,7 +1599,8 @@ static void cellular__task(void *context) {
         s_line_length = 0;
         s_restart = false;
         cellular__session();
-        hal_uart_close(hal_device_find("modem"));
+        uart__unbind(s_uart_id);
+        s_uart_id = BRUCE_UART_ID_INVALID;
         cellular__power_off();
         s_powered = s_alive = false;
         cellular__lock();

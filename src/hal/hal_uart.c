@@ -358,3 +358,12 @@ bool hal_uart_set_baudrate(int port, uint32_t baud) {
     }
     return uart_set_baudrate((uart_port_t)port, baud) == ESP_OK;
 }
+
+void hal_uart_flush_input(int port) {
+    if (HAL_UART_IS_SOFT(port)) {
+        soft_uart_t *soft = hal_uart__soft(port);
+        if (soft != NULL && soft->rx_stream != NULL) (void)xStreamBufferReset(soft->rx_stream);
+        return;
+    }
+    (void)uart_flush_input((uart_port_t)port);
+}

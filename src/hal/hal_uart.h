@@ -42,3 +42,4 @@ int hal_uart_read(int port, void *buffer, size_t length, TickType_t ticks_to_wai
 int hal_uart_write(int port, const void *data, size_t length);
 bool hal_uart_wait_tx_done(int port, TickType_t ticks_to_wait);
 bool hal_uart_set_baudrate(int port, uint32_t baud);
+void hal_uart_flush_input(int port);

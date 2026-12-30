@@ -4,7 +4,9 @@
 #include <string.h>
 
 #include "hal/hal.h"
+#include "core/uart/uart.h"
 #include "core_sdk/permission.h"
+#include "core_sdk/uart.h"
 
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -192,9 +194,8 @@ static void gps__line(const char *line) {
 }
 
 /* Reads sentences while someone polls gps__read(); without data it tries the other usual baud rate. */
-static void gps__receive(const hal_uart_config_t *uart) {
-    const uart_port_t port = (uart_port_t)uart->port;
-    uint32_t baud = uart->baud;
+static void gps__receive(bruce_uart_id_t uart, const hal_uart_config_t *cfg) {
+    uint32_t baud = cfg->baud;
     uint64_t baud_at = gps__now();
     gps_line_buffer_t frame = {0};
     uint8_t buffer[128];
@@ -205,13 +206,14 @@ static void gps__receive(const hal_uart_config_t *uart) {
         uint64_t data_at = s_data_at;
         portEXIT_CRITICAL(&s_mux);
         if (idle) return;
-        if (uart->fallback_baud != 0 && now - baud_at > GPS__BAUD_SWITCH_MS && now - data_at > GPS__BAUD_SWITCH_MS) {
-            baud = baud == uart->baud ? uart->fallback_baud : uart->baud;
-            hal_uart_set_baudrate(port, baud);
+        if (cfg->fallback_baud != 0 && now - baud_at > GPS__BAUD_SWITCH_MS && now - data_at > GPS__BAUD_SWITCH_MS) {
+            baud = baud == cfg->baud ? cfg->fallback_baud : cfg->baud;
+            uart__set_baud(uart, baud);
             baud_at = now;
         }
-        int count = hal_uart_read(port, buffer, sizeof(buffer), pdMS_TO_TICKS(100));
-        for (int i = 0; i < count; ++i) {
+        size_t count = 0;
+        uart__read(uart, buffer, sizeof(buffer), 100, &count);
+        for (size_t i = 0; i < count; ++i) {
             if (gps__frame(&frame, (char)buffer[i])) gps__line(frame.line);
         }
     }
@@ -223,9 +225,10 @@ static void gps__task(void *context) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         const hal_device_t *device = gps__device();
         (void)hal_device_power(device, true);
-        if (hal_uart_open(device, 1024)) {
-            gps__receive(device->config);
-            hal_uart_close(device);
+        bruce_uart_id_t uart;
+        if (uart__bind_device(device, 1024, &uart) == BRUCE_OK) {
+            gps__receive(uart, device->config);
+            uart__unbind(uart);
         }
         (void)hal_device_power(device, false);
         portENTER_CRITICAL(&s_mux);
