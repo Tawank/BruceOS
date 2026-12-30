@@ -75,20 +75,32 @@ cJSON *external_modules__config_get(const char *id) {
     return copy;
 }
 
-static bool external_config__is_i2c(const char *id) {
-    return strcmp(id, "i2c") == 0 || strcmp(id, "xl9555") == 0 || strcmp(id, "aw9523") == 0;
+/* The device kind of a stored profile, used to interpret its wiring and to
+ * detect conflicts. Profiles are keyed by an opaque instance id, so the kind
+ * comes from the "type" field; a legacy entry falls back to its key. */
+static const char *external_config__type(const char *id, const cJSON *profile) {
+    const char *type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(profile, "type"));
+    return type != NULL ? type : id;
+}
+
+static bool external_config__is_i2c(const char *type) {
+    return strcmp(type, "i2c") == 0 || strcmp(type, "xl9555") == 0 || strcmp(type, "aw9523") == 0;
+}
+
+static bool external_config__is_radio(const char *type) {
+    return strcmp(type, "cc1101") == 0 || strcmp(type, "nrf24") == 0 || strcmp(type, "radio") == 0;
 }
 
 /* A connector running I2C shares its pins with other I2C profiles only. */
-static size_t external_config__pins(const char *id, const cJSON *profile, int pins[2]) {
+static size_t external_config__pins(const char *type, const cJSON *profile, int pins[2]) {
     const char *roles[2];
-    if (strcmp(id, "gps") == 0 || strcmp(id, "uart") == 0 || strcmp(id, "ch9329") == 0) {
+    if (strcmp(type, "gps") == 0 || strcmp(type, "uart") == 0 || strcmp(type, "ch9329") == 0) {
         roles[0] = "rx";
         roles[1] = "tx";
-    } else if (strcmp(id, "radio") == 0 || strcmp(id, "spi") == 0) {
+    } else if (external_config__is_radio(type) || strcmp(type, "spi") == 0) {
         roles[0] = "cs";
-        roles[1] = strcmp(id, "radio") == 0 ? "control" : NULL;
-    } else if (external_config__is_i2c(id)) {
+        roles[1] = external_config__is_radio(type) ? "control" : NULL;
+    } else if (external_config__is_i2c(type)) {
         if (s_i2c_pins[0] < 0 || s_i2c_pins[1] < 0) return 0;
         pins[0] = s_i2c_pins[0];
         pins[1] = s_i2c_pins[1];
@@ -104,23 +116,17 @@ static size_t external_config__pins(const char *id, const cJSON *profile, int pi
     return count;
 }
 
-static int external_config__uart(const char *id) {
-    if (strcmp(id, "gps") != 0 && strcmp(id, "uart") != 0 && strcmp(id, "ch9329") != 0) return -1;
-    const hal_wiring_preset_t *preset = hal__wiring_preset(id, 0);
-    if (preset == NULL) preset = hal__wiring_preset("gps", 0);
-    const hal_uart_config_t *uart = preset != NULL ? preset->config : NULL;
-    return uart != NULL ? (int)uart->port : -1;
-}
-
 static bool external_config__conflict(const cJSON *devices, const char *id, const cJSON *profile) {
+    const char *type = external_config__type(id, profile);
     int pins[2];
-    size_t count = external_config__pins(id, profile, pins);
-    int uart = external_config__uart(id);
+    size_t count = external_config__pins(type, profile, pins);
     const cJSON *other;
     cJSON_ArrayForEach(other, devices) {
         if (strcmp(id, other->string) == 0) continue;
-        if (uart >= 0 && uart == external_config__uart(other->string)) return true;
-        if (external_config__is_i2c(id) && external_config__is_i2c(other->string)) {
+        const char *other_type = external_config__type(other->string, other);
+        /* UART controllers are no longer a conflict: each active UART-family
+         * device is assigned a free controller at init. Only shared pins clash. */
+        if (external_config__is_i2c(type) && external_config__is_i2c(other_type)) {
             int address, other_address;
             if (external_modules__config_int(profile, "address", &address) &&
                 external_modules__config_int(other, "address", &other_address) && address == other_address)
@@ -128,7 +134,7 @@ static bool external_config__conflict(const cJSON *devices, const char *id, cons
             continue;
         }
         int other_pins[2];
-        size_t other_count = external_config__pins(other->string, other, other_pins);
+        size_t other_count = external_config__pins(other_type, other, other_pins);
         for (size_t i = 0; i < count; ++i) {
             for (size_t j = 0; j < other_count; ++j) {
                 if (pins[i] == other_pins[j]) return true;
@@ -162,6 +168,59 @@ bruce_result_t external_modules__config_set(const char *id, cJSON *profile) {
     return result;
 }
 
+size_t external_modules__config_list(external_config_entry_t *out, size_t capacity) {
+    if (out == NULL || s_lock == NULL) return 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    cJSON *root = external_config__load();
+    const cJSON *devices = cJSON_GetObjectItemCaseSensitive(root, "devices");
+    size_t count = 0;
+    const cJSON *profile;
+    cJSON_ArrayForEach(profile, devices) {
+        if (count >= capacity) break;
+        snprintf(out[count].id, sizeof(out[count].id), "%s", profile->string);
+        snprintf(out[count].type, sizeof(out[count].type), "%s",
+                 external_config__type(profile->string, profile));
+        ++count;
+    }
+    cJSON_Delete(root);
+    xSemaphoreGive(s_lock);
+    return count;
+}
+
+void external_modules__config_new_id(const char *type, char *out, size_t size) {
+    if (out == NULL || size == 0) return;
+    out[0] = '\0';
+    if (type == NULL || s_lock == NULL) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    cJSON *root = external_config__load();
+    const cJSON *devices = cJSON_GetObjectItemCaseSensitive(root, "devices");
+    for (int suffix = 1; suffix < 100; ++suffix) {
+        if (suffix == 1) snprintf(out, size, "%s", type);
+        else snprintf(out, size, "%s-%d", type, suffix);
+        if (!cJSON_HasObjectItem(devices, out)) break;
+    }
+    cJSON_Delete(root);
+    xSemaphoreGive(s_lock);
+}
+
+_Static_assert(BRUCE_EXTERNAL_ID_MAX == BRUCE_EXTERNAL_ID_SIZE, "instance id sizes must match");
+
+size_t external_modules__instances(bruce_external_instance_t *out, size_t capacity) {
+    if (out == NULL) return 0;
+    external_config_entry_t entries[HAL_EXTERNAL_INSTANCES_MAX];
+    size_t cap = capacity < HAL_EXTERNAL_INSTANCES_MAX ? capacity : HAL_EXTERNAL_INSTANCES_MAX;
+    size_t count = external_modules__config_list(entries, cap);
+    for (size_t i = 0; i < count; ++i) {
+        strlcpy(out[i].id, entries[i].id, sizeof(out[i].id));
+        strlcpy(out[i].type, entries[i].type, sizeof(out[i].type));
+    }
+    return count;
+}
+
+void external_modules__new_id(const char *type, char *out, size_t size) {
+    external_modules__config_new_id(type, out, size);
+}
+
 cJSON *external_modules__config_uart(const char *type, int rx, int tx, int baud) {
     cJSON *profile = cJSON_CreateObject();
     if (cJSON_AddStringToObject(profile, "type", type) && cJSON_AddNumberToObject(profile, "rx", rx) &&
@@ -170,10 +229,13 @@ cJSON *external_modules__config_uart(const char *type, int rx, int tx, int baud)
     return NULL;
 }
 
-cJSON *external_modules__config_radio(const char *type, int cs, int control) {
+cJSON *external_modules__config_radio(const char *type, int cs, int control, int sck, int mosi, int miso) {
     cJSON *profile = cJSON_CreateObject();
     if (cJSON_AddStringToObject(profile, "type", type) && cJSON_AddNumberToObject(profile, "cs", cs) &&
-        cJSON_AddNumberToObject(profile, "control", control)) return profile;
+        cJSON_AddNumberToObject(profile, "control", control) &&
+        cJSON_AddNumberToObject(profile, "sck", sck) && cJSON_AddNumberToObject(profile, "mosi", mosi) &&
+        cJSON_AddNumberToObject(profile, "miso", miso))
+        return profile;
     cJSON_Delete(profile);
     return NULL;
 }

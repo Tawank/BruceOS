@@ -28,7 +28,9 @@
 #define NRF24_CONFIG_PWR_UP (1u << 1)
 #define NRF24_CONFIG_PRIM_RX (1u << 0)
 
-/* state->data is the SPI handle, opened on first use. */
+/* state->data points at this session once opened on first use. NRF24 is a
+ * single active instance, so one static session serves it. */
+static hal_spi_session_t s_session;
 
 static int nrf24l01__ce(const hal_device_t *device) { return hal_pin_soc_gpio(hal_device_pin(device, "ce")); }
 
@@ -49,10 +51,9 @@ static bruce_result_t nrf24l01__open(const hal_device_t *device) {
         .spics_io_num = hal_pin_soc_gpio(hal_device_pin(device, "cs")),
         .queue_size = 1,
     };
-    spi_device_handle_t spi = NULL;
-    bruce_result_t result = hal_spi_open(device, &config, &spi);
+    bruce_result_t result = hal_spi_session_open(device, &config, &s_session);
     if (result != BRUCE_OK) return result;
-    device->state->data = spi;
+    device->state->data = &s_session;
     vTaskDelay(1); /* At least 5 ms: one tick, since pdMS_TO_TICKS(5) is 0 at 100 Hz. */
     return BRUCE_OK;
 }
@@ -65,8 +66,7 @@ static bruce_result_t nrf24l01__transfer(
     if (size >= sizeof(tx)) return BRUCE_ERR_INVALID_ARGUMENT;
     if (write_data != NULL) memcpy(&tx[1], write_data, size);
     else memset(&tx[1], NRF24_CMD_NOP, size);
-    spi_transaction_t transaction = {.length = (size + 1u) * 8u, .tx_buffer = tx, .rx_buffer = rx};
-    if (spi_device_transmit(device->state->data, &transaction) != ESP_OK) return BRUCE_ERR_IO;
+    if (hal_spi_session_transfer(device->state->data, tx, rx, size + 1u) != BRUCE_OK) return BRUCE_ERR_IO;
     if (read_data != NULL) memcpy(read_data, &rx[1], size);
     return BRUCE_OK;
 }

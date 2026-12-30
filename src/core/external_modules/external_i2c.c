@@ -45,11 +45,12 @@ const char *external_modules__i2c_preset(bruce_external_i2c_t type, bruce_extern
     return preset->label;
 }
 
-bool external_modules__i2c_saved(bruce_external_i2c_t type, bruce_external_i2c_wiring_t *out) {
+bool external_modules__i2c_saved(const char *id, bruce_external_i2c_t type,
+                                 bruce_external_i2c_wiring_t *out) {
     bruce_external_i2c_wiring_t wiring;
-    if (out == NULL || external_modules__i2c_preset(type, &wiring) == NULL) return false;
+    if (id == NULL || out == NULL || external_modules__i2c_preset(type, &wiring) == NULL) return false;
     const external_i2c_profile_t *profile = &s_profiles[type];
-    cJSON *saved = external_modules__config_get(profile->name);
+    cJSON *saved = external_modules__config_get(id);
     const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(saved, "type"));
     bool valid = kind != NULL && strcmp(kind, profile->name) == 0 &&
                  external_modules__config_int(saved, "address", &wiring.address) &&
@@ -59,13 +60,14 @@ bool external_modules__i2c_saved(bruce_external_i2c_t type, bruce_external_i2c_w
     return valid;
 }
 
-bruce_result_t external_modules__i2c_save(bruce_external_i2c_t type, const bruce_external_i2c_wiring_t *wiring) {
+bruce_result_t external_modules__i2c_save(const char *id, bruce_external_i2c_t type,
+                                          const bruce_external_i2c_wiring_t *wiring) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_CONFIG);
     if (result != BRUCE_OK) return result;
     const external_i2c_profile_t *profile = external_i2c__profile(type);
     const hal_wiring_preset_t *preset = hal__wiring_preset("i2c", 0);
-    if (profile == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
-    if (wiring == NULL) return external_modules__config_set(profile->name, NULL);
+    if (id == NULL || profile == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (wiring == NULL) return external_modules__config_set(id, NULL);
     if (preset == NULL) return BRUCE_ERR_UNSUPPORTED;
     if (wiring->address < profile->first_address || wiring->address > profile->last_address)
         return BRUCE_ERR_INVALID_ARGUMENT;
@@ -84,7 +86,7 @@ bruce_result_t external_modules__i2c_save(bruce_external_i2c_t type, const bruce
     cJSON *saved = cJSON_CreateObject();
     if (cJSON_AddStringToObject(saved, "type", profile->name) &&
         cJSON_AddNumberToObject(saved, "address", wiring->address))
-        return external_modules__config_set(profile->name, saved);
+        return external_modules__config_set(id, saved);
     cJSON_Delete(saved);
     return BRUCE_ERR_NO_MEMORY;
 }
@@ -93,9 +95,18 @@ void external_modules__i2c_init(void) {
     const hal_wiring_preset_t *preset = hal__wiring_preset("i2c", 0);
     if (preset == NULL) return;
     const hal_device_t *bus = preset->bus;
-    for (size_t i = 0; i < sizeof(s_profiles) / sizeof(s_profiles[0]); ++i) {
+    /* One instance of each I2C type registers (addressed by its fixed HAL name). */
+    external_config_entry_t entries[HAL_EXTERNAL_INSTANCES_MAX];
+    size_t count = external_modules__config_list(entries, HAL_EXTERNAL_INSTANCES_MAX);
+    for (size_t e = 0; e < count; ++e) {
+        size_t i = 0;
+        bool found = false;
+        for (size_t t = 0; t < sizeof(s_profiles) / sizeof(s_profiles[0]); ++t) {
+            if (strcmp(entries[e].type, s_profiles[t].name) == 0) { i = t; found = true; }
+        }
         bruce_external_i2c_wiring_t wiring;
-        if (!external_modules__i2c_saved(i, &wiring)) continue;
+        if (!found || hal_device_find(s_profiles[i].name) != NULL ||
+            !external_modules__i2c_saved(entries[e].id, (bruce_external_i2c_t)i, &wiring)) continue;
         if (bus == NULL) {
             s_bus = (hal_device_t){
                 .name = "external_i2c", .driver = &hal_i2c_master_driver, .config = preset->config,

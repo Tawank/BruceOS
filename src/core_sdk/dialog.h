@@ -26,6 +26,7 @@ typedef struct {
     const char *value;      /* Stable action/identifier for the choice. */
     const char *icon_name;  /* Optional built-in icon name, drawn on GUI. */
     const char *right_text; /* Optional short GUI/terminal status text. */
+    bool disabled;          /* Shown dimmed; still navigable, the caller refuses it. */
 } bruce_dialog_choice_t;
 
 /** Buffer size for an icon name, e.g. bruce_dialog_options_t.icon_for_path's out_icon. */

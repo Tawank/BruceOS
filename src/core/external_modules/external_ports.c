@@ -27,6 +27,13 @@ static external_port_t s_ports[] = {
     [BRUCE_EXTERNAL_CH9329] = {.name = "ch9329"},
 };
 
+/* Extra active UART instances beyond the first ("uart"): each needs its own
+ * device + a distinct controller. Named uart2, uart3... Capped here; the real
+ * limit is the free UART controllers (see external_modules__uart_claim). */
+#define EXTERNAL_UART_EXTRA 2
+static external_port_t s_uart_extra[EXTERNAL_UART_EXTRA];
+static char s_uart_extra_names[EXTERNAL_UART_EXTRA][8];
+
 static external_port_t *external_ports__get(bruce_external_port_t type) {
     return (unsigned)type < sizeof(s_ports) / sizeof(s_ports[0]) ? &s_ports[type] : NULL;
 }
@@ -78,29 +85,49 @@ const char *external_modules__port_preset(bruce_external_port_t type, bruce_exte
 }
 
 static bool external_ports__valid(bruce_external_port_t type, const bruce_external_port_wiring_t *wiring) {
+    if (type == BRUCE_EXTERNAL_SPI) {
+        /* The bus pins come from the picked SPI bus; cs must be a free, distinct output. */
+        return GPIO_IS_VALID_OUTPUT_GPIO(wiring->sck) && GPIO_IS_VALID_OUTPUT_GPIO(wiring->mosi) &&
+               GPIO_IS_VALID_GPIO(wiring->miso) && GPIO_IS_VALID_OUTPUT_GPIO(wiring->cs) &&
+               wiring->cs != wiring->sck && wiring->cs != wiring->mosi && wiring->cs != wiring->miso &&
+               wiring->clock_khz >= 100 && wiring->clock_khz <= 40000 && wiring->mode >= 0 &&
+               wiring->mode <= 3;
+    }
     bruce_external_port_wiring_t preset;
     if (external_modules__port_preset(type, &preset) == NULL) return false;
-    if (type == BRUCE_EXTERNAL_SPI) {
-        return GPIO_IS_VALID_OUTPUT_GPIO(wiring->cs) && wiring->cs != preset.sck &&
-               wiring->cs != preset.mosi && wiring->cs != preset.miso &&
-               wiring->clock_khz >= 100 && wiring->clock_khz <= 40000 && wiring->mode >= 0 && wiring->mode <= 3;
-    }
     return GPIO_IS_VALID_GPIO(wiring->rx) && GPIO_IS_VALID_OUTPUT_GPIO(wiring->tx) &&
            wiring->rx != wiring->tx && wiring->baud >= 1200 && wiring->baud <= 460800;
 }
 
-bool external_modules__port_saved(bruce_external_port_t type, bruce_external_port_wiring_t *out) {
+bool external_modules__port_saved(const char *id, bruce_external_port_t type,
+                                  bruce_external_port_wiring_t *out) {
     external_port_t *port = external_ports__get(type);
-    bruce_external_port_wiring_t wiring;
-    if (port == NULL || out == NULL || external_modules__port_preset(type, &wiring) == NULL) return false;
-    cJSON *profile = external_modules__config_get(port->name);
+    if (id == NULL || port == NULL || out == NULL) return false;
+    bruce_external_port_wiring_t wiring = {0};
+    bruce_external_port_wiring_t preset;
+    bool have_preset = external_modules__port_preset(type, &preset) != NULL;
+    if (type != BRUCE_EXTERNAL_SPI && !have_preset) return false; /* UART needs a board port */
+    cJSON *profile = external_modules__config_get(id);
     const char *kind = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(profile, "type"));
     bool valid = kind != NULL && strcmp(kind, port->name) == 0;
     if (valid && type == BRUCE_EXTERNAL_SPI) {
         valid = external_modules__config_int(profile, "cs", &wiring.cs) &&
                 external_modules__config_int(profile, "clock_khz", &wiring.clock_khz) &&
                 external_modules__config_int(profile, "mode", &wiring.mode);
+        /* Bus pins identify the picked bus; a legacy profile without them uses the board bus. */
+        if (!(external_modules__config_int(profile, "sck", &wiring.sck) &&
+              external_modules__config_int(profile, "mosi", &wiring.mosi) &&
+              external_modules__config_int(profile, "miso", &wiring.miso))) {
+            if (have_preset) {
+                wiring.sck = preset.sck;
+                wiring.mosi = preset.mosi;
+                wiring.miso = preset.miso;
+            } else {
+                valid = false;
+            }
+        }
     } else if (valid) {
+        wiring = preset;
         valid = external_modules__config_int(profile, "rx", &wiring.rx) &&
                 external_modules__config_int(profile, "tx", &wiring.tx) &&
                 external_modules__config_int(profile, "baud", &wiring.baud);
@@ -113,12 +140,13 @@ bool external_modules__port_saved(bruce_external_port_t type, bruce_external_por
     return true;
 }
 
-bruce_result_t external_modules__port_save(bruce_external_port_t type, const bruce_external_port_wiring_t *wiring) {
+bruce_result_t external_modules__port_save(const char *id, bruce_external_port_t type,
+                                           const bruce_external_port_wiring_t *wiring) {
     bruce_result_t result = permission__check(BRUCE_PERMISSION_CONFIG);
     if (result != BRUCE_OK) return result;
     external_port_t *port = external_ports__get(type);
-    if (port == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
-    if (wiring == NULL) return external_modules__config_set(port->name, NULL);
+    if (id == NULL || port == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    if (wiring == NULL) return external_modules__config_set(id, NULL);
     if (!external_ports__valid(type, wiring)) return BRUCE_ERR_INVALID_ARGUMENT;
     if (type == BRUCE_EXTERNAL_SPI) {
         if (external_modules__gpio_blocked(wiring->cs)) return BRUCE_ERR_BUSY;
@@ -128,49 +156,82 @@ bruce_result_t external_modules__port_save(bruce_external_port_t type, const bru
 
     if (type != BRUCE_EXTERNAL_SPI) {
         cJSON *profile = external_modules__config_uart(port->name, wiring->rx, wiring->tx, wiring->baud);
-        return profile != NULL ? external_modules__config_set(port->name, profile) : BRUCE_ERR_NO_MEMORY;
+        return profile != NULL ? external_modules__config_set(id, profile) : BRUCE_ERR_NO_MEMORY;
     }
     cJSON *profile = cJSON_CreateObject();
     if (cJSON_AddStringToObject(profile, "type", port->name) &&
         cJSON_AddNumberToObject(profile, "cs", wiring->cs) &&
         cJSON_AddNumberToObject(profile, "clock_khz", wiring->clock_khz) &&
-        cJSON_AddNumberToObject(profile, "mode", wiring->mode))
-        return external_modules__config_set(port->name, profile);
+        cJSON_AddNumberToObject(profile, "mode", wiring->mode) &&
+        cJSON_AddNumberToObject(profile, "sck", wiring->sck) &&
+        cJSON_AddNumberToObject(profile, "mosi", wiring->mosi) &&
+        cJSON_AddNumberToObject(profile, "miso", wiring->miso))
+        return external_modules__config_set(id, profile);
     cJSON_Delete(profile);
     return BRUCE_ERR_NO_MEMORY;
 }
 
 void external_modules__ports_init(void) {
-    for (size_t i = 0; i < sizeof(s_ports) / sizeof(s_ports[0]); ++i) {
-        external_port_t *port = &s_ports[i];
+    /* UART/SPI/CH9329 are each addressed by a fixed HAL name, so one instance of
+     * each type registers (the first valid one); others stay saved but inactive. */
+    external_config_entry_t entries[HAL_EXTERNAL_INSTANCES_MAX];
+    size_t count = external_modules__config_list(entries, HAL_EXTERNAL_INSTANCES_MAX);
+    size_t uart_extra = 0; /* how many additional UARTs (beyond "uart") are active */
+    for (size_t e = 0; e < count; ++e) {
+        external_port_t *port = NULL;
+        bruce_external_port_t i = 0;
+        for (size_t t = 0; t < sizeof(s_ports) / sizeof(s_ports[0]); ++t) {
+            if (strcmp(entries[e].type, s_ports[t].name) == 0) {
+                i = (bruce_external_port_t)t;
+                port = &s_ports[t];
+            }
+        }
         bruce_external_port_wiring_t wiring;
-        if (!external_modules__port_saved(i, &wiring)) continue;
-        const hal_wiring_preset_t *preset = external_ports__preset(i);
-        port->device = (hal_device_t){
-            .name = port->name,
-            .pins = port->pins,
-            .state = &port->state,
-        };
+        if (port == NULL || !external_modules__port_saved(entries[e].id, i, &wiring)) continue;
+
         if (i == BRUCE_EXTERNAL_SPI) {
+            if (hal_device_find(port->name) != NULL) continue;
+            const hal_device_t *bus = external_modules__spi_find_bus(wiring.sck, wiring.mosi, wiring.miso);
+            if (bus == NULL) continue; /* the picked SPI bus is not registered */
             port->pins[0] = (hal_pin_map_t){.role = "cs", .pin = HAL_SOC_PIN_LOW(wiring.cs)};
             port->spi = (spi_device_interface_config_t){
                 .clock_speed_hz = wiring.clock_khz * 1000, .mode = wiring.mode,
                 .spics_io_num = wiring.cs, .queue_size = 1,
             };
-            port->device.pin_count = 1;
-            port->device.config = &port->spi;
-            port->device.bus = preset->bus;
-        } else {
-            port->pins[0] = (hal_pin_map_t){.role = "rx", .pin = HAL_SOC_PIN(wiring.rx)};
-            port->pins[1] = (hal_pin_map_t){.role = "tx", .pin = HAL_SOC_PIN(wiring.tx)};
-            port->uart = (hal_uart_config_t){
-                .port = external_ports__uart(preset)->port, .baud = wiring.baud, .reset_pins_on_close = true,
+            port->device = (hal_device_t){
+                .name = port->name, .pins = port->pins, .pin_count = 1, .config = &port->spi,
+                .bus = bus, .state = &port->state,
             };
-            port->device.pin_count = 2;
-            port->device.config = &port->uart;
+            (void)hal__register_external(&port->device);
+            continue;
         }
 
-        (void)hal__register_external(&port->device);
+        /* UART family. A second "uart" instance lands in the extra pool under a
+         * new name (uart2...) on its own controller; CH9329 stays a singleton. */
+        external_port_t *slot = port;
+        const char *name = port->name;
+        if (i == BRUCE_EXTERNAL_UART && hal_device_find("uart") != NULL) {
+            if (uart_extra >= EXTERNAL_UART_EXTRA) continue; /* no more extra slots */
+            snprintf(s_uart_extra_names[uart_extra], sizeof(s_uart_extra_names[uart_extra]), "uart%u",
+                     (unsigned)(uart_extra + 2));
+            slot = &s_uart_extra[uart_extra];
+            name = s_uart_extra_names[uart_extra];
+        } else if (hal_device_find(name) != NULL) {
+            continue; /* this type already active */
+        }
+        const hal_uart_config_t *preset_uart = external_ports__uart(external_ports__preset(i));
+        if (preset_uart == NULL) continue; /* no usable board UART controller */
+        int controller = external_modules__uart_claim(preset_uart->port);
+        if (controller < 0) continue; /* no free UART controller */
+        slot->pins[0] = (hal_pin_map_t){.role = "rx", .pin = HAL_SOC_PIN(wiring.rx)};
+        slot->pins[1] = (hal_pin_map_t){.role = "tx", .pin = HAL_SOC_PIN(wiring.tx)};
+        slot->uart = (hal_uart_config_t){
+            .port = controller, .baud = wiring.baud, .reset_pins_on_close = true,
+        };
+        slot->device = (hal_device_t){
+            .name = name, .pins = slot->pins, .pin_count = 2, .config = &slot->uart, .state = &slot->state,
+        };
+        if (hal__register_external(&slot->device) == BRUCE_OK && slot != port) ++uart_extra;
     }
 }
 

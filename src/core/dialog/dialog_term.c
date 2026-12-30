@@ -45,6 +45,7 @@ bruce_result_t dialog__term_choice(
         if (choices[i].right_text != NULL && choices[i].right_text[0] != '\0') {
             stdio__printf("  %s", choices[i].right_text);
         }
+        if (choices[i].disabled) { stdio__printf("  (unavailable)"); }
         stdio__printf("\n");
     }
     stdio__printf("pick: ");

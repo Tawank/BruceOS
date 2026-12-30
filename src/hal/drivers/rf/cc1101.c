@@ -83,7 +83,7 @@
 #define CC1101_NO_DBM (-128)
 
 typedef struct {
-    spi_device_handle_t spi;
+    hal_spi_session_t spi;
     int cs;
     int gdo0;      /* Async data: demodulated out in receive, OOK in in transmit; -1 when not wired. */
     bool bus_held; /* cc1101__hold_bus(): transfers needn't take the bus each. */
@@ -175,26 +175,25 @@ static void cc1101__select_band(const hal_device_t *device, cc1101_t *chip, uint
 /* The driver holds the bus around its own chip select. */
 static bool cc1101__transfer(const cc1101_t *chip, const uint8_t *tx, uint8_t *rx, size_t len) {
     bool take = !chip->bus_held;
-    if (take && spi_device_acquire_bus(chip->spi, portMAX_DELAY) != ESP_OK) return false;
+    if (take && hal_spi_session_acquire(&chip->spi) != BRUCE_OK) return false;
     gpio_set_level((gpio_num_t)chip->cs, 0);
-    spi_transaction_t t = {.length = len * 8, .tx_buffer = tx, .rx_buffer = rx};
-    bool ok = spi_device_polling_transmit(chip->spi, &t) == ESP_OK;
+    bool ok = hal_spi_session_transfer(&chip->spi, tx, rx, len) == BRUCE_OK;
     gpio_set_level((gpio_num_t)chip->cs, 1);
-    if (take) spi_device_release_bus(chip->spi);
+    if (take) hal_spi_session_release(&chip->spi);
     return ok;
 }
 
 /* For a short run of transfers: one wait for a bus shared with a display,
  * instead of one per transfer, each of which could queue behind a frame. */
 static bool cc1101__hold_bus(cc1101_t *chip) {
-    chip->bus_held = spi_device_acquire_bus(chip->spi, portMAX_DELAY) == ESP_OK;
+    chip->bus_held = hal_spi_session_acquire(&chip->spi) == BRUCE_OK;
     return chip->bus_held;
 }
 
 static void cc1101__release_bus(cc1101_t *chip) {
     if (!chip->bus_held) return;
     chip->bus_held = false;
-    spi_device_release_bus(chip->spi);
+    hal_spi_session_release(&chip->spi);
 }
 
 static bool cc1101__strobe(const cc1101_t *chip, uint8_t strobe) {
@@ -228,7 +227,7 @@ static bool cc1101__status(const cc1101_t *chip, uint8_t reg, uint8_t *out) {
 
 /* The manual power-on reset, as RadioLib does it: CS low, high, low, then SRES. */
 static void cc1101__reset(const cc1101_t *chip) {
-    if (spi_device_acquire_bus(chip->spi, portMAX_DELAY) == ESP_OK) {
+    if (hal_spi_session_acquire(&chip->spi) == BRUCE_OK) {
         gpio_set_level((gpio_num_t)chip->cs, 0);
         esp_rom_delay_us(5);
         gpio_set_level((gpio_num_t)chip->cs, 1);
@@ -236,7 +235,7 @@ static void cc1101__reset(const cc1101_t *chip) {
         gpio_set_level((gpio_num_t)chip->cs, 0);
         vTaskDelay(pdMS_TO_TICKS(10));
         gpio_set_level((gpio_num_t)chip->cs, 1);
-        spi_device_release_bus(chip->spi);
+        hal_spi_session_release(&chip->spi);
     }
     (void)cc1101__strobe(chip, CC1101_SRES);
 }
@@ -272,7 +271,7 @@ static bruce_result_t cc1101__probe(const hal_device_t *device) {
     spi_device_interface_config_t config = {
         .clock_speed_hz = CC1101_SPI_HZ, .mode = 0, .spics_io_num = -1, .queue_size = 1
     };
-    bruce_result_t result = hal_spi_open(device, &config, &chip->spi);
+    bruce_result_t result = hal_spi_session_open(device, &config, &chip->spi);
     if (result != BRUCE_OK) {
         free(chip);
         return result;
@@ -290,7 +289,7 @@ static bruce_result_t cc1101__probe(const hal_device_t *device) {
         (void)hal_device_power(device, false);
     }
     if (result != BRUCE_OK) {
-        spi_bus_remove_device(chip->spi);
+        hal_spi_session_close(&chip->spi);
         free(chip);
         return result;
     }

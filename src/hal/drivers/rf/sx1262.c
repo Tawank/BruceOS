@@ -47,7 +47,7 @@
 #define SX1262_IMAGE_SPAN_MHZ 4 /* RadioLib calibrates the image around the frequency by this much. */
 
 typedef struct {
-    spi_device_handle_t spi;
+    hal_spi_session_t spi;
     int busy;
     int16_t image_min_mhz; /* Calibrated image rejection, 0 until done. */
     int16_t image_max_mhz;
@@ -71,8 +71,7 @@ static bool sx1262__wait(const sx1262_t *chip) {
 
 static bool sx1262__transfer(const sx1262_t *chip, const uint8_t *tx, uint8_t *rx, size_t len) {
     if (!sx1262__wait(chip)) return false;
-    spi_transaction_t t = {.length = len * 8, .tx_buffer = tx, .rx_buffer = rx};
-    bool ok = spi_device_polling_transmit(chip->spi, &t) == ESP_OK;
+    bool ok = hal_spi_session_transfer(&chip->spi, tx, rx, len) == BRUCE_OK;
     esp_rom_delay_us(1); /* For BUSY to rise, as RadioLib waits. */
     return ok;
 }
@@ -140,7 +139,7 @@ static bruce_result_t sx1262__probe(const hal_device_t *device) {
     spi_device_interface_config_t config = {
         .clock_speed_hz = SX1262_SPI_HZ, .mode = 0, .spics_io_num = cs, .queue_size = 1
     };
-    bruce_result_t result = hal_spi_open(device, &config, &chip->spi);
+    bruce_result_t result = hal_spi_session_open(device, &config, &chip->spi);
     if (result != BRUCE_OK) {
         free(chip);
         return result;
@@ -152,7 +151,7 @@ static bruce_result_t sx1262__probe(const hal_device_t *device) {
         sx1262__power_off(device, chip);
     }
     if (result != BRUCE_OK) {
-        spi_bus_remove_device(chip->spi);
+        hal_spi_session_close(&chip->spi);
         free(chip);
         return result;
     }
@@ -264,7 +263,7 @@ static bruce_result_t
 sx1262__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t period_us, int8_t *out_dbm, size_t count) {
     sx1262_t *chip = device->state->data;
     if (chip->rx_khz != frequency_khz && !sx1262__tune(chip, frequency_khz)) return BRUCE_ERR_IO;
-    if (spi_device_acquire_bus(chip->spi, portMAX_DELAY) != ESP_OK) return BRUCE_ERR_IO;
+    if (hal_spi_session_acquire(&chip->spi) != BRUCE_OK) return BRUCE_ERR_IO;
     bool ok = true;
     int64_t start = esp_timer_get_time();
     for (size_t filled = 0; ok && filled < count;) {
@@ -279,7 +278,7 @@ sx1262__capture(const hal_device_t *device, uint32_t frequency_khz, uint32_t per
         while (filled < upto) out_dbm[filled++] = held;
         out_dbm[filled++] = (int8_t)(dbm < -127 ? -127 : dbm);
     }
-    spi_device_release_bus(chip->spi);
+    hal_spi_session_release(&chip->spi);
     return ok ? BRUCE_OK : BRUCE_ERR_IO;
 }
 

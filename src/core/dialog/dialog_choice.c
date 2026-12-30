@@ -198,6 +198,15 @@ static void dialog__gui_draw_scrollbar(
  * subset of `choices` (a search) without copying entries around. Sets
  * `*out_selected_overflows` when the selected row's label didn't fit and
  * scrolls, telling the caller to keep redrawing on a timer for it. */
+/* A disabled row's text: the theme's text colour blended halfway to the
+ * background, so it reads as muted on both light and dark themes. */
+static bruce_display_color_t dialog__dim_color(bruce_display_color_t fg, bruce_display_color_t bg) {
+    unsigned r = ((((fg >> 11) & 0x1F) + ((bg >> 11) & 0x1F)) / 2) & 0x1F;
+    unsigned g = ((((fg >> 5) & 0x3F) + ((bg >> 5) & 0x3F)) / 2) & 0x3F;
+    unsigned b = (((fg & 0x1F) + (bg & 0x1F)) / 2) & 0x1F;
+    return (bruce_display_color_t)((r << 11) | (g << 5) | b);
+}
+
 static void dialog__gui_choice_draw_list(
     const bruce_dialog_choice_t *choices, const int *order, int total, int selected, int first_visible,
     int items_per_page, int list_y, int content_left, int content_w, int row_h, int list_h, int text_size,
@@ -224,12 +233,14 @@ static void dialog__gui_choice_draw_list(
         int row_y = list_y + (i - first_visible) * row_h;
         int y = row_y + (row_h - text_h) / 2 - 1; /* Text top: centered in the row. */
         bool is_selected = i == selected;
+        bruce_display_color_t row_text;
         if (is_selected) {
             display__fill_rect(content_left, row_y, row_w, row_h, selected_color);
-            display__set_text_color(selected_text_color);
+            row_text = selected_text_color;
         } else {
-            display__set_text_color(text_color);
+            row_text = choices[index].disabled ? dialog__dim_color(text_color, background_color) : text_color;
         }
+        display__set_text_color(row_text);
         display__set_text_size(text_size);
         display__set_text_bg_color(BRUCE_COLOR_TRANSPARENT);
         int label_left = content_left + margin;
@@ -245,7 +256,7 @@ static void dialog__gui_choice_draw_list(
                 icon->height,
                 icon_size,
                 icon_size,
-                is_selected ? selected_text_color : text_color
+                row_text
             );
             label_left += icon_size + margin;
         }

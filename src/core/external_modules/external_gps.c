@@ -31,8 +31,10 @@ static const hal_uart_config_t *external_modules__gps_uart(void) {
     return uart;
 }
 
-static void external_modules__describe_gps(gps_external_device_t *external, const bruce_gps_wiring_t *wiring) {
+static void external_modules__describe_gps(gps_external_device_t *external, const bruce_gps_wiring_t *wiring,
+                                           int controller) {
     external->uart = *external_modules__gps_uart();
+    external->uart.port = controller;
     external->uart.baud = wiring->baud;
     external->uart.reset_pins_on_close = true;
     external->pins[0] = (hal_pin_map_t){.role = "rx", .pin = HAL_SOC_PIN(wiring->rx)};
@@ -64,9 +66,9 @@ static bool external_modules__gps_wiring_valid(const bruce_gps_wiring_t *wiring)
            wiring->baud >= 1200 && wiring->baud <= 460800;
 }
 
-bool external_modules__gps_saved(bruce_gps_wiring_t *out) {
-    if (out == NULL || external_modules__gps_preset(NULL) == NULL) return false;
-    cJSON *profile = external_modules__config_get("gps");
+bool external_modules__gps_saved(const char *id, bruce_gps_wiring_t *out) {
+    if (id == NULL || out == NULL || external_modules__gps_preset(NULL) == NULL) return false;
+    cJSON *profile = external_modules__config_get(id);
     const char *type = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(profile, "type"));
     bruce_gps_wiring_t wiring;
     bool valid = type != NULL && strcmp(type, "gps") == 0 &&
@@ -81,23 +83,33 @@ bool external_modules__gps_saved(bruce_gps_wiring_t *out) {
     return true;
 }
 
-bruce_result_t external_modules__gps_save(const bruce_gps_wiring_t *wiring) {
+bruce_result_t external_modules__gps_save(const char *id, const bruce_gps_wiring_t *wiring) {
     bruce_result_t permission = permission__check(BRUCE_PERMISSION_CONFIG);
     if (permission != BRUCE_OK) return permission;
+    if (id == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
     if (external_modules__gps_preset(NULL) == NULL) return BRUCE_ERR_UNSUPPORTED;
     if (wiring != NULL && !external_modules__gps_wiring_valid(wiring)) return BRUCE_ERR_INVALID_ARGUMENT;
     if (wiring != NULL && (external_modules__gpio_blocked(wiring->rx) ||
                            external_modules__gpio_blocked(wiring->tx))) return BRUCE_ERR_BUSY;
     cJSON *profile = wiring != NULL ? external_modules__config_uart("gps", wiring->rx, wiring->tx, wiring->baud) : NULL;
     if (wiring != NULL && profile == NULL) return BRUCE_ERR_NO_MEMORY;
-    return external_modules__config_set("gps", profile);
+    return external_modules__config_set(id, profile);
 }
 
 void external_modules__gps_init(void) {
-    bruce_gps_wiring_t wiring;
-    if (external_modules__gps_saved(&wiring)) {
-        external_modules__describe_gps(&s_external, &wiring);
-        (void)hal__register_external(&s_external.device);
+    /* GPS is addressed by the fixed HAL name "gps"; register the first valid
+     * saved instance (any others stay saved but inactive). */
+    external_config_entry_t entries[HAL_EXTERNAL_INSTANCES_MAX];
+    size_t count = external_modules__config_list(entries, HAL_EXTERNAL_INSTANCES_MAX);
+    for (size_t i = 0; i < count; ++i) {
+        bruce_gps_wiring_t wiring;
+        if (strcmp(entries[i].type, "gps") != 0 ||
+            !external_modules__gps_saved(entries[i].id, &wiring))
+            continue;
+        int controller = external_modules__uart_claim(external_modules__gps_uart()->port);
+        if (controller < 0) continue; /* no free UART controller */
+        external_modules__describe_gps(&s_external, &wiring, controller);
+        if (hal__register_external(&s_external.device) == BRUCE_OK) return;
     }
 }
 
@@ -114,7 +126,7 @@ bruce_result_t external_modules__gps_test(const bruce_gps_wiring_t *wiring) {
     const hal_device_t *tx_owner = wiring->tx >= 0 ? hal__pin_owner(&tx) : NULL;
     if ((rx_owner != NULL && rx_owner != gps) || (tx_owner != NULL && tx_owner != gps)) return BRUCE_ERR_BUSY;
     gps_external_device_t candidate = {0};
-    external_modules__describe_gps(&candidate, wiring);
+    external_modules__describe_gps(&candidate, wiring, external_modules__gps_uart()->port);
     if (!hal_uart_open(&candidate.device, 1024)) return BRUCE_ERR_BUSY;
     gps_line_buffer_t frame = {0};
     gps_parser_t parser = {0};

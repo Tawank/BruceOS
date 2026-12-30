@@ -4,7 +4,35 @@
 #include <string.h>
 
 #include "hal/hal_gpio.h"
+#include "hal/hal_uart.h"
 #include "esp_private/esp_gpio_reserve.h"
+#include "driver/gpio.h"
+#include "sdkconfig.h"
+
+/* UART controllers are a limited, pooled resource (the console's is reserved).
+ * Each active UART-family device (gps/uart/ch9329) claims one at init, so a
+ * second UART lands on a free controller instead of colliding with the first. */
+static bool s_uart_claimed[UART_NUM_MAX];
+
+void external_modules__uart_pool_reset(void) {
+    for (int i = 0; i < UART_NUM_MAX; ++i) s_uart_claimed[i] = false;
+#if defined(CONFIG_ESP_CONSOLE_UART_NUM) && CONFIG_ESP_CONSOLE_UART_NUM >= 0
+    if (CONFIG_ESP_CONSOLE_UART_NUM < UART_NUM_MAX) s_uart_claimed[CONFIG_ESP_CONSOLE_UART_NUM] = true;
+#endif
+}
+
+int external_modules__uart_claim(int preferred) {
+    if (preferred >= 0 && preferred < UART_NUM_MAX && !s_uart_claimed[preferred]) {
+        s_uart_claimed[preferred] = true;
+        return preferred;
+    }
+    for (int i = 0; i < UART_NUM_MAX; ++i)
+        if (!s_uart_claimed[i]) {
+            s_uart_claimed[i] = true;
+            return i;
+        }
+    return -1;
+}
 
 bool external_modules__board_owns_gpio(int gpio) {
     if (gpio < 0) return false;
@@ -47,6 +75,27 @@ size_t external_modules__pins(bruce_external_pin_info_t *out, size_t capacity) {
     return count;
 }
 
+size_t external_modules__gpio_list(bruce_external_gpio_t *out, size_t capacity, bool output) {
+    if (out == NULL) return 0;
+    size_t count = 0;
+    for (int gpio = 0; gpio < GPIO_NUM_MAX && count < capacity; ++gpio) {
+        if (!GPIO_IS_VALID_GPIO(gpio) || (output && !GPIO_IS_VALID_OUTPUT_GPIO(gpio))) continue;
+        const hal_pin_t pin = HAL_SOC_PIN(gpio);
+        const hal_device_t *owner = hal__pin_owner(&pin);
+        out[count].gpio = gpio;
+        if (owner != NULL) out[count].owner = owner->name;
+        else {
+            /* SPI buses hold their pins in the bus config, not as HAL pins. */
+            const char *bus = external_modules__spi_pin_owner(gpio);
+            out[count].owner = bus != NULL                            ? bus
+                               : external_modules__gpio_blocked(gpio) ? "Reserved"
+                                                                      : NULL;
+        }
+        ++count;
+    }
+    return count;
+}
+
 void external_modules__init(void) {
     const hal_wiring_preset_t *i2c = hal__wiring_preset("i2c", 0);
     if (i2c != NULL) {
@@ -54,8 +103,11 @@ void external_modules__init(void) {
                                          hal_pin_soc_gpio(hal__wiring_pin(i2c, "scl")));
     }
     external_modules__config_init();
+    external_modules__spi_bus_init();
+    external_modules__uart_pool_reset();
     external_modules__gps_init();
     external_modules__radio_init();
     external_modules__ports_init();
     external_modules__i2c_init();
+    external_modules__audio_init();
 }
