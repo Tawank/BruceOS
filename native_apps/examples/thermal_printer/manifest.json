@@ -1,0 +1,10 @@
+{
+  "appName": "Thermal printer",
+  "entryPoint": "app_main",
+  "appIcon": "icon:printer",
+  "coreAbiVersion": 4,
+  "permissions": ["gpio", "storage", "wifi"],
+  "stackSize": 8192,
+  "terminal": false,
+  "targets": ["elf"]
+}

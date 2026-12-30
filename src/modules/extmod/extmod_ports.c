@@ -1,7 +1,29 @@
 #include "extmod_app.h"
 
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+
+/* Common serial rates offered as a list instead of a free-form number. Capped at
+ * eight because the editor's ENUM chooser shows at most that many options. */
+static const char *const EXTMOD_BAUD_LABELS[] = {"1200",  "2400",  "4800",   "9600",
+                                                 "19200", "38400", "57600",  "115200"};
+static const int EXTMOD_BAUD_VALUES[] = {1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200};
+#define EXTMOD_BAUD_COUNT (sizeof(EXTMOD_BAUD_VALUES) / sizeof(EXTMOD_BAUD_VALUES[0]))
+
+/* Nearest list entry to a stored baud (defaults to 9600 for an odd saved value). */
+static int extmod_app__baud_index(int baud) {
+    int best = 3; /* 9600 */
+    int best_diff = -1;
+    for (size_t i = 0; i < EXTMOD_BAUD_COUNT; ++i) {
+        int diff = abs(EXTMOD_BAUD_VALUES[i] - baud);
+        if (best_diff < 0 || diff < best_diff) {
+            best_diff = diff;
+            best = (int)i;
+        }
+    }
+    return best;
+}
 
 static const char *extmod_app__port_type(bruce_external_port_t type) {
     return type == BRUCE_EXTERNAL_SPI ? "spi" : type == BRUCE_EXTERNAL_CH9329 ? "ch9329" : "uart";
@@ -82,15 +104,15 @@ extmod_app__port_edit(const char *id, bruce_external_port_t type, const char *ti
             {.label = "MOSI GPIO", .kind = EXTMOD_FIELD_READONLY, .value = &wiring.mosi},
             {.label = "MISO GPIO", .kind = EXTMOD_FIELD_READONLY, .value = &wiring.miso},
         };
+        int baud_index = spi ? 0 : extmod_app__baud_index(wiring.baud);
         extmod_field_t uart_fields[] = {
             {.label = "Bruce RX GPIO", .kind = EXTMOD_FIELD_PIN, .value = &wiring.rx},
             {.label = "Bruce TX GPIO", .kind = EXTMOD_FIELD_PIN_OUT, .value = &wiring.tx},
             {.label = "Baud rate",
-             .range = "1200 to 460800",
-             .min = 1200,
-             .max = 460800,
-             .kind = EXTMOD_FIELD_NUMBER,
-             .value = &wiring.baud},
+             .kind = EXTMOD_FIELD_ENUM,
+             .value = &baud_index,
+             .options = EXTMOD_BAUD_LABELS,
+             .option_count = EXTMOD_BAUD_COUNT},
         };
         extmod_editor_t editor = {
             .title = title,
@@ -103,7 +125,9 @@ extmod_app__port_edit(const char *id, bruce_external_port_t type, const char *ti
             .bus_label = spi ? bus_name : NULL
         };
         bruce_result_t result;
-        switch (extmod_app__editor(&editor)) {
+        extmod_action_t action = extmod_app__editor(&editor);
+        if (!spi) wiring.baud = EXTMOD_BAUD_VALUES[baud_index];
+        switch (action) {
             case EXTMOD_ACTION_BACK: return;
             case EXTMOD_ACTION_MODULE: continue; /* no module row in this category */
             case EXTMOD_ACTION_BUS:

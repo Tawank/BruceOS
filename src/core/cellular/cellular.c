@@ -1510,8 +1510,9 @@ static void cellular__update_status_icon(void) {
     };
     static char s_shown[24];
     char icon[24] = "";
-    if (s_enabled && !s_failed) {
-        bool ready = s_alive && cellular__model_state(&s_model) == BRUCE_CELLULAR_READY;
+    if (s_enabled) {
+        /* Enabled but still coming up, searching or failed: empty bars (icons[0]). */
+        bool ready = !s_failed && s_alive && cellular__model_state(&s_model) == BRUCE_CELLULAR_READY;
         int bars = ready ? s_model.signal_bars : 0;
         if (bars < 0 || bars > 4) bars = 0;
         /* With the network type known: "signal-4g-3" and so on. */

@@ -6,6 +6,7 @@
 #include "core/process/process.h"
 #include "core_sdk/permission.h"
 #include "core_sdk/uart.h"
+#include "hal/hal.h"
 #include "hal/hal_gpio.h"
 #include "hal/hal_uart.h"
 
@@ -125,39 +126,136 @@ static int uart__take_slot_locked(int port_index, bruce_uart_id_t *out_id) {
     return si;
 }
 
-bruce_result_t uart__bind_device(const hal_device_t *device, int rx_buffer, bruce_uart_id_t *out) {
-    if (out != NULL) *out = BRUCE_UART_ID_INVALID;
-    if (device == NULL || device->config == NULL || out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+/* True when a HAL device is a UART line apps can attach to: a bus-less,
+ * driverless (HAL_CLASS_NONE, driven by code) device whose config is a
+ * hal_uart_config_t on a real port and that exposes an rx or tx pin. Board
+ * UART headers and external-module UARTs match; I2C/SPI children (which have a
+ * parent bus) and driver-backed devices do not. */
+static bool uart__device_is_uart(const hal_device_t *device) {
+    if (device == NULL || device->config == NULL) return false;
+    if (device->bus != NULL || device->driver != NULL) return false;
+    const hal_uart_config_t *cfg = device->config;
+    if (uart__index(cfg->port) < 0) return false;
+    return hal_device_pin(device, "rx") != NULL || hal_device_pin(device, "tx") != NULL;
+}
+
+/* Global lock held. Opens `device`'s controller if it isn't open yet and
+ * reserves a handle slot for it. Returns the slot index, or -1 with *err set. */
+static int uart__attach_locked(const hal_device_t *device, int rx_buffer, bruce_result_t *err) {
     const hal_uart_config_t *cfg = device->config;
     int idx = uart__index(cfg->port);
-    if (idx < 0) return BRUCE_ERR_INVALID_ARGUMENT;
-
-    uart__lock();
+    if (idx < 0) {
+        *err = BRUCE_ERR_INVALID_ARGUMENT;
+        return -1;
+    }
     uart__port_t *p = &s_ports[idx];
     (void)uart__port_mutex(p);
+    bool opened_here = false;
     if (!p->initialized) {
         if (!hal_uart_open(device, rx_buffer > 0 ? rx_buffer : UART__DEFAULT_RX_BUFFER)) {
-            uart__unlock();
-            return BRUCE_ERR_BUSY;
+            *err = BRUCE_ERR_BUSY;
+            return -1;
         }
         p->initialized = true;
         p->device = device;
         p->hal_port = cfg->port;
         p->rx = hal_pin_soc_gpio(hal_device_pin(device, "rx"));
         p->tx = hal_pin_soc_gpio(hal_device_pin(device, "tx"));
+        opened_here = true;
     }
     bruce_uart_id_t id;
     int si = uart__take_slot_locked(idx, &id);
     if (si < 0) {
-        if (p->references == 0 && p->device != NULL) { /* close the port we just opened. */
+        if (opened_here && p->references == 0 && p->device != NULL) { /* close the port we just opened. */
             hal_uart_close(p->device);
             p->initialized = false;
             p->device = NULL;
         }
-        uart__unlock();
-        return BRUCE_ERR_RESOURCE_LIMIT;
+        *err = BRUCE_ERR_RESOURCE_LIMIT;
+        return -1;
     }
     p->references++;
+    *err = BRUCE_OK;
+    return si;
+}
+
+bruce_result_t uart__bind_device(const hal_device_t *device, int rx_buffer, bruce_uart_id_t *out) {
+    if (out != NULL) *out = BRUCE_UART_ID_INVALID;
+    if (device == NULL || device->config == NULL || out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+
+    uart__lock();
+    bruce_result_t err = BRUCE_OK;
+    int si = uart__attach_locked(device, rx_buffer, &err);
+    if (si < 0) {
+        uart__unlock();
+        return err;
+    }
+    *out = s_slots[si].id;
+    uart__unlock();
+    return BRUCE_OK;
+}
+
+typedef struct {
+    bruce_uart_info_t *out;
+    size_t capacity;
+    size_t count;
+} uart__list_ctx_t;
+
+/* Global lock held (called via hal__for_each from uart__list). */
+static void uart__list_visit(const hal_device_t *device, void *context) {
+    uart__list_ctx_t *ctx = context;
+    if (!uart__device_is_uart(device)) return;
+    size_t i = ctx->count++;
+    if (ctx->out == NULL || i >= ctx->capacity) return;
+    const hal_uart_config_t *cfg = device->config;
+    bruce_uart_info_t *info = &ctx->out[i];
+    memset(info, 0, sizeof(*info));
+    snprintf(info->name, sizeof(info->name), "%s", device->name != NULL ? device->name : "");
+    info->rx = hal_pin_soc_gpio(hal_device_pin(device, "rx"));
+    info->tx = hal_pin_soc_gpio(hal_device_pin(device, "tx"));
+    info->baud = cfg->baud;
+    info->software = cfg->software || HAL_UART_IS_SOFT(cfg->port);
+    int idx = uart__index(cfg->port);
+    info->open = idx >= 0 && s_ports[idx].initialized && s_ports[idx].references > 0;
+}
+
+bruce_result_t uart__list(bruce_uart_info_t *out, size_t capacity, size_t *out_count) {
+    if (out_count != NULL) *out_count = 0;
+    uart__list_ctx_t ctx = {.out = out, .capacity = out != NULL ? capacity : 0, .count = 0};
+    uart__lock();
+    hal__for_each(uart__list_visit, &ctx);
+    uart__unlock();
+    if (out_count != NULL) *out_count = ctx.count;
+    return BRUCE_OK;
+}
+
+bruce_result_t uart__open_device(const char *name, int rx_buffer, bruce_uart_id_t *out) {
+    bruce_result_t permission = permission__check(BRUCE_PERMISSION_GPIO);
+    if (permission != BRUCE_OK) return permission;
+    if (out != NULL) *out = BRUCE_UART_ID_INVALID;
+    if (name == NULL || out == NULL) return BRUCE_ERR_INVALID_ARGUMENT;
+    const hal_device_t *device = hal_device_find(name);
+    if (device == NULL || !uart__device_is_uart(device)) return BRUCE_ERR_NOT_FOUND;
+    bruce_process_id_t owner = process__current_id();
+
+    uart__lock();
+    bruce_result_t err = BRUCE_OK;
+    int si = uart__attach_locked(device, rx_buffer, &err);
+    if (si < 0) {
+        uart__unlock();
+        return err;
+    }
+    bruce_uart_id_t id = s_slots[si].id;
+    uart__unlock();
+
+    bruce_resource_id_t resource = process_registry__resource_register(uart__cleanup, &s_slots[si]);
+    if (resource == BRUCE_RESOURCE_ID_INVALID) {
+        uart__cleanup(&s_slots[si]);
+        return BRUCE_ERR_RESOURCE_LIMIT;
+    }
+    uart__lock();
+    s_slots[si].owner = owner;
+    s_slots[si].resource_id = resource;
     uart__unlock();
     *out = id;
     return BRUCE_OK;
@@ -314,6 +412,17 @@ bruce_result_t uart__flush(bruce_uart_id_t uart) {
     hal_uart_flush_input(port);
     xSemaphoreGiveRecursive(io);
     return BRUCE_OK;
+}
+
+bruce_result_t uart__drain(bruce_uart_id_t uart, uint32_t timeout_ms) {
+    int port;
+    SemaphoreHandle_t io;
+    bruce_result_t result = uart__resolve(uart, &port, &io);
+    if (result != BRUCE_OK) return result;
+    xSemaphoreTakeRecursive(io, portMAX_DELAY);
+    bool ok = hal_uart_wait_tx_done(port, pdMS_TO_TICKS(timeout_ms));
+    xSemaphoreGiveRecursive(io);
+    return ok ? BRUCE_OK : BRUCE_ERR_TIMEOUT;
 }
 
 bruce_result_t uart__set_baud(bruce_uart_id_t uart, uint32_t baud) {
