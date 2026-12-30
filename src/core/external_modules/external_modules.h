@@ -19,6 +19,9 @@ void external_modules__uart_pool_reset(void);
 int external_modules__uart_claim(int preferred);
 void external_modules__ports_init(void);
 void external_modules__i2c_init(void);
+void external_modules__i2c_bus_init(void);
+const hal_device_t *external_modules__i2c_find_bus(int sda, int scl);
+const char *external_modules__i2c_pin_owner(int gpio);
 void external_modules__audio_init(void);
 bool external_modules__board_owns_gpio(int gpio);
 

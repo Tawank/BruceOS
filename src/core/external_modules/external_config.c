@@ -101,6 +101,14 @@ static size_t external_config__pins(const char *type, const cJSON *profile, int 
         roles[0] = "cs";
         roles[1] = external_config__is_radio(type) ? "control" : NULL;
     } else if (external_config__is_i2c(type)) {
+        /* The device's own bus pins when it picked one, else the board bus. */
+        int sda, scl;
+        if (external_modules__config_int(profile, "sda", &sda) &&
+            external_modules__config_int(profile, "scl", &scl)) {
+            pins[0] = sda;
+            pins[1] = scl;
+            return 2;
+        }
         if (s_i2c_pins[0] < 0 || s_i2c_pins[1] < 0) return 0;
         pins[0] = s_i2c_pins[0];
         pins[1] = s_i2c_pins[1];
@@ -127,10 +135,16 @@ static bool external_config__conflict(const cJSON *devices, const char *id, cons
         /* UART controllers are no longer a conflict: each active UART-family
          * device is assigned a free controller at init. Only shared pins clash. */
         if (external_config__is_i2c(type) && external_config__is_i2c(other_type)) {
+            /* Two I2C devices clash only at the same address on the same bus. */
             int address, other_address;
-            if (external_modules__config_int(profile, "address", &address) &&
-                external_modules__config_int(other, "address", &other_address) && address == other_address)
-                return true;
+            bool same_address = external_modules__config_int(profile, "address", &address) &&
+                                external_modules__config_int(other, "address", &other_address) &&
+                                address == other_address;
+            int other_pins[2];
+            size_t other_count = external_config__pins(other_type, other, other_pins);
+            bool same_bus = count == 2 && other_count == 2 && pins[0] == other_pins[0] &&
+                            pins[1] == other_pins[1];
+            if (same_address && same_bus) return true;
             continue;
         }
         int other_pins[2];

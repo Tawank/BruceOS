@@ -150,7 +150,7 @@ bool extmod_app__pick_spi_bus(const char *title, int *sck, int *mosi, int *miso)
         );
         view->choices[i].label = view->buses[i].name;
         view->choices[i].right_text = view->rights[i];
-        view->choices[i].icon_name = view->buses[i].from_board ? "chip" : "expansion-card";
+        view->choices[i].icon_name = view->buses[i].from_board ? "lan" : "expansion-card";
         if (view->buses[i].sck == *sck && view->buses[i].mosi == *mosi && view->buses[i].miso == *miso)
             selected = i;
     }
@@ -198,7 +198,7 @@ extmod_action_t extmod_app__editor(const extmod_editor_t *editor) {
             module = n++;
         }
         if (!editor->read_only && editor->bus_label != NULL) {
-            rows[n].label = "SPI bus";
+            rows[n].label = editor->bus_row != NULL ? editor->bus_row : "SPI bus";
             rows[n].right_text = editor->bus_label;
             bus = n++;
         }
@@ -336,6 +336,7 @@ typedef enum {
     CAT_I2C,
     CAT_AUDIO,
     CAT_SPIBUS,
+    CAT_I2CBUS,
     CAT_PLACEHOLDER,
     CAT_PINS
 } extmod_cat_kind_t;
@@ -385,8 +386,9 @@ static const extmod_menu_t s_menu[] = {
     {"GPIO expander", "expansion-card",   CAT_I2C,         0,                     s_expander, 2, NULL                                             },
     {"UART",          "arrow-left-right", CAT_PORT,        BRUCE_EXTERNAL_UART,   s_uart,     1, NULL                                             },
     {"SPI device",    "expansion-card",   CAT_PORT,        BRUCE_EXTERNAL_SPI,    s_spi,      1, NULL                                             },
-    {"SPI bus",       "chip",             CAT_SPIBUS,      0,                     NULL,       0, NULL                                             },
+    {"SPI bus",       "lan",              CAT_SPIBUS,      0,                     NULL,       0, NULL                                             },
     {"I2C device",    "expansion-card",   CAT_I2C,         0,                     s_i2c,      1, NULL                                             },
+    {"I2C bus",       "ip-network",       CAT_I2CBUS,      0,                     NULL,       0, NULL                                             },
     {"Pins",          "lan-connect",      CAT_PINS,        0,                     NULL,       0, NULL                                             },
 };
 
@@ -398,6 +400,7 @@ static void extmod_app__open(const extmod_menu_t *entry) {
         case CAT_I2C: extmod_app__i2c(entry->label, entry->chips, entry->chip_count); break;
         case CAT_AUDIO: extmod_app__audio(entry->subtype != 0, entry->label); break;
         case CAT_SPIBUS: extmod_app__spi_bus(); break;
+        case CAT_I2CBUS: extmod_app__i2c_bus(); break;
         case CAT_PLACEHOLDER: extmod_app__placeholder(entry->label, entry->detail); break;
         case CAT_PINS: extmod_app__pins(); break;
     }

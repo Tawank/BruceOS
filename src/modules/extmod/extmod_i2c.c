@@ -1,9 +1,11 @@
 #include "extmod_app.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core_sdk/dialog.h"
+#include "core_sdk/result.h"
 
 static bruce_external_i2c_t extmod_app__i2c_enum(const char *type) {
     if (strcmp(type, "xl9555") == 0) return BRUCE_EXTERNAL_XL9555;
@@ -108,6 +110,8 @@ static void extmod_app__i2c_edit(char *id, size_t id_size, const extmod_chip_t *
         int low, high;
         const char *range;
         extmod_app__i2c_range(type, &low, &high, &range);
+        char bus_name[20];
+        extmod_app__i2c_bus_name(wiring.sda, wiring.scl, bus_name, sizeof(bus_name));
         extmod_field_t fields[] = {
             {.label = "I2C address",
              .range = range,
@@ -126,13 +130,15 @@ static void extmod_app__i2c_edit(char *id, size_t id_size, const extmod_chip_t *
             .allow_preset = true,
             .allow_test = true,
             .allow_delete = !is_new,
-            .module_label = chip_count > 1 ? chips[chip_index].label : NULL
+            .module_label = chip_count > 1 ? chips[chip_index].label : NULL,
+            .bus_label = bus_name,
+            .bus_row = "I2C bus"
         };
         bruce_result_t result;
         switch (extmod_app__editor(&editor)) {
             case EXTMOD_ACTION_BACK: return;
             case EXTMOD_ACTION_MODULE: extmod_app__i2c_choose(chips, options, &chip_index); continue;
-            case EXTMOD_ACTION_BUS: continue; /* no SPI bus row for I2C */
+            case EXTMOD_ACTION_BUS: extmod_app__pick_i2c_bus(title, &wiring.sda, &wiring.scl); continue;
             case EXTMOD_ACTION_PRESET: wiring = preset; continue;
             case EXTMOD_ACTION_TEST: extmod_app__i2c_test(type, title); continue;
             case EXTMOD_ACTION_DELETE:
@@ -186,5 +192,158 @@ void extmod_app__i2c(const char *title, const extmod_chip_t *chips, size_t chip_
                 extmod_app__i2c_edit(id, sizeof(id), chips, chip_count,
                                      extmod_app__i2c_index(chips, chip_count, type), false);
         }
+    }
+}
+
+/* ---- I2C bus (board or extmod, hardware or bit-bang) ---------------------- */
+
+void extmod_app__i2c_bus_name(int sda, int scl, char *out, size_t size) {
+    bruce_external_i2c_bus_t buses[8];
+    size_t count = external_modules__i2c_buses(buses, 8);
+    for (size_t i = 0; i < count; ++i)
+        if (buses[i].sda == sda && buses[i].scl == scl) {
+            snprintf(out, size, "%s", buses[i].name);
+            return;
+        }
+    snprintf(out, size, "Choose");
+}
+
+bool extmod_app__pick_i2c_bus(const char *title, int *sda, int *scl) {
+    enum { capacity = 8 };
+    struct {
+        bruce_external_i2c_bus_t buses[capacity];
+        char rights[capacity][20];
+        bruce_dialog_choice_t choices[capacity + 1];
+    } *view = calloc(1, sizeof(*view));
+    if (view == NULL) return false;
+    size_t count = external_modules__i2c_buses(view->buses, capacity);
+    size_t selected = 0;
+    for (size_t i = 0; i < count; ++i) {
+        snprintf(view->rights[i], sizeof(view->rights[i]), "%d/%d%s", view->buses[i].sda,
+                 view->buses[i].scl, view->buses[i].software ? " soft" : "");
+        view->choices[i].label = view->buses[i].name;
+        view->choices[i].right_text = view->rights[i];
+        view->choices[i].icon_name = view->buses[i].from_board ? "ip-network" : "expansion-card";
+        if (view->buses[i].sda == *sda && view->buses[i].scl == *scl) selected = i;
+    }
+    bool chosen = false;
+    if (count == 0) {
+        dialog__message(BRUCE_DIALOG_INFO, title, "No I2C bus. Add one under 'I2C bus' first.");
+    } else {
+        size_t back = count;
+        view->choices[count].label = "Back";
+        if (extmod_app__choice(title, "SDA/SCL", view->choices, count + 1, &selected) == BRUCE_OK &&
+            selected != back) {
+            *sda = view->buses[selected].sda;
+            *scl = view->buses[selected].scl;
+            chosen = true;
+        }
+    }
+    free(view);
+    return chosen;
+}
+
+static bool extmod_app__i2c_bus_summary(const char *id, const char *type, char *out, size_t size) {
+    (void)type;
+    bruce_external_i2c_bus_t bus;
+    if (!external_modules__i2c_bus_saved(id, &bus)) return false;
+    snprintf(out, size, "%d/%d%s", bus.sda, bus.scl, bus.software ? " soft" : "");
+    return true;
+}
+
+static void extmod_app__i2c_bus_view(const bruce_external_i2c_bus_t *board) {
+    bruce_external_i2c_bus_t bus = *board;
+    extmod_field_t fields[] = {
+        {.label = "SDA GPIO", .kind = EXTMOD_FIELD_READONLY, .value = &bus.sda},
+        {.label = "SCL GPIO", .kind = EXTMOD_FIELD_READONLY, .value = &bus.scl},
+    };
+    extmod_editor_t editor = {
+        .title = "I2C bus", .message = "Defined by this board", .fields = fields, .field_count = 2,
+        .read_only = true
+    };
+    extmod_app__editor(&editor);
+}
+
+static const char *const extmod_app__i2c_bus_modes[] = {"Hardware controller", "Software (bit-bang)"};
+
+static void extmod_app__i2c_bus_edit(const char *id, bool is_new) {
+    bruce_external_i2c_bus_t bus = {.sda = -1, .scl = -1};
+    if (!is_new) external_modules__i2c_bus_saved(id, &bus);
+    int mode = bus.software ? 1 : 0;
+    for (;;) {
+        extmod_field_t fields[] = {
+            {.label = "Type",     .kind = EXTMOD_FIELD_ENUM,    .value = &mode,
+             .options = extmod_app__i2c_bus_modes, .option_count = 2},
+            {.label = "SDA GPIO", .kind = EXTMOD_FIELD_PIN_OUT, .value = &bus.sda},
+            {.label = "SCL GPIO", .kind = EXTMOD_FIELD_PIN_OUT, .value = &bus.scl},
+        };
+        extmod_editor_t editor = {
+            .title = "I2C bus",
+            .message = mode ? "Bit-banged on these pins; no controller used"
+                            : "Bus pins; I2C controller auto-assigned",
+            .fields = fields,
+            .field_count = 3,
+            .allow_delete = !is_new
+        };
+        bruce_result_t result;
+        switch (extmod_app__editor(&editor)) {
+            case EXTMOD_ACTION_BACK: return;
+            case EXTMOD_ACTION_MODULE:
+            case EXTMOD_ACTION_BUS:
+            case EXTMOD_ACTION_PRESET:
+            case EXTMOD_ACTION_TEST: continue;
+            case EXTMOD_ACTION_DELETE:
+                result = external_modules__i2c_bus_save(id, NULL);
+                dialog__message(
+                    result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, "I2C bus",
+                    result == BRUCE_OK ? "Removed. Applies after restart." : result__to_string(result)
+                );
+                return;
+            case EXTMOD_ACTION_SAVE:
+                bus.software = mode != 0;
+                result = external_modules__i2c_bus_save(id, &bus);
+                dialog__message(
+                    result == BRUCE_OK ? BRUCE_DIALOG_SUCCESS : BRUCE_DIALOG_ERROR, "I2C bus",
+                    result == BRUCE_OK                     ? "Saved. Restart to apply."
+                    : result == BRUCE_ERR_INVALID_ARGUMENT ? "Choose distinct SDA/SCL GPIOs."
+                                                           : result__to_string(result)
+                );
+                if (result == BRUCE_OK) return;
+                continue;
+        }
+    }
+}
+
+void extmod_app__i2c_bus(void) {
+    const extmod_chip_t chips[] = {
+        {"I2C bus", "i2cbus"}
+    };
+    bruce_external_i2c_bus_t all[8];
+    bruce_external_i2c_bus_t board[8];
+    char details[8][20];
+    extmod_builtin_t builtins[8];
+    for (;;) {
+        size_t total = external_modules__i2c_buses(all, 8);
+        size_t nb = 0;
+        for (size_t i = 0; i < total; ++i) {
+            if (!all[i].from_board) continue;
+            board[nb] = all[i];
+            snprintf(details[nb], sizeof(details[nb]), "%d/%d", all[i].sda, all[i].scl);
+            builtins[nb].label = board[nb].name;
+            builtins[nb].detail = details[nb];
+            ++nb;
+        }
+        char id[BRUCE_EXTERNAL_ID_MAX];
+        size_t index = 0;
+        extmod_pick_t pick = extmod_app__instance_list(
+            "I2C bus", chips, 1, extmod_app__i2c_bus_summary, nb ? builtins : NULL, nb, id, sizeof(id), &index
+        );
+        if (pick == EXTMOD_PICK_BACK) return;
+        if (pick == EXTMOD_PICK_BUILTIN) {
+            if (index < nb) extmod_app__i2c_bus_view(&board[index]);
+            continue;
+        }
+        if (pick == EXTMOD_PICK_ADD) external_modules__new_id("i2cbus", id, sizeof(id));
+        extmod_app__i2c_bus_edit(id, pick == EXTMOD_PICK_ADD);
     }
 }

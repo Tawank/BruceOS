@@ -18,7 +18,7 @@
 #define XL9555_TIMEOUT_MS 100
 
 typedef struct {
-    i2c_master_dev_handle_t i2c;
+    hal_i2c_session_t i2c;
     uint16_t levels;
     bool kept; /* Set up before an ESP reset: its outputs were left as they were. */
     uint16_t inputs;
@@ -29,12 +29,14 @@ typedef struct {
 
 static bool xl9555__write(xl9555_t *chip, uint8_t reg, uint16_t value) {
     uint8_t data[] = {reg, (uint8_t)value, (uint8_t)(value >> 8)};
-    return i2c_master_transmit(chip->i2c, data, sizeof(data), XL9555_TIMEOUT_MS) == ESP_OK;
+    return hal_i2c_session_transmit(&chip->i2c, data, sizeof(data), XL9555_TIMEOUT_MS) == BRUCE_OK;
 }
 
 static bool xl9555__read(xl9555_t *chip, uint8_t reg, uint16_t *value) {
     uint8_t data[2];
-    if (i2c_master_transmit_receive(chip->i2c, &reg, 1, data, sizeof(data), XL9555_TIMEOUT_MS) != ESP_OK) return false;
+    if (hal_i2c_session_transmit_receive(&chip->i2c, &reg, 1, data, sizeof(data), XL9555_TIMEOUT_MS) !=
+        BRUCE_OK)
+        return false;
     *value = (uint16_t)(data[1] << 8 | data[0]);
     return true;
 }
@@ -48,7 +50,7 @@ static bruce_result_t xl9555__probe(const hal_device_t *device) {
     uint16_t inputs = config != NULL ? config->inputs : 0;
     chip->inputs = inputs;
     chip->dynamic_outputs = config != NULL && config->dynamic_outputs;
-    bruce_result_t result = hal_i2c_open(device, XL9555_SPEED_HZ, &chip->i2c);
+    bruce_result_t result = hal_i2c_session_open(device, XL9555_SPEED_HZ, &chip->i2c);
     /* Every pin powers up as an input, so outputs where the board has them
      * mean an earlier boot set it up and only the ESP restarted: keep what it
      * drives (a modem or a sensor's firmware stays up); their drivers reset
@@ -65,7 +67,7 @@ static bruce_result_t xl9555__probe(const hal_device_t *device) {
         }
     }
     if (!ok) {
-        if (chip->i2c != NULL) i2c_master_bus_rm_device(chip->i2c);
+        hal_i2c_session_close(&chip->i2c);
         vSemaphoreDelete(chip->lock);
         free(chip);
         return result == BRUCE_OK ? BRUCE_ERR_NOT_FOUND : result;
@@ -98,7 +100,8 @@ static bruce_result_t xl9555__get(const hal_device_t *device, uint8_t number, bo
     if (number > 15) return BRUCE_ERR_INVALID_ARGUMENT;
     uint8_t reg = XL9555_INPUT;
     uint8_t value[2];
-    if (i2c_master_transmit_receive(chip->i2c, &reg, 1, value, sizeof(value), XL9555_TIMEOUT_MS) != ESP_OK) {
+    if (hal_i2c_session_transmit_receive(&chip->i2c, &reg, 1, value, sizeof(value), XL9555_TIMEOUT_MS) !=
+        BRUCE_OK) {
         return BRUCE_ERR_IO;
     }
     *high = (((uint16_t)value[1] << 8 | value[0]) >> number) & 1u;

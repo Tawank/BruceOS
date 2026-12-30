@@ -194,3 +194,24 @@ bruce_result_t external_modules__i2c_save(const char *id, bruce_external_i2c_t t
  * Bit 0 represents P0.0, bit 8 represents P1.0. Requires config permission.
  */
 bruce_result_t external_modules__i2c_status(bruce_external_i2c_t type, unsigned *out_levels);
+
+/** An I2C bus an I2C device can be wired to: one defined by the board, or one
+ * added as an extmod instance. Identified to the user by name; matched by pins. */
+typedef struct {
+    char name[BRUCE_EXTERNAL_ID_MAX]; /**< HAL device name, shown in the bus picker. */
+    int sda;
+    int scl;
+    bool from_board; /**< Defined in board.c (not removable) rather than by extmod. */
+    bool software;   /**< Bit-banged on these pins; no hardware I2C controller used. */
+} bruce_external_i2c_bus_t;
+
+/** Lists the I2C buses an I2C device can pick: board buses first, then extmod ones.
+ * Returns the number written. */
+size_t external_modules__i2c_buses(bruce_external_i2c_bus_t *out, size_t capacity);
+
+/** Reads or saves an extmod-defined I2C bus instance (its SDA/SCL pins; a hardware
+ * I2C controller is assigned automatically unless `software` asks for a bit-banged
+ * bus). A NULL wiring pointer removes the instance. Only name/sda/scl/software of
+ * the wiring are used. */
+bool external_modules__i2c_bus_saved(const char *id, bruce_external_i2c_bus_t *out);
+bruce_result_t external_modules__i2c_bus_save(const char *id, const bruce_external_i2c_bus_t *wiring);

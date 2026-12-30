@@ -59,7 +59,8 @@ typedef struct {
     bool allow_test;          /* show "Test profile" */
     bool allow_delete;        /* show "Remove" (an existing saved instance) */
     const char *module_label; /* non-NULL: show a "Module" row with this value, returns MODULE */
-    const char *bus_label;    /* non-NULL: show a "SPI bus" row with this value, returns BUS */
+    const char *bus_label;    /* non-NULL: show a bus row with this value, returns BUS */
+    const char *bus_row;      /* bus row label; NULL means "SPI bus" */
 } extmod_editor_t;
 
 /* Runs the connection-first editor until a terminal action is chosen. Field
@@ -101,6 +102,7 @@ void extmod_app__i2c(const char *title, const extmod_chip_t *chips, size_t chip_
 /* Speaker (input=false) or microphone (input=true), via the audio HAL. */
 void extmod_app__audio(bool input, const char *title);
 void extmod_app__spi_bus(void);
+void extmod_app__i2c_bus(void);
 void extmod_app__placeholder(const char *title, const char *detail);
 
 /* SPI bus picker: lists registered buses (board + extmod); writes the chosen bus's
@@ -109,3 +111,10 @@ bool extmod_app__pick_spi_bus(const char *title, int *sck, int *mosi, int *miso)
 
 /* Name of the registered SPI bus wired to these pins, or "Choose" when none matches. */
 void extmod_app__spi_bus_name(int sck, int mosi, int miso, char *out, size_t size);
+
+/* I2C bus picker: lists registered buses (board + extmod); writes the chosen bus's
+ * SDA and SCL pins to the two out params. Returns false on cancel. */
+bool extmod_app__pick_i2c_bus(const char *title, int *sda, int *scl);
+
+/* Name of the registered I2C bus wired to these pins, or "Choose" when none matches. */
+void extmod_app__i2c_bus_name(int sda, int scl, char *out, size_t size);

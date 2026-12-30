@@ -94,8 +94,9 @@ size_t external_modules__gpio_list(bruce_external_gpio_t *out, size_t capacity, 
         out[count].gpio = gpio;
         if (owner != NULL) out[count].owner = owner->name;
         else {
-            /* SPI buses hold their pins in the bus config, not as HAL pins. */
+            /* SPI/I2C buses hold their pins in the bus config, not as HAL pins. */
             const char *bus = external_modules__spi_pin_owner(gpio);
+            if (bus == NULL) bus = external_modules__i2c_pin_owner(gpio);
             out[count].owner = bus != NULL                            ? bus
                                : external_modules__gpio_blocked(gpio) ? "Reserved"
                                                                       : NULL;
@@ -117,6 +118,7 @@ void external_modules__init(void) {
     external_modules__gps_init();
     external_modules__radio_init();
     external_modules__ports_init();
+    external_modules__i2c_bus_init();
     external_modules__i2c_init();
     external_modules__audio_init();
 }

@@ -16,17 +16,17 @@
 #define AW9523_TIMEOUT_MS 100
 
 typedef struct {
-    i2c_master_dev_handle_t i2c;
+    hal_i2c_session_t i2c;
     SemaphoreHandle_t lock; /* Read-modify-write of the shared registers. */
 } aw9523_t;
 
 static bool aw9523__read(aw9523_t *chip, uint8_t reg, uint8_t *value) {
-    return i2c_master_transmit_receive(chip->i2c, &reg, 1, value, 1, AW9523_TIMEOUT_MS) == ESP_OK;
+    return hal_i2c_session_transmit_receive(&chip->i2c, &reg, 1, value, 1, AW9523_TIMEOUT_MS) == BRUCE_OK;
 }
 
 static bool aw9523__write(aw9523_t *chip, uint8_t reg, uint8_t value) {
     uint8_t data[] = {reg, value};
-    return i2c_master_transmit(chip->i2c, data, sizeof(data), AW9523_TIMEOUT_MS) == ESP_OK;
+    return hal_i2c_session_transmit(&chip->i2c, data, sizeof(data), AW9523_TIMEOUT_MS) == BRUCE_OK;
 }
 
 /* Sets the bits of `mask` in register `reg` to those of `bits`. */
@@ -43,7 +43,7 @@ static bruce_result_t aw9523__probe(const hal_device_t *device) {
     if (chip == NULL) return BRUCE_ERR_NO_MEMORY;
     chip->lock = xSemaphoreCreateMutex();
     bruce_result_t result =
-        chip->lock != NULL ? hal_i2c_open(device, AW9523_SPEED_HZ, &chip->i2c) : BRUCE_ERR_NO_MEMORY;
+        chip->lock != NULL ? hal_i2c_session_open(device, AW9523_SPEED_HZ, &chip->i2c) : BRUCE_ERR_NO_MEMORY;
     uint8_t id = 0;
     /* Register 0x10 reads 0x23 on every AW9523B. */
     if (result == BRUCE_OK && (!aw9523__read(chip, 0x10, &id) || id != 0x23)) result = BRUCE_ERR_NOT_FOUND;
@@ -56,7 +56,7 @@ static bruce_result_t aw9523__probe(const hal_device_t *device) {
         }
     }
     if (result != BRUCE_OK) {
-        if (chip->i2c != NULL) i2c_master_bus_rm_device(chip->i2c);
+        hal_i2c_session_close(&chip->i2c);
         if (chip->lock != NULL) vSemaphoreDelete(chip->lock);
         free(chip);
         return result;
