@@ -23,7 +23,9 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
+#if CONFIG_SOC_CACHE_FREEZE_SUPPORTED
 void __real_esp_cache_freeze_caches_disable_interrupts(void);
+#endif
 void __real_spi_flash_disable_interrupts_caches_and_other_cpu(void);
 
 static inline bool IRAM_ATTR process_stack_guard__sp_is_sane(const void *sp) {
@@ -67,6 +69,10 @@ static inline uint32_t IRAM_ATTR process_stack_guard__caller(void *return_addres
 #endif
 }
 
+/* esp_cache_freeze_caches_disable_interrupts exists only on targets with
+ * SOC_CACHE_FREEZE_SUPPORTED (not plain esp32/esp32s2); the matching --wrap in
+ * src/CMakeLists.txt is gated the same way. */
+#if CONFIG_SOC_CACHE_FREEZE_SUPPORTED
 void IRAM_ATTR __wrap_esp_cache_freeze_caches_disable_interrupts(void) {
     const void *sp = (const void *)esp_cpu_get_sp();
     if (!process_stack_guard__sp_is_sane(sp)) {
@@ -76,6 +82,7 @@ void IRAM_ATTR __wrap_esp_cache_freeze_caches_disable_interrupts(void) {
     }
     __real_esp_cache_freeze_caches_disable_interrupts();
 }
+#endif
 
 void IRAM_ATTR __wrap_spi_flash_disable_interrupts_caches_and_other_cpu(void) {
     const void *sp = (const void *)esp_cpu_get_sp();

@@ -549,11 +549,18 @@ target_link_options(${COMPONENT_LIB} INTERFACE
                     "LINKER:--wrap=jpeg_open_backing_store"
                     # Diagnostics for the "task stack is sane" cache asserts;
                     # see core/process/process_stack_guard.c.
-                    "LINKER:--wrap=esp_cache_freeze_caches_disable_interrupts"
                     "LINKER:--wrap=spi_flash_disable_interrupts_caches_and_other_cpu"
-                    "LINKER:-u,__wrap_esp_cache_freeze_caches_disable_interrupts"
                     "LINKER:-u,__wrap_spi_flash_disable_interrupts_caches_and_other_cpu"
                     "LINKER:-u,__muldi3")
+
+# esp_cache_freeze_caches_disable_interrupts exists only on targets with
+# SOC_CACHE_FREEZE_SUPPORTED (not plain esp32/esp32s2). Wrap it only there, to
+# match the #if guard in core/process/process_stack_guard.c.
+if(CONFIG_SOC_CACHE_FREEZE_SUPPORTED)
+    target_link_options(${COMPONENT_LIB} INTERFACE
+                        "LINKER:--wrap=esp_cache_freeze_caches_disable_interrupts"
+                        "LINKER:-u,__wrap_esp_cache_freeze_caches_disable_interrupts")
+endif()
 
 # Bruce's lwIP hooks (core/network/bruce_lwip_hooks.h): every file that includes
 # lwIP's options sees them, lwIP's own included.

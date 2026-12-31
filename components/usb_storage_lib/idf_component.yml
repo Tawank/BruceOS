@@ -1,5 +1,9 @@
 description: BruceOS /lib usb_storage library (USB Drive and MTP over TinyUSB)
-targets:
-  - esp32s2
-  - esp32s3
-  - esp32p4
+# No "targets:" restriction here on purpose. As a local component in components/,
+# the component manager scans this manifest for EVERY target (it builds its
+# manifest list from the dirs in components/, not from the dependency graph) and
+# hard-fails on any target the list omits -- even though nothing on a non-OTG
+# target such as plain esp32 requires it. Target gating lives where it belongs:
+# src/idf_component.yml pulls bruce/usb_storage_lib only via
+# "rules: target in [esp32s2, esp32s3, esp32p4]", and src/CMakeLists.txt builds
+# the archive only under CONFIG_SOC_USB_OTG_SUPPORTED.

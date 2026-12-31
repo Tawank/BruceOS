@@ -160,6 +160,10 @@ static void config__set_defaults(config__t *cfg) {
         config__assign(&cfg->hotkeys.items[4].key, "500ms BACK");
         config__assign(&cfg->hotkeys.items[4].action, "bind BACK");
         cfg->hotkeys.count = 5;
+    } else if (hal_device_pin(buttons, "next") != NULL) {
+        /* Nav-button device (prev/select/next, no Esc key): hold the top
+         * (next) button for the system menu; a tap still moves the selection. */
+        config__assign(&cfg->hotkeys.items[3].key, "2s NEXT");
     } else {
         config__assign(&cfg->hotkeys.items[3].key, hal_device_pin(buttons, "a") != NULL ? "2s BTN_A" : "2s SELECT");
     }

@@ -3,6 +3,19 @@
 # in its tusb_config.h) instead of into the firmware. Nothing in the firmware
 # references this archive, so none of it is linked there; tools/build_libs.py
 # turns it into /lib/usb_storage_<target>.so (see src/core/usb/usb_storage_lib.h).
+#
+# BruceOS: this library pulls in TinyUSB (esp_tinyusb) sources, so it only
+# builds on USB-OTG targets. It lives in components/ and the project sets no
+# COMPONENTS list, so ESP-IDF would otherwise compile it on every target.
+# Register an empty component on non-OTG targets (gating on the target name,
+# matching src/idf_component.yml's OTG rule; Kconfig isn't evaluated yet here).
+idf_build_get_property(bruce_target IDF_TARGET)
+set(bruce_otg_targets esp32s2 esp32s3 esp32p4)
+if(NOT bruce_target IN_LIST bruce_otg_targets)
+    idf_component_register()
+    return()
+endif()
+
 set(tusb "${CMAKE_CURRENT_LIST_DIR}/../esp_tinyusb")
 
 set(srcs

@@ -10,7 +10,10 @@
 
 #include <stdint.h>
 
+#include "sdkconfig.h"
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
 #include "driver/usb_serial_jtag.h"
+#endif
 #include "freertos/FreeRTOS.h"
 
 #define DEVICE__AWAKE_HOLDERS 8
@@ -144,8 +147,11 @@ uint64_t device__next_wake_ms(void) {
 const char *device__awake_reason(void) {
     if (cellular__in_call()) return "call";
     if (audio__file_is_playing()) return "audio";
-    /* The console would drop; a charger alone sends no USB frames. */
+#if CONFIG_SOC_USB_SERIAL_JTAG_SUPPORTED
+    /* The console would drop; a charger alone sends no USB frames.
+     * Plain esp32 has no USB-Serial-JTAG peripheral (no such symbol). */
     if (usb_serial_jtag_is_connected()) return "usb";
+#endif
     /* Drive, MTP or HID with a computer on the other end. */
     if (usb__mode() > BRUCE_USB_MODE_HOST && usb__connected()) return "usb";
     return NULL;

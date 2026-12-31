@@ -24,6 +24,8 @@ static const struct {
     {"d",      BRUCE_INPUT_CODE_BUTTON_X}, /* core_sdk/input.h has no "D". */
     {"select", BRUCE_INPUT_CODE_SELECT  },
     {"esc",    BRUCE_INPUT_CODE_BACK    },
+    {"prev",   BRUCE_INPUT_CODE_PREV    }, /* Nav buttons: a tap moves the */
+    {"next",   BRUCE_INPUT_CODE_NEXT    }, /* selection up/down, like an encoder detent. */
 };
 #define INPUT__BUTTONS_MAX (sizeof(s_roles) / sizeof(s_roles[0]))
 

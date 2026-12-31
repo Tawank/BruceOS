@@ -1,3 +1,18 @@
+# BruceOS: esp_tinyusb supports only USB-OTG targets. It lives in components/,
+# and the project sets no COMPONENTS list, so ESP-IDF makes main implicitly
+# require every component and compiles this one on every target -- but TinyUSB's
+# tusb_mcu.h #errors on chips without a USB device controller (plain esp32,
+# esp32c3, ...). Register an empty component on non-OTG targets so those builds
+# skip it. Kconfig (CONFIG_SOC_USB_OTG_SUPPORTED) isn't evaluated yet when
+# components register, so gate on the target name, matching the OTG rule in
+# src/idf_component.yml. On OTG targets this falls through unchanged.
+idf_build_get_property(bruce_target IDF_TARGET)
+set(bruce_otg_targets esp32s2 esp32s3 esp32p4)
+if(NOT bruce_target IN_LIST bruce_otg_targets)
+    idf_component_register()
+    return()
+endif()
+
 if(IDF_BUILD_V2)
     include(CMakeLists_v2.txt)
     return()

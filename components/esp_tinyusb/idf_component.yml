@@ -16,11 +16,14 @@ repository: git://github.com/espressif/esp-usb.git
 repository_info:
   commit_sha: 886f674726249a3a44fbfbdef8657c8385e1dd4e
   path: device/esp_tinyusb
-targets:
-- esp32s2
-- esp32s3
-- esp32p4
-- esp32h4
-- esp32s31
+# BruceOS patch: upstream's "targets:" list (esp32s2/s3/p4/...) is dropped. As a
+# local component in components/, the component manager scans this manifest for
+# EVERY target (idf_component_manager/core.py builds its manifest list from the
+# dirs in components/, not from the dependency graph) and check_manifests_targets
+# hard-fails on any target not in the list -- even though nothing on, e.g., plain
+# esp32 requires esp_tinyusb. Target gating already lives where it belongs: the
+# dependency is pulled only on OTG targets via src/idf_component.yml's
+# "rules: target in [esp32s2, esp32s3, esp32p4]", and src/CMakeLists.txt links it
+# only under CONFIG_SOC_USB_OTG_SUPPORTED, so it never enters a non-OTG build.
 url: https://github.com/espressif/esp-usb/tree/master/device/esp_tinyusb
 version: 3.0.1
