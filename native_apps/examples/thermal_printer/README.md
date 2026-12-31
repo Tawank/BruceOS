@@ -36,8 +36,24 @@ the External Modules UART.
 ## Modes
 
 - **Print text file** — streams a `.txt`/`.log`/`.md`/… file to the printer.
-- **Print image** — scales a `.jpg`/`.png`/… to the paper width, Floyd-Steinberg
-  dithers it to 1bpp and sends it as `GS v 0` raster bands.
+- **Print image** — opens a **preview** first. Any nav key (Up/Down/Left/Right,
+  or prev/next) moves between the entries; **OK** opens the focused value for
+  adjusting (nav keys change it, OK/Back closes it). The entries are:
+  - **Scl** scale, 10–100 % of the paper width,
+  - **Aln** align left / centre / right (when narrower than the paper),
+  - **Dth** dither: FS (Floyd-Steinberg) / Atk (Atkinson) / Ord (ordered Bayer) / Thr (threshold),
+  - **Con** contrast and **Bri** brightness (−8…+8; lower brightness = darker / more ink),
+  - **Preview** button — toggles a **1:1 zoom** (one print dot per screen pixel) so
+    you can see it up close. The entries stay on screen; nav keys pan a whole screen
+    at a time, OK/Back stop panning (the image stays zoomed), and pressing Preview
+    again zooms back out.
+  - **OK** button prints, **Back** button (or the Back key) cancels.
+
+  The entries pack onto as few lines as the screen width allows.
+
+  The dither/contrast/brightness choices are remembered as defaults. Photos from
+  a phone are usually bright, so a straight 1bpp conversion looks washed out —
+  the defaults bias a little darker, and dropping **Bri** adds ink.
 - **Live keyboard** — keys you type are echoed on screen and sent as you go; the
   printer commits each line on newline. Back exits.
 - **Network printer** — a raw TCP **:9100** (JetDirect / "raw") listener that
